@@ -1,0 +1,1112 @@
+local A=require(game.ReplicatedStorage.Perigee.Atlas)
+local Chapter=require(game.ReplicatedStorage.Perigee.Chapter)
+local Players=game:GetService("Players")
+local textChat=game:GetService("TextChatService")
+local guiService=game:GetService("GuiService")
+local rgb=Color3.fromRGB
+local off=UDim2.fromOffset
+local white=rgb(234,244,253)
+local steel=rgb(153,177,200)
+local ice=rgb(94,235,238)
+local amber=rgb(255,185,101)
+local red=rgb(255,104,101)
+local ink=rgb(7,15,28)
+local shade=rgb(16,31,49)
+local edge=rgb(43,65,84)
+local blue=rgb(108,158,255)
+local center=Enum.TextXAlignment.Center
+local right=Enum.TextXAlignment.Right
+local bold=Enum.Font.GothamBold
+local normal=Enum.Font.GothamMedium
+local mono=Enum.Font.RobotoMono
+local UI={}
+local root,scale,dock,flight,overlay,send,menu,hud,notices
+local page=1
+local system
+local following=false
+local selected=2
+local markers,dots,bars={},{},{}
+local lastMode,lastSeq,toastUntil,lastView
+local mapOpen,wardOpen=false,false
+local postOpen=false
+local guideRegion,refreshMap
+local archive,chosen
+local snap
+local menuScale,mapPanel,mapScale
+local object,mouseMode
+
+-- Use the wider side of the screen outside the chat column. Coordinates in HUD units.
+local function panelLayout(width,height,first,last,bottom,isDock,top)
+    local left,right=14,width-14
+    local w,h=936,528
+    if isDock then w,h=456,530 end
+    if last>first then
+        if first>=width-last then right=first-12 else left=last+12 end
+        if math.min((height-bottom-26)/h,(width-28)/w)>(right-left)/w then
+            left,right,top=14,width-14,math.max(top,bottom+12)
+        end
+    end
+    local zoom=math.max(.01,math.min(1,(right-left)/w,(height-top-14)/h))
+    local x=width/2
+    if isDock then x=42+w*zoom/2 end
+    local y=height/2+(isDock and 10 or 0)
+    x=math.max(left+w*zoom/2,math.min(x,right-w*zoom/2))
+    y=math.max(top+h*zoom/2,math.min(y,height-14-h*zoom/2))
+    return x,y,zoom
+end
+
+local function layoutPanels()
+    local isDock=dock.Visible
+    local factor=scale.Scale
+    local width,height=root.AbsoluteSize.X/factor,root.AbsoluteSize.Y/factor
+    if width<1 or height<1 then return end
+    local first,last,bottom=width,0,0
+    local function include(region)
+        if not region or region.AbsoluteSize.X<=0 or region.AbsoluteSize.Y<=0 then return end
+        local x=(region.AbsolutePosition.X-root.AbsolutePosition.X)/factor
+        first=math.min(first,x)
+        last=math.max(last,x+region.AbsoluteSize.X/factor)
+        bottom=math.max(bottom,(region.AbsolutePosition.Y+region.AbsoluteSize.Y-root.AbsolutePosition.Y)/factor)
+    end
+    local window=textChat:FindFirstChildOfClass("ChatWindowConfiguration")
+    local bar=textChat:FindFirstChildOfClass("ChatInputBarConfiguration")
+    if window and window.Enabled then include(window) end
+    if bar and bar.Enabled then include(bar) end
+    -- Older Studio places can still create an independent PlayerGui.Chat.
+    local old=Players.LocalPlayer.PlayerGui:FindFirstChild("Chat")
+    if last==0 and old and old:IsA("ScreenGui") and old.Enabled then
+        for _,frame in ipairs(old:GetChildren()) do
+            if frame:IsA("GuiObject") and frame.Visible and frame.AbsoluteSize.X<root.AbsoluteSize.X then include(frame) end
+        end
+    end
+    local inset=guiService:GetGuiInset()
+    if not isDock and not mapOpen then
+        local beside=math.clamp((width-last-34)/254,.01,1)
+        local below=math.max(227,bottom+12)
+        if math.min(1,(height-196-below)/245)>beside then
+            hud.sideZoom.Scale=math.min(1,(height-196-below)/245)
+            hud.side.Position=UDim2.new(1,-26,0,below)
+        else
+            hud.sideZoom.Scale=beside
+            hud.side.Position=UDim2.new(1,-26,0,227)
+        end
+        return
+    end
+    local x,y,z=panelLayout(width,height,first,last,bottom,isDock,(inset.Y+8)/factor)
+    local panel=isDock and menu or mapPanel
+    local zoom=isDock and menuScale or mapScale
+    panel.Position=off(x,y)
+    zoom.Scale=z
+end
+local function box(parent,x,y,w,h,color,alpha)
+    local f=Instance.new("Frame")
+    f.BorderSizePixel=0
+    f.Size=off(w,h)
+    f.Position=off(x,y)
+    f.BackgroundColor3=color or ink
+    f.BackgroundTransparency=alpha or 0
+    f.Parent=parent
+    return f
+end
+local function label(parent,x,y,w,h,txt,size,col,font,align)
+    local f=Instance.new("TextLabel")
+    f.Size=off(w,h)
+    f.Position=off(x,y)
+    f.BackgroundTransparency=1
+    f.Font=font or normal
+    f.TextSize=size
+    f.TextXAlignment=align or Enum.TextXAlignment.Left
+    f.TextColor3=col or white
+    f.Text=txt
+    f.Parent=parent
+    return f
+end
+local function button(parent,x,y,w,h,txt,fn,primary,color)
+    local b=Instance.new("TextButton")
+    b.Position=off(x,y)
+    b.Size=off(w,h)
+    b.BackgroundColor3=primary and ice or shade
+    b.BorderSizePixel=0
+    b.TextColor3=primary and ink or color or white
+    b.TextSize=h>=44 and 16 or 13
+    b.Font=bold
+    b.Text=txt
+    b.Parent=parent
+    b.Activated:Connect(fn)
+    return b
+end
+local function line(parent,y,w)
+    box(parent,0,y,w,1,edge)
+end
+local function anchor(o,x,y,dx,dy)
+    o.AnchorPoint=Vector2.new(x,y)
+    o.Position=UDim2.new(x,dx,y,dy)
+    return o
+end
+local function group(parent)
+    local f=box(parent,0,0,0,0,ink,1)
+    f.Size=UDim2.fromScale(1,1)
+    return f
+end
+
+local compare
+local function route(p)
+    if page==6 and system.id=="thalas" and compare=="rune" then
+        return p.seen.jade and system.byId.arch or system.byId.jade
+    end
+    if page==6 or system.peaceful then
+        return p.seen.lab and system.byId.gate or system.byId.lab
+    end
+    return system.byId[(A.jobs[p.job] or {}).site or "rift"]
+end
+
+local dockPage
+local function market(body,p,stats)
+    local other=A.systems[compare or system.byId.gate.to]
+    local transit=other.id~=system.byId.gate.to and system.id~="thalas"
+    button(body,0,-4,254,29,system.name.." → "..other.name..(transit and "  •  через Талас" or "").."  ↻",function()
+        for _,id in ipairs({"nacre","thalas","rune"}) do
+            if id~=system.id and id~=other.id then compare=id break end
+        end
+        dockPage(snap)
+    end,false,ice)
+    label(body,265,0,142,21,"Трюм  "..A.cargo(p).."/"..stats.hold.." т",14,white,bold,right)
+    label(body,0,27,408,19,"Цены за 1 т в кредитах    /    "..(p.rep["Артель"]>=8 and "скидка Артели 5%" or "скидка при репутации 8"),13,steel)
+    for i,good in ipairs(A.goods) do
+        local y=58+(i-1)*65
+        local buy,sell,abroad=A.prices(p,good.key,other.id)
+        local stock=p[good.key]
+        label(body,0,y,151,22,good.name.."  ×"..stock,15,white,bold)
+        if buy>0 then
+            button(body,151,y,80,31,"+1   "..buy,function() send("buy",i) end,false,ice)
+            button(body,235,y,65,31,"Макс.",function() send("fill",i) end,false,ice)
+        else
+            label(body,151,y,149,31,"Добыча в Россыпи",13,steel)
+        end
+        button(body,304,y,104,31,"Продать "..stock*sell,function() send("sellGoods",i) end,false,stock>0 and amber or steel)
+        label(body,0,y+32,407,20,"Скупка   "..system.name.."  "..sell.."     /     "..other.name.."  "..abroad,13,abroad>sell and ice or steel)
+        line(body,y+58,408)
+    end
+    if system.id=="rune" or (system.id=="thalas" and p.mail) then
+        button(body,0,259,407,36,p.mail and (system.id=="thalas" and "Сдать почту  /  +45 кр." or "Почта на борту  →  Прилив") or "Взять почту  →  Прилив  /  +45 кр.",function() send("mail") end,false,amber)
+    else
+        label(body,0,255,410,19,p.seen.lab and "Вылет → G → F для перехода" or "Откройте врата   /   Вылет → G к Линзе → F",14,amber,bold)
+        label(body,0,280,410,19,"Нажмите на маршрут для сравнения рынков.",13,steel)
+    end
+end
+
+local function journal(body,p)
+    if p.sail then
+        label(body,0,0,410,32,"Чьи огни видны из дома",22,ice,bold)
+        label(body,0,45,410,22,"Запись наставницы",15,amber,bold)
+        label(body,0,76,410,21,"«Я погасила огни, чтобы за конвоем не пошли.",15,white)
+        label(body,0,99,410,21,"Все, кого мы успели взять на борт, спасены».",15,white)
+        if p.chapter2.done.C10 then
+            button(body,0,277,408,34,"K   Почта облаков   /   "..p.postal.step.." из 6",UI.ward,false,ice)
+        end
+        if p.ending then
+            label(body,0,160,410,22,"Письмо из Гавани",15,ice,bold)
+            label(body,0,193,410,22,p.ending=="public" and "Семьи открыли список и узнали своих." or "Дозор сообщил семьям, где искать родных.",15,white)
+            label(body,0,217,410,22,p.ending=="public" and "Имена спасённых теперь знают на каждой верфи." or "Координаты убежища остались в закрытом архиве.",14,steel)
+        elseif p.system=="nacre" then
+            label(body,0,153,410,23,"Кому передать запись?    +90 кр.",16,amber,bold)
+            button(body,0,195,198,41,"Открыть  /  Артель +2",function() send("record",1) end)
+            button(body,207,195,201,41,"Закрыть  /  Дозор +2",function() send("record",2) end)
+            label(body,0,250,410,23,"Выбор сохранится в журнале.",14,steel)
+        else
+            label(body,0,160,410,24,"Отвезите копию архива в Гавань.",16,amber,bold)
+            label(body,0,191,410,22,"J    Обратный курс через Талас     F    Переход",14,steel)
+        end
+        return
+    end
+    label(body,0,0,400,29,"Три огня",24,white,bold)
+    label(body,246,0,162,28,"СПЕКТР   /   01",13,amber,bold,right)
+    label(body,0,31,410,21,"Гелиопарус   •   +25% скорости автопилота в космосе",14,ice)
+    local steps={
+        {"Линза · узнать голос наставницы",p.seen.lab},
+        {"Вычислить координаты у Нефрита",p.seen.jade},
+        {"Восстановить маяки на Янтаре",p.beacons==#A.beacons},
+        {"Прочесть сигнал в архиве Эхо",p.seen.echo},
+        {"Сдать отчёт в Ковчеге",p.sail},
+    }
+    for i,step in ipairs(steps) do
+        local y=60+(i-1)*34
+        line(body,y,408)
+        label(body,0,y,35,32,"0"..i,14,step[2] and ice or steel,mono)
+        label(body,35,y,310,32,step[1],14,step[2] and ice or white)
+        label(body,344,y,63,32,step[2] and "Готово" or i==3 and p.beacons.."/3" or "—",13,step[2] and ice or steel,normal,right)
+    end
+    label(body,0,238,410,22,p.sail and "Гелиопарус установлен на всем флоте" or "Награда   /   "..A.expeditionReward.." кр.   •   Спектр +5   •   Гелиопарус",14,amber,bold)
+    label(body,0,266,410,22,p.sail and "Экспедиция завершена" or "J    Следующая точка      F    Действие      H    Взлёт",14,steel)
+end
+
+dockPage=function(s)
+    for _,child in ipairs(menu:GetChildren()) do
+        if child~=menuScale then child:Destroy() end
+    end
+    local p=s.p
+    local stats=A.stats(p)
+    local panel=box(menu,0,0,456,530,ink,.055)
+    box(panel,0,0,5,62,ice)
+    label(panel,24,12,320,19,"П Е Р И Г Е Й     /     "..system.name,14,ice,bold)
+    label(panel,24,32,260,26,"Порт «"..system.byId.port.name.."»",22,white,bold)
+    label(panel,265,14,165,36,p.credits.." кр.",20,amber,bold,right)
+    for i,name in ipairs({"База","Модули","Верфь","Задания","Трюм","Рынок"}) do
+        button(panel,22+(i-1)*69,78,66,34,name,function()
+            page=i
+            dockPage(snap)
+        end,page==i)
+    end
+    if p.sail then button(panel,221,16,92,32,"K  Палата 7",UI.ward,false,ice) end
+    local body=box(panel,23,133,410,315,ink,1)
+    local job=A.jobs[p.job]
+    if page==1 then
+        label(body,0,0,400,21,"ДОК  07     /     "..string.upper(stats.kind),13,steel,bold)
+        label(body,0,24,300,48,stats.name,38,white,bold)
+        label(body,215,23,194,44,stats.speed.." м/с",21,ice,mono,right)
+        label(body,0,79,408,20,"Щит "..stats.shield.."     Броня "..stats.armor.."     Корпус "..stats.hp.."     Урон "..stats.gun,15,steel)
+        line(body,118,408)
+        label(body,0,136,405,20,"КОНТРАКТ    /    "..(job and job.faction or "НЕТ АКТИВНЫХ"),13,amber,bold)
+        label(body,0,162,410,30,job and job.name or "Свободный полёт",21,white,bold)
+        label(body,0,196,410,20,job and (job.desc.."   "..p.progress.."/"..job.goal) or "Выберите задание во вкладке «Задания»",15,steel)
+        if job and p.progress>=job.goal then
+            button(body,0,237,408,40,"Забрать награду   +"..job.reward.." кр.",function() send("job",p.job) end,true)
+        else
+            label(body,0,224,415,22,"G   "..route(p).name.."     /     M   Карта     /     Z   Захват",15,ice)
+            label(body,0,248,415,22,"ЛКМ   Лазеры     /     R   Ракета     /     H   Домой",15,steel)
+        end
+        button(body,0,282,408,32,p.sail and "J    Чьи огни видны из дома" or "J    Экспедиция «Три огня»   →   Кромка",UI.expedition,false,amber)
+    elseif page==2 then
+        for i,m in ipairs(A.modules) do
+            local y=(i-1)*58
+            local n=p.level[m.key]
+            local cap=A.maxLevel(m)
+            label(body,0,y,270,23,m.name.."   "..n.."/"..math.max(cap,n),16,white,bold)
+            label(body,0,y+23,272,18,stats[m.key].."  "..m.unit..(n<cap and "   /   +"..m.step or ""),13,steel)
+            local cost=A.cost(m,n)
+            button(body,280,y+3,128,36,n<cap and cost.." кр." or "Макс.",function() send("upgrade",i) end,false,p.credits>=cost and ice or steel)
+            line(body,y+50,408)
+        end
+        label(body,0,292,410,18,"Установка сразу на все корабли в ангаре",13,ice)
+    elseif page==3 then
+        for i,ship in ipairs(A.ships) do
+            local y=(i-1)*61
+            label(body,0,y,280,22,ship.name.."   /   "..ship.kind,15,white,bold)
+            label(body,0,y+23,278,18,ship.speed.." м/с    "..ship.hp.." HP    "..ship.gun.." урон    "..ship.hold.." т",13,steel)
+            local owned=p.owned[tostring(i)]
+            button(body,282,y+1,126,37,p.ship==i and "Активен" or owned and "Выбрать" or ship.price.." кр.",function() send("ship",i) end,p.ship==i,ice)
+            line(body,y+52,408)
+        end
+    elseif page==4 then
+        local visible=0
+        for i,j in ipairs(A.jobs) do
+            if p.completed and p.completed[j.id] then continue end
+            local y=visible*86
+            visible+=1
+            local active=p.job==i
+            local done=active and p.progress>=j.goal
+            label(body,0,y,290,24,j.name,16,active and ice or white,bold)
+            label(body,0,y+24,412,21,j.desc,14,steel)
+            label(body,0,y+46,408,18,j.faction.."    +"..j.reward.." кр."..(active and "     "..p.progress.."/"..j.goal or ""),13,amber)
+            button(body,297,y,111,30,done and "Забрать" or active and "Отменить" or "Принять",function()
+                send(active and not done and "cancel" or "job",i)
+            end,done)
+            line(body,y+74,408)
+        end
+        if visible==0 then label(body,0,0,410,24,"Все контракты закрыты",17,ice,bold) end
+        label(body,0,265,410,20,system.peaceful and "Эти контракты выполняются в Нейре." or "Одновременно можно взять один контракт.",14,steel)
+    elseif page==5 then
+        label(body,0,0,400,28,"Трюм    "..A.cargo(p).." / "..stats.hold.." т",21,white,bold)
+        label(body,0,35,410,22,"Кобальт "..p.ore.."   Батареи "..p.cells.."   Биошёлк "..p.silk..(A.reserved(p)>0 and "   Почта 2 т" or ""),14,steel)
+        button(body,0,69,408,38,"Перейти на рынок",function() page=6 dockPage(snap) end,true)
+        label(body,0,125,408,22,p.relic and "Призма Корсара   /   +3 урона" or "Реликвия   /   не найдена",15,amber)
+        line(body,169,408)
+        label(body,0,185,408,22,"РЕПУТАЦИЯ    /    Побед "..p.kills,13,steel,bold)
+        for i,key in ipairs({"Дозор","Пепел","Артель","Спектр"}) do
+            label(body,(i-1)%2*206,218+math.floor((i-1)/2)*33,200,26,key.."    "..p.rep[key],16,p.rep[key]<0 and red or ice)
+        end
+    elseif page==7 then
+        journal(body,p)
+    else
+        market(body,p,stats)
+    end
+    if page==7 and not p.ending and not (p.sail and p.system=="nacre") then
+        local goal=A.destination(p,"dock")
+        local text=goal=="port" and "СДАТЬ ОТЧЁТ   /   +"..A.expeditionReward.." кр." or "ВЫЛЕТ   →   "..system.byId[goal].name
+        button(panel,23,461,410,48,text.."     /     J",UI.expedition,true)
+        return
+    end
+    button(panel,23,461,410,48,page==6 and "ВЫЛЕТЕТЬ     /     G  →  "..route(p).name or "ВЫЛЕТЕТЬ      /      ENTER",function() send("launch") end,true)
+end
+
+function UI.expedition()
+    if not snap or mapOpen then return end
+    if snap.p.ending and Chapter.delivery(snap.p) then UI.ward() return end
+    if snap.mode=="dock" and page~=7 then
+        page=7
+        dockPage(snap)
+    elseif snap.p.ending then
+        if snap.mode=="dock" then page=1 dockPage(snap) end
+    else
+        following=true
+        send("expedition")
+    end
+end
+
+function UI.launch()
+    if page==7 and not snap.p.ending and not (snap.p.sail and snap.p.system=="nacre") then UI.expedition() else send("launch") end
+end
+
+local function progress(region)
+    local n,total=A.surveyProgress(snap.p,region)
+    return n.."/"..total
+end
+local function setCourse(site)
+    selected=site.index
+    send("nav",selected)
+    UI.toggleMap()
+end
+local drawMap
+local function switchPage(region)
+    guideRegion=region
+    drawMap()
+    layoutPanels()
+end
+
+local function drawGuide(panel)
+    local region=A.systems[guideRegion]
+    local guide=A.guides[guideRegion]
+    local here=region==system
+    local n,total=A.surveyProgress(snap.p)
+    label(panel,28,16,550,38,(n==total and "Атлас собран" or "Атлас открытий").."     "..n.."/"..total,24,white,bold)
+    button(panel,598,18,176,32,"К карте",function() switchPage(nil) end)
+    for i,id in ipairs(A.guideOrder) do
+        local title=A.systems[id].name.."    "..progress(id)
+        button(panel,28+(i-1)*296,70,288,44,title,function() switchPage(id) end,id==guideRegion)
+    end
+    local zone=region.peaceful and "Мирная система" or "Безопасная зона у порта"
+    label(panel,28,128,880,24,A.galaxies[region.galaxy].name.."    /    "..zone.."    /    Порт «"..region.byId.port.name.."»",16,ice,bold)
+    label(panel,28,155,880,30,guide.intro,16,white)
+    local distances={}
+    for i,place in ipairs(guide.places) do
+        local site=region.byId[place.id]
+        local visited=snap.p.visits and snap.p.visits[place.id]
+        local card=box(panel,28+(i-1)*446,199,434,233,shade)
+        local c=visited and ice or amber
+        box(card,0,0,434,3,c)
+        label(card,18,14,230,24,visited and "ОТКРЫТО" or "НАЙТИ",14,c,bold)
+        local distance=label(card,242,14,174,24,region.name,15,white,mono,right)
+        if here then distances[site]=distance end
+        label(card,18,45,398,32,site.name,24,white,bold)
+        label(card,18,80,398,22,place.title,16,ice,bold)
+        local clue=visited and place.note or site.desc
+        label(card,18,105,398,60,clue,16,white).TextWrapped=true
+        if here then
+            local go=button(card,18,173,398,44,"Курс  •  "..site.name,function() setCourse(site) end,not visited)
+            if visited then go.BackgroundColor3=edge end
+        else
+            label(card,18,173,398,44,"Система "..region.name.."   /   "..site.tag,15,steel)
+        end
+    end
+    if here then
+        label(panel,28,446,880,28,"Подлетите к объекту и замедлитесь до "..A.surveySpeed.." м/с. Автопилот остановится сам.",17,white,bold)
+        label(panel,28,478,880,24,"X   Тормозите вручную      /      F   Взаимодействуйте после открытия",15,steel)
+    else
+        local leg=A.surveyLeg(snap.p,guideRegion,guide.places[1].id)
+        label(panel,28,447,550,26,"Вы в системе "..system.name.."    /    Далее  •  "..leg.name,17,white,bold)
+        local action=leg.id=="lab" and "Получить ключ" or leg.id=="jade" and "Изучить облака" or "Перейти в другую систему"
+        label(panel,28,477,550,24,"F   "..action.."    /    L   Следующий участок",15,white)
+        button(panel,612,453,296,48,"Курс  •  "..leg.name,function() setCourse(leg) end,true)
+    end
+    refreshMap=function()
+        if A.surveyProgress(snap.p)~=n then switchPage(guideRegion) return end
+        for site,row in pairs(distances) do
+            row.Text=math.floor((site.pos-snap.pos).Magnitude).." м"
+        end
+    end
+end
+
+drawMap=function()
+    refreshMap=nil
+    overlay:ClearAllChildren()
+    if not mapOpen then return end
+    local panel=anchor(box(overlay,0,0,936,528,ink,.025),.5,.5,0,0)
+    mapPanel=panel
+    mapScale=Instance.new("UIScale",panel)
+    button(panel,793,18,116,32,"Закрыть  M",function() UI.toggleMap() end)
+    if guideRegion then
+        drawGuide(panel)
+        refreshMap()
+        return
+    end
+    label(panel,28,16,520,38,system.name.."    /    Карта системы",23,white,bold)
+    local book=button(panel,562,18,212,32,"",function() switchPage(system.id) end,false,ice)
+    local chart=box(panel,24,78,405,405,shade)
+    for i=1,8 do
+        box(chart,i*45,0,1,405,edge,.49)
+        box(chart,0,i*45,405,1,edge,.49)
+    end
+    local function project(pos)
+        return math.clamp(181+pos.X/16,12,393),math.clamp(256+pos.Z/16,12,393)
+    end
+    local rows={}
+    label(panel,26,489,406,20,"Ромб  /  ваша позиция в реальном времени",14,amber)
+    for i,site in ipairs(system.sites) do
+        local c=site.to and amber or (site.id=="rift" or site.id=="wreck") and red or ice
+        local px,py=project(site.pos)
+        local function go() setCourse(site) end
+        button(chart,px-13,py-13,27,27,tostring(i),go,false,c)
+        label(chart,math.clamp(px-47,0,310),py+13,94,19,site.name,13,c,bold,center)
+        local top=62+(i-1)*54
+        rows[i]=label(panel,451,top,357,25,"",16,c,bold)
+        local unlocked=site.to and snap.p.seen.lab and (not site.key or snap.p.seen[site.key])
+        local desc=unlocked and ("Открыт переход  →  "..A.systems[site.to].name) or site.desc
+        label(panel,451,top+24,360,20,desc,13,steel)
+        button(panel,816,top+4,93,36,"Курс",go,i==selected)
+        box(panel,451,top+51,458,1,edge)
+    end
+    label(panel,450,500,451,17,"Автопилот   /   ручное управление отменяет маршрут",13,steel)
+    local ship=box(chart,0,0,10,10,amber)
+    ship.Rotation=45
+    refreshMap=function()
+        local x,y=project(snap.pos)
+        ship.Position=off(x-5,y-5)
+        book.Text="L   Атлас    "..progress()
+        for i,site in ipairs(system.sites) do
+            local check=snap.p.visits and snap.p.visits[site.id] and "   •   открыто" or ""
+            rows[i].Text=i.."   "..site.name.."   /   "..math.floor((site.pos-snap.pos).Magnitude).." м"..check
+        end
+    end
+    refreshMap()
+end
+
+local function drawPost(panel,back)
+    local p=snap.p
+    local q=p.postal
+    local step=q.step
+    local row=Chapter.postStop(p)
+    local sys=A.systems[row.system]
+    local site=sys.byId[row.site]
+    local done=step==6
+    label(panel,26,12,470,38,"ПОЧТА ОБЛАКОВ     "..step.." / 6",24,white,bold)
+    button(panel,566,15,192,36,"Архив Палаты 7",back,false,ice)
+    button(panel,776,15,134,36,"Закрыть  K",UI.ward)
+    line(panel,64,936)
+    label(panel,26,83,280,24,"ПАМЯТНЫЕ ВЕЩИ",14,ice,bold)
+    if step==0 then label(panel,26,124,290,24,"Пока нет записей",16,steel) end
+    for i=1,step do
+        local item=Chapter.post[i]
+        label(panel,26,119+(i-1)*47,310,30,item.id.."   "..item.unique,15,white)
+    end
+    label(panel,26,422,301,25,"Баланс   /   "..p.credits.." кр.",17,ice,bold)
+    label(panel,26,452,310,25,A.reserved(p)>0 and "Под накладную занято 2 т" or "Свободно   /   "..(A.stats(p).hold-A.cargo(p)).." т",15,steel)
+    box(panel,342,83,1,405,edge)
+    label(panel,369,82,536,24,sys.name.."    /    "..site.name.."    •    "..(done and "Письмо" or row.id.."    +"..row.reward.." кр."),15,ice,bold)
+    label(panel,369,118,540,36,done and (q.branch=="mailbox" and "Доска обмена открытками" or "Личная папка в архиве") or row.title,23,white,bold)
+    local cost,income=Chapter.invoice(p)
+    local copy={
+        "После переклички слышен ещё один звук. Почтальон просит узнать его по записи.\n\n«Десять голосов. Динь. Тишина». Что прозвучало после голосов?",
+        "Павильону Прилива нужны две батареи. Своя партия займёт 2 т и обойдётся в "..cost.." кр. При сдаче вы получите "..income.." кр. за товар.\n\nАртель перевезёт груз бесплатно. Выручка останется у перевозчика.",
+        "Звон павильона совпадает с записью. Передайте накладную на две батареи. "..(q.mode=="own" and "За груз начислят "..income.." кр. и освободят 2 т." or "За груз получит деньги Артель.").." Награда за поручение начисляется отдельно.",
+        "В облаках отразились две строки. В каком порядке их прочитать?\n\n02 — только номер ящика\n01 — не пишите имён",
+        "Поселение примет любой из договоров. Артель откроет каталог номеров без имён. Спектр будет доставлять письма по личному приглашению.\n\nПосле подписи договор изменить нельзя.",
+        "Совет Ковчега ждёт договор. "..(q.branch=="mailbox" and "В Приливе появится доска обмена открытками." or "В Эхе появится личная папка для писем.").." Передайте печать и получите ответ из поселения.",
+    }
+    local here=Chapter.here(p,row,snap.mode,snap.pos)
+    local body=done and (here and "«"..Chapter.letter(p).."»\n\nПоселение хранит вашу переписку." or "Договор принят. Здесь можно снова прочесть ответ из поселения.") or copy[step+1]
+    label(panel,369,162,528,145,body,17,white).TextWrapped=true
+    local function act(x,w,text,code,primary)
+        button(panel,369+x,392,w,46,text,function() send("postal",(step+1)*10+code) end,primary)
+    end
+    if not here then
+        local nextStop=system.byId[Chapter.nextSite(p,row)]
+        if snap.mode=="surface" then
+            label(panel,369,353,522,30,"H   Взлетите на орбиту, затем откройте K",16,amber,bold)
+        else
+            label(panel,369,340,530,27,nextStop.to and "На месте нажмите F, затем снова откройте K" or "В пункте назначения откройте K",16,amber)
+            button(panel,369,392,526,46,"Курс  •  "..nextStop.name,function() UI.ward() send("postalRoute",step+1) end,true)
+        end
+    elseif not done then
+        if step==0 then
+            act(0,164,"Голос",1) act(178,164,"Звон",2) act(356,164,"Ветер",3)
+        elseif step==1 then
+            if p.credits>=cost and A.stats(p).hold-A.cargo(p)>=2 then act(0,253,"Своя  /  −"..cost.." кр.",1)
+            else label(panel,369,392,253,46,"Нужно 2 т и "..cost.." кр.",16,amber) end
+            act(266,260,"Артель  /  бесплатно",2,true)
+        elseif step==2 then act(0,526,"Сверить звон и сдать накладную",0,true)
+        elseif step==3 then act(0,253,"01  →  02",1) act(266,260,"02  →  01",2)
+        elseif step==4 then act(0,253,"Артель  /  Каталог",1) act(266,260,"Спектр  /  Приглашения",2)
+        else act(0,526,"Вручить договор совету",0,true) end
+    end
+    label(panel,369,451,530,57,snap.message or "",15,amber).TextWrapped=true
+end
+
+local function drawWard()
+    overlay:ClearAllChildren()
+    local p=snap.p
+    local c=p.chapter2
+    local panel=anchor(box(overlay,0,0,936,528,ink,.035),.5,.5,0,0)
+    mapPanel=panel
+    mapScale=Instance.new("UIScale",panel)
+    box(panel,0,0,5,66,ice)
+    if c.done.C10 then
+        if postOpen then
+            drawPost(panel,function() postOpen=false drawWard() end)
+            layoutPanels()
+            return
+        end
+        button(panel,555,15,202,36,"Почта облаков",function() postOpen=true drawWard() end,false,ice)
+    end
+    label(panel,26,12,370,38,"ПАЛАТА  7",25,white,bold)
+    local n=0
+    local available={}
+    for _,row in ipairs(Chapter.list) do
+        if c.done[row.id] then n+=1 end
+        if Chapter.active(p,row) then table.insert(available,row) end
+    end
+    if n==10 then archive=true end
+    label(panel,204,16,420,32,(n==10 and "Хранитель имён" or "Архив Ковчега").."    /    "..n.." из 10",15,ice,bold)
+    button(panel,776,15,134,36,"Закрыть  K",UI.ward)
+    line(panel,64,936)
+    button(panel,25,81,146,34,"Активные",function() archive=false chosen=nil drawWard() end,not archive)
+    button(panel,179,81,146,34,"Архив",function() archive=true chosen=nil drawWard() end,archive)
+    local rows=available
+    if archive then
+        rows={}
+        for _,row in ipairs(Chapter.list) do if c.done[row.id] then table.insert(rows,row) end end
+    end
+    local selectedRow=rows[1]
+    for _,row in ipairs(rows) do if row.id==chosen then selectedRow=row end end
+    chosen=selectedRow and selectedRow.id
+    for i,row in ipairs(rows) do
+        local text=(c.tracked==row.id and "◆  " or "")..row.title
+        button(panel,25,126+(i-1)*36,300,32,text,function() chosen=row.id drawWard() end,row==selectedRow)
+    end
+    box(panel,345,79,1,421,edge)
+    local function prose(y,h,txt,col)
+        local l=label(panel,372,y,525,h,txt,16,col or white)
+        l.TextWrapped=true
+        return l
+    end
+    if not selectedRow then
+        prose(105,86,p.sail and "Здесь появятся записи по мере выполнения заданий." or "Установите Гелиопарус в Ковчеге после экспедиции «Три огня». Клавиша J открывает её маршрут.",ice)
+        layoutPanels()
+        return
+    end
+    local row=selectedRow
+    local id=row.id
+    local sys=A.systems[row.system]
+    local progress=Chapter.progress(p,row)
+    label(panel,372,81,536,28,sys.name.."    /    "..sys.byId[row.site].name..(progress~="" and "    ·    "..progress or ""),15,ice,bold)
+    label(panel,372,118,530,36,row.title,25,white,bold)
+    prose(157,74,row.objective,steel)
+    box(panel,372,239,525,1,edge)
+    local reward=row.reward>0 and ("     +"..row.reward.." кр.") or ""
+    label(panel,372,248,528,28,row.unique..reward,16,amber,bold)
+    local notes={
+        C01="В списке наставницы пустует одна койка, а на полях десять разных имён.",
+        C02="Вместо помех слышна считалка. Дети называют друг друга именами деревьев.",
+        C03="Диспетчер узнал прозвища. В оранжерее Садов так названы десять деревьев.",
+        C04="Проверьте все три секции в любом порядке. В трюме не требуется свободное место.",
+        C05="В Приливе купите шёлк или соберите его в Садах. Гавань принимает партии любого размера.",
+        C06=c.choice and (c.choice=="artel" and "Хранитель списка — Артель. Пакет для приюта получен." or "Хранитель списка — Дозор. Пакет для приюта получен.") or ((p.rep["Артель"]>=2 and "Артель узнала вас." or "Покажите свидетельства из Садов и Гавани.").." Решение определит способ переписки. Дозор +1."),
+        C07="Наставница вывезла целый класс под именем одного пассажира. Палата 7 — их общий позывной.",
+        C08=c.choice=="artel" and "Пакет Линзы доставлен. Семьи подписывают лоскуты для общего панно." or "Пакет Линзы доставлен. Дети выбирают псевдонимы для безопасной переписки.",
+        C09=c.choice=="artel" and "Открытое письмо без имён. «Наши деревья снова цветут. Теперь у каждого есть адрес»." or "Запечатанное письмо. «Мы узнали ваши голоса. Пишите под старыми прозвищами».",
+        C10=c.choice=="artel" and "В Гавани висит общее панно. Десять семей снова могут писать друг другу." or "В Гавани загораются десять окон. Каждое означает, что семья получила письмо.",
+    }
+    prose(281,85,notes[id],white)
+    if archive then
+        prose(399,54,"Запись сохранена    /    Награда получена",ice)
+    elseif not Chapter.here(p,row,snap.mode,snap.pos) then
+        local nextSite=system.byId[Chapter.nextSite(p,row)]
+        local hint=snap.mode=="surface" and "Сначала H для взлёта" or (p.system==row.system and "После прибытия снова откройте K" or "У перехода нажмите F, затем K для следующего курса")
+        prose(366,44,hint,steel)
+        button(panel,372,427,525,50,"Отслеживать   →   "..nextSite.name,function()
+            UI.ward()
+            send("wardRoute",row.index)
+        end,true)
+    elseif id=="C05" then
+        button(panel,372,427,525,50,"Открыть рынок",function()
+            UI.ward()
+            page=6
+            dockPage(snap)
+        end,true)
+    else
+        local function act(x,w,text,code,done)
+            if done then label(panel,x,424,w,50,text.."  ✓",14,ice,bold,center)
+            else button(panel,x,424,w,50,text,function() send("ward",row.index*10+code) end,true) end
+        end
+        if id=="C06" then
+            act(372,255,"Артель",1)
+            act(642,255,"Дозор",2)
+        elseif c.sections[id] then
+            local total=id=="C04" and 3 or 2
+            local width=math.floor(537/total)
+            for i=1,total do
+                act(372+(i-1)*width,width-12,(id=="C04" and "Секция " or "Палата ")..i,i,c.sections[id][tostring(i)])
+            end
+        else
+            local actions={C01="Сверить список",C02="Разделить голоса",C03="Передать копию",C07="Сопоставить записи",C09="Прочесть письмо",C10="Передать подтверждение"}
+            act(372,525,actions[id],0)
+        end
+    end
+    layoutPanels()
+end
+
+function UI.ward()
+    if not snap or snap.mode=="down" or (mapOpen and not wardOpen) then return end
+    wardOpen=not wardOpen
+    mapOpen=wardOpen
+    dock.Visible=not wardOpen and snap.mode=="dock"
+    flight.Visible=not wardOpen and snap.mode~="dock"
+    overlay.Visible=wardOpen
+    if wardOpen then
+        chosen=snap.p.chapter2.tracked
+        postOpen=snap.p.chapter2.done.C10==true
+        archive=false
+        drawWard()
+    else
+        overlay:ClearAllChildren()
+        layoutPanels()
+    end
+end
+
+function UI.toggleMap(guide)
+    if not snap or wardOpen or snap.mode~="space" then return end
+    mapOpen=not mapOpen
+    guideRegion=mapOpen and guide and system.id or nil
+    drawMap()
+    overlay.Visible=mapOpen
+    flight.Visible=not mapOpen
+    layoutPanels()
+end
+function UI.toggleGuide()
+    if wardOpen then return end
+    if mapOpen and not guideRegion then switchPage(system.id) else UI.toggleMap(true) end
+end
+function UI.isMap() return mapOpen end
+function UI.go()
+    send("nav",selected)
+end
+
+-- The navigator only sees charted sites and the next surface objective.
+local function displayObject()
+    hud.detail.Visible=object~=nil
+    if not object then return end
+    local distance=(snap.pos-object.pos).Magnitude
+    hud.objectName.Text=object.name.."   ·   "..math.floor(distance).." м"
+    hud.objectTag.Text=object.id=="port" and "СТАНЦИЯ   /   РЫНОК" or object.tag
+    hud.objectUse.Text=distance<=object.radius and (object.id=="port" and "Стыковка" or "Взаимодействовать") or "Проложить курс"
+end
+-- A chart marker may be distant. Reject off-screen and hidden sites before cycling.
+local function projected(cam,site)
+    local point,onScreen=cam:WorldToViewportPoint(site.pos)
+    if not onScreen or point.Z<=0 then return end
+    if snap.mode=="space" then
+        local origin=cam.CFrame.Position
+        local ray=site.pos-origin
+        for _,other in ipairs(system.sites) do
+            if other==site or not other.solid then continue end
+            local d=other.pos-origin
+            local t=math.clamp(d:Dot(ray)/math.max(.001,ray:Dot(ray)),0,1)
+            if (d-ray*t).Magnitude<other.solid then return end
+        end
+        if site.id~="port" and workspace:FindFirstChild("Haven") then
+            local params=RaycastParams.new()
+            params.FilterType=Enum.RaycastFilterType.Include
+            params.FilterDescendantsInstances={workspace.Haven}
+            if workspace:Raycast(origin,ray,params) then return end
+        end
+    end
+    return (Vector2.new(point.X,point.Y)-cam.ViewportSize*.5).Magnitude
+end
+function UI.pickObject()
+    if not snap or mapOpen or (snap.mode~="space" and snap.mode~="surface") then return end
+    local cam=workspace.CurrentCamera
+    if snap.mode=="surface" then
+        object=nil
+        local beacon=A.beacons[snap.p.beacons+1]
+        if system.id=="rune" then
+            if beacon then object={name=beacon.name,pos=beacon.pos,tag="МАЯК   /   ДО 72 М",radius=72,beacon=true} end
+        else
+            object={name="Образец",pos=A.surface+A.samples[snap.sample],tag="КРИСТАЛЛ",radius=66,sample=true}
+        end
+        if object and not projected(cam,object) then object=nil end
+    else
+        local choices={}
+        for _,site in ipairs(system.sites) do
+            if site.id=="rift" or site.id=="wreck" then continue end
+            local score=projected(cam,site)
+            if score then table.insert(choices,{site=site,score=score}) end
+        end
+        table.sort(choices,function(a,b)
+            if a.score==b.score then return a.site.index<b.site.index end
+            return a.score<b.score
+        end)
+        local index=1
+        for i,v in ipairs(choices) do if v.site==object then index=i%#choices+1 break end end
+        object=choices[index] and choices[index].site or nil
+    end
+    displayObject()
+    if not object then
+        hud.toast.Text=snap.mode=="space" and "Нет видимых объектов   /   M   Открыть карту" or "Поверните камеру к маркеру   /   J   Маршрут"
+        toastUntil=os.clock()+3
+    end
+end
+local function useObject()
+    if not object or mapOpen then return end
+    if (snap.pos-object.pos).Magnitude<=object.radius then
+        send("use")
+    elseif object.beacon then send("expedition")
+    elseif object.sample then send("sample")
+    elseif object.index then send("nav",object.index) end
+end
+function UI.steering(enabled)
+    mouseMode=enabled
+    hud.mouse.Text=enabled and "C  Курсор" or "C  Штурвал"
+    hud.mouse.BackgroundColor3=enabled and ice or shade
+    hud.mouse.TextColor3=enabled and ink or white
+end
+function UI.build(action,toggleSteering)
+    send=action
+    local screen=Instance.new("ScreenGui")
+    screen.Name="PerigeeHUD"
+    screen.IgnoreGuiInset=true
+    screen.ResetOnSpawn=false
+    screen.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
+    screen.Parent=Players.LocalPlayer:WaitForChild("PlayerGui")
+    root=group(screen)
+    scale=Instance.new("UIScale")
+    scale.Parent=root
+    dock=group(root)
+    menu=anchor(box(dock,0,0,456,530,ink,1),.5,.5,0,10)
+    menuScale=Instance.new("UIScale",menu)
+    local caption=anchor(box(dock,0,0,356,68,ink,.18),1,1,-42,-37)
+    box(caption,0,0,3,68,amber)
+    hud={save=label(caption,18,34,331,24,"",14,steel)}
+    hud.galaxy=label(caption,18,6,320,28,"",15,white,bold)
+    flight=group(root)
+    local top=anchor(box(flight,0,0,482,58,ink,.14),.5,0,0,17)
+    hud.zone=label(top,5,5,472,23,"",15,ice,bold,center)
+    hud.job=label(top,5,29,472,21,"",14,white,normal,center)
+    hud.scan=box(top,0,55,0,3,amber)
+    local info=anchor(box(flight,0,0,306,154,ink,.12),0,1,26,-30)
+    hud.status=label(info,16,8,280,23,"",15,white,bold)
+    for i,key in ipairs({"shield","armor","hp","energy"}) do
+        local y=36+(i-1)*27
+        label(info,16,y,75,20,({"ЩИТ","БРОНЯ","КОРПУС","ЭНЕРГИЯ"})[i],12,steel,bold)
+        local track=box(info,100,y+7,138,6,edge)
+        bars[key]={fill=box(track,0,0,138,6,({ice,blue,white,amber})[i]),num=label(info,241,y,48,20,"",15,white,mono,right)}
+    end
+    local nav=anchor(box(flight,0,0,315,154,ink,.12),1,1,-26,-30)
+    hud.nav=nav
+    hud.speed=label(nav,17,7,280,36,"",24,white,bold)
+    hud.course=label(nav,17,48,291,22,"",16,ice,bold)
+    hud.near=label(nav,17,75,290,23,"",15,amber,bold)
+    hud.action=button(nav,16,107,135,32,"M   Карта",function()
+        if snap.mode=="surface" then send("use") else UI.toggleMap() end
+    end)
+    hud.returnToPort=button(nav,161,107,135,32,"H   Возврат",function() send("home") end)
+    local radar=anchor(box(flight,0,0,148,148,ink,.24),1,0,-26,68)
+    box(radar,74,7,1,134,edge)
+    box(radar,7,74,134,1,edge)
+    box(radar,71,71,7,7,white).Rotation=45
+    hud.radar=radar
+    hud.side=anchor(box(flight,0,0,254,245,ink,1),1,0,-26,227)
+    hud.sideZoom=Instance.new("UIScale",hud.side)
+    local tasks=box(hud.side,0,0,254,103,ink,.42)
+    tasks.Name="ActiveJobs"
+    local outline=Instance.new("UIStroke",tasks)
+    outline.Color,outline.Thickness,outline.Transparency=ice,1,.56
+    box(tasks,0,0,2,103,ice)
+    hud.tasks=tasks
+    hud.head=label(tasks,13,2,230,20,"АКТИВНЫЕ ЗАДАНИЯ",12,ice,bold)
+    hud.ward=button(tasks,7,1,240,22,"K    ПАЛАТА 7",UI.ward,false,ice)
+    hud.rows={}
+    -- One contract, the return letter and C02/C04/C05 may be open together.
+    for i=1,5 do hud.rows[i]=label(tasks,11,23+(i-1)*16,240,16,"",13,i<=2 and white or amber) end
+    local controls=box(hud.side,0,109,254,32,ink,1)
+    hud.controls=controls
+    hud.pick=button(controls,0,0,124,32,"N  Объект",UI.pickObject,false,ice)
+    hud.mouse=button(controls,130,0,124,32,"C  Штурвал",function() if toggleSteering then toggleSteering() end end)
+    local detail=box(hud.side,0,147,254,98,ink,.22)
+    hud.detail=detail
+    detail.Visible=false
+    hud.objectName=label(detail,12,4,192,25,"",15,white,bold)
+    hud.objectTag=label(detail,12,30,227,22,"",12,ice,bold)
+    button(detail,218,3,32,30,"×",function() object=nil displayObject() end)
+    hud.objectUse=button(detail,11,57,232,34,"",useObject,true)
+    local cross=anchor(box(flight,0,0,2,2,ice),.5,.5,0,0)
+    for i=-1,1,2 do
+        box(cross,i*18-4,0,9,2,white,.24)
+        box(cross,0,i*18-4,2,9,white,.24)
+    end
+    hud.cross=cross
+    local aim=anchor(box(flight,0,0,426,65,ink,.15),.5,1,0,-106)
+    hud.focus=label(aim,4,4,418,26,"",16,red,bold,center)
+    hud.range=label(aim,4,31,418,26,"",14,white,normal,center)
+    hud.aim=aim
+    local tip=anchor(box(flight,0,0,426,67,ink,.16),.5,1,0,-30)
+    hud.tip=tip
+    hud.keys=label(tip,3,3,420,22,"",13,white,normal,center)
+    hud.tips=label(tip,3,24,420,19,"",13,steel,normal,center)
+    hud.extra=label(tip,3,44,420,19,"",13,steel,normal,center)
+    overlay=group(root)
+    overlay.Visible=false
+    notices=anchor(box(root,0,0,510,37,ink,.055),.5,0,0,87)
+    hud.toast=label(notices,2,0,506,37,"Запуск бортовой системы…",15,amber,bold,center)
+    dock.Visible=false
+    flight.Visible=false
+end
+
+function UI.update(s)
+    snap=s
+    local p=s.p
+    if system~=A.systems[p.system] then
+        system=A.systems[p.system]
+        compare=nil
+        selected=1
+        hud.galaxy.Text=A.galaxies[system.galaxy].name.."    /    Система "..system.name
+        lastMode=nil
+    end
+    if lastMode~=s.mode then
+        object=nil
+        hud.detail.Visible=false
+        mapOpen,wardOpen=false,false
+        guideRegion,refreshMap=nil,nil
+        overlay.Visible=false
+        dock.Visible=s.mode=="dock"
+        flight.Visible=not dock.Visible
+        local window=textChat:FindFirstChildOfClass("ChatWindowConfiguration")
+        if window then
+            window.HorizontalAlignment=dock.Visible and Enum.HorizontalAlignment.Right or Enum.HorizontalAlignment.Left
+        end
+        if dock.Visible then
+            page=A.destination(p,"dock")=="port" and 7 or 1
+            following=false
+        end
+        if s.mode=="space" and lastMode=="dock" then selected=route(p).index end
+        lastMode=s.mode
+    end
+    if s.seq~=lastSeq then
+        if s.message then
+            toastUntil=os.clock()+3.4
+            hud.toast.Text=s.message
+        end
+        if s.mode=="dock" then dockPage(s) end
+        if wardOpen then drawWard() end
+        lastSeq=s.seq
+    end
+    if mapOpen and refreshMap then refreshMap() end
+    layoutPanels()
+    notices.Visible=not mapOpen and toastUntil~=nil and toastUntil>os.clock()
+    if s.mode=="dock" then
+        anchor(notices,1,1,-42,-116)
+        hud.save.Text=s.storage=="cloud" and "Облачный профиль  /  автосохранение" or "Studio  /  прогресс до остановки теста"
+        return
+    end
+    anchor(notices,.5,0,0,87)
+    local stats=A.stats(p)
+    for k,item in pairs(bars) do
+        item.fill.Size=off(138*math.clamp(s[k]/(stats[k] or 100),0,1),6)
+        item.num.Text=tostring(math.ceil(s[k]))
+    end
+    local surface=s.mode=="surface"
+    local job=A.jobs[p.job]
+    local site=A.near(s.pos,system)
+    local onAmber=surface and system.id=="rune"
+    hud.action.Text=surface and (onAmber and "F   Настроить" or "F   Сбор") or "M   Карта"
+    hud.returnToPort.Text=surface and "H   Взлёт" or "H   Возврат"
+    local zone=surface and (onAmber and "ЯНТАРЬ   /   КАЛЬДЕРА" or "ИНЕЯ   /   ПОВЕРХНОСТЬ") or system.name..(s.pos.Magnitude<=system.safe and "   /   БЕЗОПАСНАЯ ЗОНА" or "   /   СВОБОДНЫЙ КОСМОС")
+    hud.zone.Text=s.mode=="down" and "АВАРИЙНОЕ ВОЗВРАЩЕНИЕ" or zone
+    hud.tip.Visible=s.mode~="down"
+    hud.nav.Visible=hud.tip.Visible
+    hud.cross.Visible=hud.tip.Visible
+    hud.job.Text=job and job.desc or "Свободный полёт   /   задания в порту"
+    local goal=A.destination(p,s.mode)
+    local count=0
+    if job and p.progress<job.goal then
+        count+=1
+        hud.rows[count].Text=job.name.."   "..p.progress.." / "..job.goal
+    end
+    if goal and (not p.seen.echo or p.sail) then
+        count+=1
+        local nextStep=if surface then (onAmber and not p.sail and ("Маяки  "..p.beacons.."/3") or "На орбиту") else system.byId[goal].name
+        hud.rows[count].Text=(p.sail and "Запись   /   " or "Три огня   /   ")..nextStep
+    end
+    hud.head.Visible=not p.sail
+    hud.ward.Visible=p.sail
+    local delivery=Chapter.delivery(p)
+    hud.ward.Text=delivery and "K    ПОЧТА    "..p.postal.step.." / 6" or "K    ПАЛАТА 7"
+    if delivery then
+        count+=1
+        hud.rows[count].Text=delivery.id.."   "..delivery.title
+    end
+    for _,entry in ipairs(Chapter.list) do
+        if Chapter.active(p,entry) then
+            count+=1
+            hud.rows[count].Text=(p.chapter2.tracked==entry.id and "◆ " or "")..entry.title.."  "..Chapter.progress(p,entry)
+        end
+    end
+    for i,row in ipairs(hud.rows) do row.Visible=i<=count end
+    hud.tasks.Visible=count>0 and s.mode~="down"
+    hud.controls.Visible=s.mode~="down"
+    hud.pick.Visible=not onAmber or p.beacons<#A.beacons
+    if object and surface then
+        local nextObject=onAmber and A.beacons[p.beacons+1]
+        if (object.beacon and (not nextObject or object.pos~=nextObject.pos)) or (object.sample and object.pos~=A.surface+A.samples[s.sample]) then object=nil end
+    end
+    displayObject()
+    if system.peaceful then hud.job.Text=A.galaxies[system.galaxy].name.."   /   H порт «"..system.byId.port.name.."»" end
+    if not surface and goal and (following or system.peaceful) then
+        hud.job.Text=(p.sail and "Запись" or "Три огня").."    /    J   "..system.byId[goal].name.."    •    F   Действие"
+    end
+    if delivery and not surface and not goal then
+        hud.job.Text="Почта облаков    /    J   "..system.byId[Chapter.nextSite(p,delivery)].name.."    •    K   Журнал"
+    end
+    hud.scan.Size=off(482*(s.scan or 0),3)
+    hud.status.Text=stats.name.."    /    "..p.credits.." кр.    /    "..A.cargo(p).."/"..stats.hold.." т"
+    hud.speed.Text=math.floor(s.speed).." м/с     "..(surface and "ПОЛЁТ" or "R  "..s.ammo..(s.reload>0 and string.format("   %.1f с",s.reload) or ""))
+    if s.nav and system.byId[s.nav] then selected=system.byId[s.nav].index end
+    local dest=system.sites[selected]
+    local distance=(dest.pos-s.pos).Magnitude
+    if s.nav and not surface then
+        distance=math.max(0,distance-(dest.id=="port" and dest.radius or dest.stop))
+    end
+    hud.course.Text=surface and "H    Взлёт на орбиту" or (s.nav and "АВТО    " or "G    ")..dest.name.."   "..math.ceil(distance).." м"
+    if not surface and not s.nav and site and site.landmark then
+        if not (p.visits and p.visits[site.id]) then
+            hud.course.Text="X   Для атласа до "..A.surveySpeed.." м/с"
+        elseif site==dest then
+            hud.course.Text=site.name.."    /    L   Атлас  "..progress()
+        end
+    end
+    local prompt={port="F    Стыковка",rift="TAB    Выбрать противника",belt=s.mine>0 and "Бур  /  "..math.ceil(s.mine).." с" or "F    Добыть кобальт",ice="F    Спуск на Инею",gas="F    Отбор проб",wreck="F    Вскрыть груз",lab="F    Изучить сигнал"}
+    prompt.gate=p.seen.lab and "F    Переход → "..A.systems[system.byId.gate.to].name or "Закрыто   /   изучите Линзу"
+    prompt.arch=p.seen.jade and "F    Кромка → Руна" or "Закрыто   /   J к Нефриту"
+    prompt.amber="F    Спуск на Янтарь"
+    prompt.echo=p.seen.echo and "Сигнал прочитан   /   H в порт" or "F    Расшифровать сигнал"
+    prompt.garden=s.mine>0 and "До сбора  "..math.ceil(s.mine).." с" or "F    Сбор биошёлка"
+    prompt.jade=p.seen.jade and "Планета изучена" or "F    Анализ облаков"
+    prompt.lab=p.seen.lab and "Ключ получен   /   M → Врата" or "F    Ключ к вратам Таласа"
+    hud.near.Text=surface and "F    Взять образец до 66 м" or site and prompt[site.id] or "M   Карта      L   Атлас  "..progress()
+    hud.keys.Text=surface and "W S   Тяга     A D   Поворот     X   Тормоз" or "Z   Цель     T   Авто     ЛКМ / B   Огонь     R   Ракета"
+    hud.tips.Text=surface and "Летите к маркеру образца" or "W S   Тяга     A D   Поворот     ↑ ↓   Тангаж     X   Стоп"
+    hud.extra.Text=surface and "F   Сбор     H   Взлёт" or "C   Штурвал     N   Объект     Shift   Форсаж     M   Карта"
+    if onAmber then
+        local b=A.beacons[p.beacons+1]
+        hud.job.Text="Три огня    /    Маяки   "..p.beacons.." из 3"
+        hud.course.Text=b and ("J   "..b.name.."   "..math.floor((b.pos-s.pos).Magnitude).." м") or "H   Взлёт на орбиту"
+        hud.action.Visible=b~=nil
+        hud.near.Text=b and "F    Настроить маяк до 72 м" or "Затем J к архиву Эхо"
+        hud.tips.Text=b and "J   К маяку     F   Синхронизация     H   Взлёт" or "Сигнал собран     /     H   На орбиту"
+        hud.extra.Text=b and "При настройке не двигайтесь 3 с" or "На орбите нажмите J для курса к Эху"
+        if s.scan then hud.job.Text="Синхронизация    /    "..math.floor(s.scan*100).."%" end
+    else
+        hud.action.Visible=true
+    end
+    if mouseMode then hud.extra.Text="Мышь   Поворот     C   Вернуть курсор     X   Тормоз" end
+    if job and p.progress>=job.goal and not s.scan then hud.job.Text="Контракт выполнен   /   Заберите награду в порту" end
+    if s.mode=="down" then hud.job.Text=system.byId.port.name.."   /   Возвращение через "..(s.recoverIn or 0).." с" end
+    hud.aim.Visible=s.mode=="space" and s.target~=nil
+end
+
+local function mark(id,pos,txt,color,showOffscreen,cam,width,height)
+    local m=markers[id]
+    if not m then
+        local f=box(flight,0,0,2,2,ink,1)
+        local icon=box(f,-5,-5,10,10,color,1)
+        icon.Rotation=45
+        local stroke=Instance.new("UIStroke")
+        stroke.Thickness=2
+        stroke.Parent=icon
+        local name=label(f,-113,12,226,20,"",14,color,bold,center)
+        name.TextStrokeTransparency=.4
+        m={f=f,stroke=stroke,name=name}
+        markers[id]=m
+    end
+    local p=cam:WorldToViewportPoint(pos)
+    local x,y=p.X/scale.Scale-width*.5,p.Y/scale.Scale-height*.5
+    if p.Z<0 then x,y=-x,-y end
+    local k=math.max(math.abs(x)/(width*.5-108),math.abs(y)/(height*.5-146),1)
+    if p.Z<0 then
+        if math.abs(x)+math.abs(y)<1 then x=1 end
+        k=math.max(math.abs(x)/(width*.5-108),math.abs(y)/(height*.5-146))
+    end
+    if not showOffscreen and (k>1 or p.Z<0) then return end
+    m.f.Visible=true
+    m.f.Position=off(width*.5+x/k,height*.5+y/k)
+    m.name.Position=off(-113,color==ice and -38 or 15)
+    m.stroke.Color=color
+    m.name.TextColor3=color
+    m.name.Text=txt
+end
+
+function UI.render(cam,contacts)
+    local size=cam.ViewportSize
+    if size~=lastView then
+        scale.Scale=math.max(.1,math.min(size.X/1160,size.Y/660))
+        root.Size=off(size.X/scale.Scale,size.Y/scale.Scale)
+        lastView=size
+    end
+    if not snap or not flight.Visible then return end
+    local s=snap
+    local w,h=size.X/scale.Scale,size.Y/scale.Scale
+    for _,m in pairs(markers) do m.f.Visible=false end
+    for _,dot in pairs(dots) do dot.Visible=false end
+    if s.mode=="down" then return end
+    local flat=Vector3.new(s.dir.X,0,s.dir.Z).Unit
+    local function blip(id,pos,color)
+        if not dots[id] then dots[id]=box(hud.radar,0,0,6,6,color) end
+        local d=pos-s.pos
+        local v=Vector2.new(d:Dot(flat:Cross(Vector3.yAxis)),-d:Dot(flat))/29
+        if v.Magnitude>65 then v=v.Unit*65 end
+        dots[id].Position=off(71+v.X,71+v.Y)
+        dots[id].Visible=true
+    end
+    if s.mode=="surface" and system.id=="rune" then
+        local b=A.beacons[s.p.beacons+1]
+        if b then
+            mark("beacon",b.pos,b.name.."  "..math.floor((b.pos-s.pos).Magnitude).." м",amber,true,cam,w,h)
+            blip("beacon",b.pos,amber)
+        end
+    elseif s.mode=="surface" then
+        local pos=A.surface+A.samples[s.sample]
+        mark("sample",pos,"Образец  "..math.floor((pos-s.pos).Magnitude).." м",amber,true,cam,w,h)
+        blip("sample",pos,amber)
+    elseif s.mode=="space" then
+        for i,v in ipairs(system.sites) do
+            local dist=(v.pos-s.pos).Magnitude
+            local main=s.nav==v.id or object==v or (not s.nav and not object and selected==i)
+            blip(v.id,v.pos,ice)
+            if (not s.target or s.nav) and (main or dist<950) and dist>70 and not (v.id=="rift" and dist<800) then
+                mark(v.id,v.pos,v.name.."  "..math.floor(dist).." м",ice,main,cam,w,h)
+            end
+        end
+    end
+    for _,e in ipairs(contacts) do
+        local dist=(e.pos-s.pos).Magnitude
+        if dist>2000 or e.id=="p"..Players.LocalPlayer.UserId then continue end
+        local active=e.id==s.target
+        local color=e.ship and ice or red
+        blip(e.id,e.pos,color)
+        dots[e.id].BackgroundTransparency=math.clamp((dist-1550)/450,0,1)
+        if dist<950 or active then
+            local name=e.name or A.enemies[e.id].name
+            local txt=(active and "[ "..name.." ]" or name).."  "..math.floor(dist).." м"
+            if s.target and not active then txt="" end
+            mark(e.id,e.pos,txt,color,active,cam,w,h)
+            local fade=active and 0 or math.clamp((dist-650)/300,0,1)
+            markers[e.id].stroke.Transparency=fade
+            markers[e.id].name.TextTransparency=fade
+            markers[e.id].name.TextStrokeTransparency=.4+.6*fade
+            if active then
+                hud.aim.Visible=true
+                hud.focus.Text=name.."   /   "..e.state.."   /   "..math.ceil(e.shield+e.armor+e.hp).." HP"
+                hud.range.Text=(s.track and "АВТО" or "РУЧНОЕ").."    "..(dist>A.range and "Вне дальности лазера" or "Лазер в зоне").."    R  "..math.floor(s.lock*100).."%"
+            end
+        end
+    end
+end
+return UI

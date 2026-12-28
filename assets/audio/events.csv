@@ -1,0 +1,9 @@
+event,clip,file,SoundId
+explore,Orbit,Orbit.wav,
+thrust,Engine,Engine.wav,
+dock,Dock,Dock.wav,
+contact,Bump,Bump.wav,
+beaconFound,UI,UI.wav,
+scanComplete,UI,UI.wav,
+archiveSaved,UI,UI.wav,
+sampleLogged,UI,UI.wav,

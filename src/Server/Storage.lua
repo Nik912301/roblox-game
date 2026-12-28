@@ -1,0 +1,137 @@
+-- Local unpublished playtests never touch production profiles.
+local Run=game:GetService("RunService")
+local Http=game:GetService("HttpService")
+local Profile=require(script.Parent.Profile)
+local A=require(game.ReplicatedStorage.Perigee.Atlas)
+local Chapter=require(game.ReplicatedStorage.Perigee.Chapter)
+local Storage={}
+local store
+if game.GameId~=0 and not Run:IsStudio() then
+    store=game:GetService("DataStoreService"):GetDataStore("PerigeePilot_v1")
+end
+local session=game.JobId~="" and game.JobId or Http:GenerateGUID(false)
+local leases={}
+local function update(key,transform)
+    for n=1,3 do
+        local ok,result=pcall(function() return store:UpdateAsync(key,transform) end)
+        if ok then return result end
+        warn("[Perigee] DataStore attempt",n)
+        task.wait(n)
+    end
+end
+function Storage.load(player)
+    if not store then return Profile.new(),"session" end
+    local key="u"..player.UserId
+    local record=update(key,function(old)
+        if old and old.owner~=session and (old.expires or 0)>os.time() then return nil end
+        local p=Profile.read(old and old.data)
+        return {owner=session,expires=os.time()+180,data=p}
+    end)
+    if not record then return nil end
+    leases[player]={key=key}
+    return record.data,"cloud"
+end
+-- One in-flight write per lease. A retried UpdateAsync reuses the same receipt.
+local function commit(lease,p,release,claim)
+    local expected=p.rev
+    local nextProfile=Profile.read(p)
+    local receipt=Http:GenerateGUID(false)
+    nextProfile.rev=expected+1
+    local record=update(lease.key,function(old)
+        if not old then return nil end
+        if old.receipt==receipt then return old end
+        if old.owner~=session or old.data.rev~=expected then return nil end
+        local before=old.data.postal or {step=0}
+        local after=nextProfile.postal
+        if before.mode and before.mode~=after.mode or before.branch and before.branch~=after.branch then return nil end
+        local step=before.step or 0
+        if claim and string.sub(claim,1,1)=="D" then
+            if not old.data.chapter2.done.C10 or claim~="D"..(step+1) or after.step~=step+1 then return nil end
+        elseif after.step~=step then return nil end
+        if claim and (old.data.completed[claim] or (claim=="lights" and old.data.sail)) then return nil end
+        local previous=old.data.chapter2
+        if previous then
+            if previous.rev>nextProfile.chapter2.rev then return nil end
+            if previous.choice and previous.choice~=nextProfile.chapter2.choice then return nil end
+            if claim and previous.done[claim] then return nil end
+            for id in pairs(previous.done) do if not nextProfile.chapter2.done[id] then return nil end end
+        end
+        for id in pairs(old.data.completed) do
+            if not nextProfile.completed[id] then return nil end
+        end
+        if old.data.sail and not nextProfile.sail then return nil end
+        return {owner=release and "" or session,expires=release and 0 or os.time()+180,
+            receipt=receipt,data=nextProfile}
+    end)
+    if not record then
+        local ok,latest=pcall(function() return store:GetAsync(lease.key) end)
+        if ok then record=latest end
+    end
+    if not record or record.receipt~=receipt then return false end
+    p.rev=nextProfile.rev
+    return true
+end
+function Storage.save(player,p,release)
+    local lease=leases[player]
+    if not lease then return not store end
+    if not release and lease.busy then return true end
+    while lease.busy do task.wait(.1) end
+    if leases[player]~=lease then return false end
+    lease.busy=true
+    local ok,saved=pcall(commit,lease,p,release)
+    lease.busy=false
+    if release then leases[player]=nil end
+    return ok and saved
+end
+function Storage.port(player,p,cmd,index,mode,pos)
+    local function apply(profile)
+        if cmd=="postal" then return Chapter.deliver(profile,mode,pos,index) end
+        if cmd=="ward" then return Chapter.perform(profile,mode,pos,index) end
+        return Profile.port(profile,cmd,index)
+    end
+    local claim
+    if cmd=="postal" then
+        local row=Chapter.delivery(p)
+        if not row or math.floor(index/10)~=p.postal.step+1 then return end
+        claim=row.id
+    elseif cmd=="ward" then
+        local row=Chapter.list[math.floor(index/10)]
+        if not row then return end
+        claim=row.id
+    elseif cmd=="sellGoods" and index==3 and p.system=="nacre" and Chapter.active(p,Chapter.byId.C05) then
+        claim="C05"
+    elseif cmd=="report" then claim="lights"
+    elseif cmd=="record" then claim="return_log"
+    elseif cmd=="job" and index==p.job and A.jobs[index] and p.progress>=A.jobs[index].goal then
+        claim=A.jobs[index].id
+    elseif cmd=="mail" and p.mail and p.system=="thalas" then claim="mail" end
+    if not store or not claim then return apply(p) end
+    local lease=leases[player]
+    if not lease or lease.busy then return "Идёт сохранение. Повторите сдачу через секунду." end
+    local candidate=Profile.read(p)
+    local message=apply(candidate)
+    if candidate.credits<=p.credits and candidate.chapter2.rev==p.chapter2.rev and candidate.postal.step==p.postal.step then return message end
+    lease.busy=true
+    local ok,saved=pcall(commit,lease,candidate,false,claim)
+    if ok and saved then
+        if cmd=="postal" then
+            p.rev,p.postal=candidate.rev,candidate.postal
+            p.credits=mode=="dock" and candidate.credits or p.credits+Chapter.post[p.postal.step].reward
+        elseif cmd=="ward" and mode=="space" then
+            p.rev,p.chapter2=candidate.rev,candidate.chapter2
+            local row=Chapter.list[math.floor(index/10)]
+            if candidate.chapter2.done[row.id] then
+                p.credits+=row.reward
+                if row.id=="C06" then Profile.rep(p,"Дозор",1) end
+            end
+        else
+            table.clear(p)
+            for k,v in pairs(candidate) do p[k]=v end
+        end
+    else
+        message="Выплата не подтверждена. Проверьте журнал после входа."
+    end
+    lease.busy=false
+    return message
+end
+return Storage

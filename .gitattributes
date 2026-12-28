@@ -1,0 +1,3 @@
+# Preserve release bytes across checkouts, including XML and embedded scripts.
+* -text
+*.wav binary

@@ -1,0 +1,234 @@
+-- Local layout harness. Only mock UI primitives and invoke the game's UI functions.
+local baseline=false
+                local camera={}
+                local workspace={CurrentCamera=camera}
+                function camera:WorldToViewportPoint(p)
+                    return {X=self.ViewportSize.X/2+p.X*.01,Y=self.ViewportSize.Y/2+p.Y*.01,Z=2},true
+                end
+local op={}
+                local function vec(x,y) return setmetatable({X=x,Y=y},op) end
+                function op.__mul(a,b) return vec(a.X*b,a.Y*b) end
+                function op.__sub(a,b) return {Magnitude=math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2)} end
+local function sub(a,b)
+    return {Magnitude=math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2)}
+end
+local function v3(x,y,z) return setmetatable({X=x,Y=y,Z=z,Magnitude=math.sqrt(x*x+y*y+z*z)},{__sub=sub,__add=function(a,b) return v3(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end,__eq=function(a,b) return (a-b).Magnitude==0 end}) end
+local Vector2={new=vec}
+local Vector3={new=v3,zero=v3(0,0,0)}
+--POSTALCAMERA--
+local Color3={fromRGB=function(...) return {...} end}
+local UDim2={
+    new=function(a,b,c,d) return {a,b,c,d} end,
+    fromOffset=function(x,y) return {0,x,0,y} end,
+    fromScale=function(x,y) return {x,0,y,0} end,
+}
+local Enum={TextXAlignment={},Font={},ZIndexBehavior={},HorizontalAlignment={Left="Left",Right="Right"}}
+local Instance={}
+local methods={}
+function methods:GetChildren() return table.clone(self.children) end
+function methods:ClearAllChildren() self.children={} end
+function methods:Destroy() table.remove(self.Parent.children,table.find(self.Parent.children,self)) end
+function methods:FindFirstChild(name) return self[name] end
+function methods:WaitForChild(name) return assert(self[name]) end
+function methods:IsA(name) return self.class==name or (name=="GuiObject" and self.class=="Frame") end
+function Instance.new(class,parent)
+    local self=setmetatable({class=class,children={},Scale=1,Visible=true,Enabled=true,AnchorPoint=vec(0,0),Position={0,0,0,0},
+        Activated={Connect=function(s,fn) s.fn=fn end}},{
+        __index=methods,__newindex=function(t,k,v)
+            if k=="Parent" and v then table.insert(v.children,t) end
+            rawset(t,k,v)
+        end})
+    if parent then self.Parent=parent end
+    return self
+end
+local gui=Instance.new("PlayerGui")
+local player=Instance.new("Player")
+player.PlayerGui=gui
+local window={Enabled=true}
+local bar={Enabled=true}
+local chat={FindFirstChildOfClass=function(_,k)
+    return (k=="ChatWindowConfiguration" and window) or bar
+end}
+local services={Players={LocalPlayer=player},TextChatService=chat,GuiService={GetGuiInset=function() return vec(0,58) end}}
+local game={GetService=function(_,k) return services[k] end,ReplicatedStorage={Perigee={}}}
+local A=(function()
+--ATLAS--
+end)()
+local Chapter=(function()
+               local A=A
+               --CHAPTER--
+            end)()
+            game.ReplicatedStorage.Perigee.Chapter=Chapter
+            local function require(x) return x or A end
+local UI=(function()
+--UI--
+end)()
+local profile={system="SYSTEM_ID",cells=3,silk=2,completed={},seen={lab=true,jade=true},beacons=1,level={gun=0,hp=0,shield=0,speed=0,hold=0},ship=1,owned={["1"]=true},credits=100,job=1,progress=0,ore=0,kills=0,
+rep={["Артель"]=0,["Дозор"]=0,["Пепел"]=0,["Спектр"]=0}}
+Chapter.restore(profile) local s={p=profile,mode="dock",seq=0,pos=Vector3.zero,storage="session",hp=110,shield=90,armor=55,energy=100,speed=0,ammo=6,mine=0,reload=0}
+local function none() error("Unexpected game action") end
+local issued,index,turned=nil,nil,0 UI.build(function(cmd,n) issued,index=cmd,n end,function() turned+=1 end)
+local root=gui.children[1].children[1]
+local X,Y,left,top,right,bottom
+local seen,pages,cases=0,0,0
+local function verify()
+    local buttons={}
+    local function walk(t,x,y,w,h,scale)
+        if not t.Visible or t.class=="UIScale" or t.class=="UIStroke" then return end
+        local parentScale=scale
+        for _,child in ipairs(t.children) do
+            if child.class=="UIScale" then scale*=child.Scale end
+        end
+        local p,size=t.Position,t.Size
+        local a,b=w*size[1]+size[2]*scale,h*size[3]+size[4]*scale
+        x+=p[1]*w+p[2]*parentScale-t.AnchorPoint.X*a
+        y+=p[3]*h+p[4]*parentScale-t.AnchorPoint.Y*b
+        if t.class=="TextButton" then
+            assert(x>=0 and x+a<=X+.02 and y>=57 and y+b<=Y+.02,t.Text.." offscreen "..x.." "..y)
+            if right>left then
+                assert(x>=right or x+a<=left or y>=bottom or y+b<=top,string.format("%s overlap at %dx%d (%.1f,%.1f + %.1fx%.1f) chat %.1f..%.1f %.1f..%.1f page %d",t.Text,X,Y,x,y,a,b,left,right,top,bottom,pages))
+            end
+            buttons[t.Text]=t.Activated.fn
+            seen+=1
+        end
+        for _,v in ipairs(t.children) do walk(v,x,y,a,b,scale) end
+    end
+    walk(root,0,0,X,Y,1)
+    assert(next(buttons))
+    pages+=1
+    return buttons
+end
+
+for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{640,360},{390,844},{844,390},{1366,768}}) do
+    X,Y=unpack(size)
+    root.AbsoluteSize,root.AbsolutePosition=vec(X,Y),vec(0,0)
+    camera.ViewportSize=vec(X,Y)
+    for _,kind in ipairs(baseline and {"legacy"} or {"none","modern","legacy","wide","input"}) do
+        cases+=1
+        local function setChat(onRight)
+            local w=kind=="none" and 0 or math.min(kind=="wide" and 520 or 412,X*(kind=="wide" and .85 or .45))
+            left,top=onRight and X-w or 0,58
+            right,bottom=left+w,math.min(305,Y*.61)
+            window.Enabled=kind=="modern" or kind=="wide"
+            bar.Enabled=window.Enabled or kind=="input"
+            window.AbsoluteSize=vec(w,bottom-top-42)
+            window.AbsolutePosition=vec(left,top)
+            bar.AbsoluteSize=vec(w,42)
+            bar.AbsolutePosition=vec(left,bottom-42)
+            gui.Chat=nil
+            if kind=="legacy" then
+                gui.Chat=Instance.new("ScreenGui")
+                local frame=Instance.new("Frame",gui.Chat)
+                frame.AbsoluteSize=vec(w,bottom-top)
+                frame.AbsolutePosition=vec(left,top)
+            end
+        end
+        setChat(kind~="legacy")
+        s.mode="dock"
+        s.seq+=1
+        UI.update(s)
+        UI.render(camera,{})
+        UI.update(s)
+        if not baseline then assert(window.HorizontalAlignment=="Right") end
+        local buttons=verify()
+        for _,tab in ipairs({"Модули","Верфь","Задания","Трюм","Рынок","База"}) do
+            assert(buttons[tab],tab)()
+            buttons=verify()
+        end
+        buttons["Рынок"]()
+                local flipped=false
+                for text,action in pairs(verify()) do
+                    if string.find(text,"↻") then action() flipped=true break end
+                end
+                assert(flipped)
+                verify()
+                UI.expedition() verify()
+                profile.sail=true profile.seen.echo=true
+                s.seq+=1 UI.update(s)
+                local archive=verify()
+                archive["K  Палата 7"]()
+                local ward=verify()
+                if profile.system=="rune" then
+                    ward["Сверить список"]()
+                    assert(issued=="ward" and index==10)
+                end
+                ward["Закрыть  K"]()
+                profile.chapter2.done={C01=true,C03=true}
+                UI.ward()
+                local open=verify()
+                assert(open["Два голоса"] and open["Дышащий сад"] and open["Цена нити"])
+                open["Архив"]()
+                local history=verify()
+                assert(history["Лишняя койка"] and history["Невручённое"])
+                history["Закрыть  K"]()
+                Chapter.restore(profile)
+                archive=verify()
+                if profile.system=="nacre" then
+                    archive["Открыть  /  Артель +2"]() assert(issued=="record" and index==1)
+                    archive["Закрыть  /  Дозор +2"]() assert(issued=="record" and index==2)
+                end
+                profile.ending="private" s.seq+=1 UI.update(s) verify()
+                profile.ending=nil profile.sail=false profile.seen.echo=false
+                s.mode="space"
+        s.seq+=1
+        setChat(false)
+        UI.update(s)
+        if not baseline then assert(window.HorizontalAlignment=="Left") end
+        local b=verify()
+                local tasks
+                local function find(t)
+                    if t.Name=="ActiveJobs" then tasks=t end
+                    for _,c in ipairs(t.children) do find(c) end
+                end
+                find(root)
+                assert(tasks and tasks.Visible)
+                profile.sail=true profile.seen.echo=true profile.chapter2.done={C01=true,C03=true}
+                UI.update(s)
+                local active=0
+                for _,label in ipairs(tasks.children) do
+                    if label.class=="TextLabel" and label.Visible then active+=1 end
+                end
+                assert(active==5,"simultaneous jobs")
+                UI.ward() verify()["Закрыть  K"]()
+                profile.progress=2 profile.seen.echo=true profile.sail=true profile.ending="public" profile.chapter2.done={C01=true,C02=true,C03=true,C04=true,C05=true,C06=true,C07=true,C08=true,C09=true,C10=true}
+                UI.update(s)
+                assert(tasks.Visible,"D1 missing after C10")
+                profile.postal={step=6,mode="sealed",branch="relay"}
+                UI.update(s) assert(not tasks.Visible,"completed jobs retained")
+                profile.progress=0 profile.seen.echo=false profile.sail=false profile.ending=nil Chapter.restore(profile)
+                UI.update(s) assert(tasks.Visible)
+                b["C  Штурвал"]() assert(turned==cases)
+                UI.steering(true) assert(verify()["C  Курсор"]) UI.steering(false)
+                issued=nil
+                b["N  Объект"]()
+                assert(not issued,"select must not send")
+                verify()["Стыковка"]()
+                assert(issued=="use")
+                issued=nil
+                b["N  Объект"]()
+                assert(not issued)
+                verify()["Проложить курс"]()
+                local site=A.systems[profile.system].sites[index]
+                assert(issued=="nav" and site and site.id~="rift" and site.id~="wreck")
+                verify()["×"]()
+                if profile.system~="thalas" then
+                    s.mode="surface" s.sample=1 s.pos=A.surface
+                    UI.update(s)
+                    verify()["N  Объект"]()
+                    verify()["Проложить курс"]()
+                    assert(issued==(profile.system=="rune" and "expedition" or "sample"))
+                    s.pos=profile.system=="rune" and A.beacons[2].pos or A.surface+A.samples[1]
+                    UI.update(s)
+                    verify()["Взаимодействовать"]()
+                    assert(issued=="use")
+                    s.mode="space" s.pos=Vector3.zero UI.update(s)
+                end
+        assert(b["M   Карта"])()
+        UI.update(s)
+        --SURVEYUI--
+        assert(verify()["Закрыть  M"])()
+        --POSTALUI--
+        assert(not UI.isMap())
+    end
+end
+return "PASS UI layout",cases,"scenarios",pages,"views",seen,"button bounds"

@@ -1,0 +1,110 @@
+[
+  {
+    "name": "Tide",
+    "parts": 103,
+    "model": "RBXCivilTide",
+    "first": "RBXCivilTide0"
+  },
+  {
+    "name": "Ochre",
+    "parts": 8,
+    "model": "RBXCivilOchre",
+    "first": "RBXCivilOchre0"
+  },
+  {
+    "name": "Harbor",
+    "parts": 65,
+    "model": "RBXCivilHarbor",
+    "first": "RBXCivilHarbor0"
+  },
+  {
+    "name": "Garden",
+    "parts": 65,
+    "model": "RBXCivilGarden",
+    "first": "RBXCivilGarden0"
+  },
+  {
+    "name": "Courier",
+    "parts": 13,
+    "model": "RBXCivilCourier",
+    "first": "RBXCivilCourier0"
+  },
+  {
+    "name": "Relay",
+    "parts": 15,
+    "model": "RBXCivilRelay",
+    "first": "RBXCivilRelay0"
+  },
+  {
+    "name": "Basalt",
+    "parts": 18,
+    "model": "RBXCivilBasalt",
+    "first": "RBXCivilBasalt0"
+  },
+  {
+    "name": "Glacier",
+    "parts": 18,
+    "model": "RBXCivilGlacier",
+    "first": "RBXCivilGlacier0"
+  },
+  {
+    "name": "Caravan",
+    "parts": 22,
+    "model": "RBXCivilCaravan",
+    "first": "RBXCivilCaravan0"
+  },
+  {
+    "name": "Prism",
+    "parts": 20,
+    "model": "RBXCivilPrism",
+    "first": "RBXCivilPrism0"
+  },
+  {
+    "name": "Exchange",
+    "parts": 20,
+    "model": "RBXCivilExchange",
+    "first": "RBXCivilExchange0"
+  },
+  {
+    "name": "Arbor",
+    "parts": 21,
+    "model": "RBXCivilArbor",
+    "first": "RBXCivilArbor0"
+  },
+  {
+    "name": "Waymark",
+    "parts": 10,
+    "model": "RBXCivilWaymark",
+    "first": "RBXCivilWaymark0"
+  },
+  {
+    "name": "FrostFan",
+    "parts": 11,
+    "model": "RBXCivilFrostFan",
+    "first": "RBXCivilFrostFan0"
+  },
+  {
+    "name": "Lantern",
+    "parts": 12,
+    "model": "RBXPostalLantern0",
+    "first": "RBXPostalLantern1"
+  },
+  {
+    "name": "Parallax",
+    "parts": 14,
+    "model": "RBXPostalParallax0",
+    "first": "RBXPostalParallax1"
+  },
+  {
+    "name": "Folio",
+    "parts": 12,
+    "model": "RBXPostalFolio0",
+    "first": "RBXPostalFolio1"
+  },
+  {
+    "name": "Strata",
+    "parts": 13,
+    "model": "RBXPostalStrata0",
+    "first": "RBXPostalStrata1"
+  }
+]

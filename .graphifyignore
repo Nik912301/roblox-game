@@ -1,0 +1,13 @@
+.local/
+.git/
+build/
+**/node_modules/
+Backups/
+**/graphify-out/
+*.rbxlx
+*.rbxlx.lock
+*.rbxmx
+*.wav
+*.log
+.env*
+source/fixtures/world.xml

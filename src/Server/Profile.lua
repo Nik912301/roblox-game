@@ -1,0 +1,225 @@
+local A = require(game.ReplicatedStorage.Perigee.Atlas)
+local Chapter=require(game.ReplicatedStorage.Perigee.Chapter)
+local Profile = {}
+
+function Profile.new()
+    local p={version=2,rev=0,jobId="hunt",distinct={},lots={cells={},silk={}},crossed=false,mail=false,mailAt=0,collectAt=0,
+        ship=1,owned={["1"]=true},credits=100,ore=0,cells=0,silk=0,system=A.active,beacons=0,sail=false,level={gun=0,shield=0,speed=0,hp=0,hold=0},
+        rep={["Дозор"]=0,["Спектр"]=0,["Артель"]=0,["Пепел"]=0},seen={},completed={},kills=0,relic=false,job=1,progress=0}
+    p.visits={}
+    Chapter.restore(p)
+    return p
+end
+
+local function uint(v,cap)
+    return type(v)=="number" and v==v and math.clamp(math.floor(v),0,cap) or 0
+end
+
+function Profile.read(data)
+    local p=Profile.new()
+    if data==nil then return p end
+    assert(type(data)=="table" and (data.version==1 or data.version==2),"Unknown profile")
+    p.rev=uint(data.rev,1e12)
+    p.mail,p.crossed=data.mail==true,data.crossed==true
+    p.mailAt,p.collectAt=uint(data.mailAt,1e11),uint(data.collectAt,1e11)
+    p.credits=uint(data.credits,1e9)
+    p.kills=uint(data.kills,1e9)
+    for i in ipairs(A.ships) do
+        if data.owned[tostring(i)]==true then p.owned[tostring(i)]=true end
+    end
+    if p.owned[tostring(data.ship)] then p.ship=tonumber(data.ship) end
+    for k in pairs(p.level) do p.level[k]=uint(data.level[k],4) end
+    for k in pairs(p.rep) do p.rep[k]=math.clamp(tonumber(data.rep[k]) or 0,-100,100) end
+    for _,system in pairs(A.systems) do
+        for k in pairs(system.byId) do p.seen[k]=data.seen[k]==true end
+        if type(data.visits)=="table" then
+            for _,place in ipairs(A.guides[system.id].places) do
+                if data.visits[place.id]==true then p.visits[place.id]=true end
+            end
+        end
+    end
+    if p.seen.lab and A.systems[data.system] and (data.system~="rune" or p.seen.jade) then p.system=data.system end
+    p.beacons=uint(data.beacons,#A.beacons)
+    p.seen.echo=p.seen.echo and p.beacons==#A.beacons
+    p.sail=data.sail==true
+    if p.sail then
+        p.seen.lab,p.seen.jade,p.seen.echo,p.beacons=true,true,true,#A.beacons
+        if A.systems[data.system] then p.system=data.system end
+    end
+    Chapter.restore(p,data.chapter2)
+    Chapter.restorePost(p,data.postal)
+    p.relic=data.relic==true
+    local oldHold=({12,8,22,50,18})[p.ship]+p.level.hold*6
+    local base=A.stats(p).hold
+    local cap=math.max(base,data.version==1 and oldHold or uint(data.legacyHold,74))
+    cap-=A.reserved(p)
+    for _,good in ipairs(A.goods) do
+        p[good.key]=uint(data[good.key],cap)
+        cap-=p[good.key]
+    end
+    if A.cargo(p)>base then p.legacyHold=A.cargo(p) end
+    for k,lots in pairs(p.lots) do
+        local remaining=p[k]
+        for _,lot in ipairs(type(data.lots)=="table" and type(data.lots[k])=="table" and data.lots[k] or {}) do
+            if type(lot)=="table" and A.systems[lot.origin] and type(lot.cost)=="number" then
+                local n=uint(lot.count,remaining)
+                if n>0 then table.insert(lots,{origin=lot.origin,cost=uint(lot.cost,1e6),count=n}) end
+                remaining-=n
+            end
+        end
+    end
+    p.job=data.version==2 and (A.jobIndex[data.jobId] or 0) or uint(data.job,#A.jobs)
+    if type(data.completed)=="table" then
+        for i,job in ipairs(A.jobs) do
+            if data.completed[job.id]==true then
+                p.completed[job.id]=true
+                if p.job==i then p.job=0 end
+            end
+        end
+    end
+    p.jobId=A.jobs[p.job] and A.jobs[p.job].id or ""
+    p.progress=uint(data.progress,(A.jobs[p.job] or {}).goal or 0)
+    if p.jobId=="hunt" and type(data.distinct)=="table" then
+        for _,key in ipairs({"1","2"}) do if data.distinct[key] then p.distinct[key]=true end end
+    end
+    if p.sail and (data.ending=="public" or data.ending=="private") then
+        p.ending=data.ending
+        p.completed.return_log=true
+    end
+    return p
+end
+
+function Profile.rep(p,f,delta)
+    p.rep[f]=math.clamp(p.rep[f]+delta,-100,100)
+end
+
+function Profile.progress(p,id,count,event)
+    local job=A.jobs[p.job]
+    if not job or job.id~=id or p.completed[id] then return end
+    if id=="hunt" then
+        -- Only a unique server-confirmed encounter counts toward this contract.
+        if (event~=1 and event~=2) or p.distinct[tostring(event)] then return end
+        p.distinct[tostring(event)]=true
+    end
+    p.progress=math.min(job.goal,p.progress+count)
+end
+
+function Profile.loadCargo(p,k,n,cost)
+    p[k]+=n
+    if p.lots[k] then
+        table.insert(p.lots[k],{origin=p.system,cost=cost,count=n})
+    end
+end
+
+function Profile.repair(s)
+    if s.mode=="down" or s.mode=="dock" then return 0 end
+    local bill=math.ceil(.35*(s.stats.hp-s.hp)+.15*(s.stats.armor-s.armor))
+    local paid=math.clamp(bill,0,math.min(60,math.max(0,s.p.credits-30)))
+    s.p.credits-=paid
+    return paid
+end
+
+function Profile.port(p,action,index)
+    if action=="mail" then
+        if p.system=="rune" and not p.mail then
+            if p.mailAt>os.time() then return "Новый выпуск через "..(p.mailAt-os.time()).." с" end
+            p.mail=true
+            return "Почта Ковчега  /  доставьте в Прилив"
+        elseif p.system=="thalas" and p.mail then
+            p.mail,p.mailAt=false,os.time()+180
+            p.credits+=45
+            return "Архивная почта доставлена  /  +45 кр."
+        end
+        return "Почта ходит из Ковчега в Прилив"
+    elseif action=="record" then
+        if not p.sail or p.system~="nacre" or p.ending or (index~=1 and index~=2) then return end
+        p.ending=index==1 and "public" or "private"
+        p.completed.return_log=true
+        p.credits+=90
+        Profile.rep(p,index==1 and "Артель" or "Дозор",2)
+        return "Запись доставлена в Гавань  /  +90 кр."
+    elseif action=="report" then
+        if p.sail then return "Гелиопарус уже установлен" end
+        if p.system~="rune" or not p.seen.echo or p.beacons~=#A.beacons then return "Сначала расшифруйте сигнал в Эхе" end
+        p.sail=true
+        p.credits+=A.expeditionReward
+        Profile.rep(p,"Спектр",5)
+        return "Гелиопарус установлен  /  +"..A.expeditionReward.." кр.  •  Спектр +5"
+    elseif action=="upgrade" then
+        local m=A.modules[index]
+        if not m then return end
+        local n=p.level[m.key]
+        local price=A.cost(m,n)
+        if n>=A.maxLevel(m) then return "Максимальный уровень" end
+        if p.credits<price then return "Не хватает кредитов" end
+        p.credits-=price
+        p.level[m.key]+=1
+        return m.name.."  •  установлен уровень "..(n+1)
+    elseif action=="ship" then
+        local ship=A.ships[index]
+        if not ship then return end
+        if ship.hold+p.level.hold*2<A.cargo(p) then return "Сначала разгрузите трюм" end
+        local key=tostring(index)
+        if not p.owned[key] then
+            if p.credits<ship.price then return "Не хватает кредитов" end
+            p.credits-=ship.price
+            p.owned[key]=true
+        end
+        p.ship=index
+        p.legacyHold=nil
+        return "Активный корабль  •  "..ship.name
+    elseif action=="buy" or action=="fill" or action=="sellGoods" or action=="sell" then
+        local good=A.goods[action=="sell" and 1 or index]
+        if not good then return end
+        local k=good.key
+        local buy,sell=A.prices(p,k)
+        if action=="sell" or action=="sellGoods" then
+            if p[k]==0 then return "Нет товара в трюме" end
+            local total=p[k]*sell
+            local profitable=0
+            for _,lot in ipairs(p.lots[k] or {}) do
+                if lot.origin~=p.system and sell>lot.cost then profitable+=lot.count end
+            end
+            if p.crossed and profitable>=3 and p[k]>=3 then
+                Profile.rep(p,"Артель",1)
+                p.crossed=false
+            end
+            local extra=k=="silk" and Chapter.sold(p,p.lots.silk,p.silk)
+            if p.lots[k] then p.lots[k]={} end
+            p.credits+=total
+            p[k]=0
+            p.legacyHold=nil
+            if A.cargo(p)>A.stats(p).hold then p.legacyHold=A.cargo(p) end
+            return good.name.."  /  продано на "..total.." кр."..(extra and "  •  "..extra or "")
+        end
+        if buy<=0 then return "Кобальт добывается в Россыпи" end
+        local free=A.stats(p).hold-A.cargo(p)
+        if free<=0 then return "Трюм заполнен" end
+        if p.credits<buy then return "Не хватает кредитов" end
+        local quantity=action=="fill" and math.min(free,math.floor(p.credits/buy)) or 1
+        p.credits-=quantity*buy
+        Profile.loadCargo(p,k,quantity,buy)
+        return good.name.."  +"..quantity.." т  /  −"..quantity*buy.." кр."
+    elseif action=="job" then
+        local job=A.jobs[index]
+        if not job then return end
+        if p.completed[job.id] then return "Контракт уже закрыт" end
+        if p.job==0 then
+            p.job,p.jobId,p.distinct=index,job.id,{}
+            return "Принято  •  "..job.name
+        end
+        if p.job~=index then return "Сначала завершите или отмените текущее задание" end
+        if p.progress<job.goal then return "Задание ещё не выполнено" end
+        p.completed[job.id]=true
+        p.credits+=job.reward
+        Profile.rep(p,job.faction,2)
+        p.job,p.progress,p.jobId,p.distinct=0,0,"",{}
+        return "Контракт закрыт  +"..job.reward.." кр."
+    elseif action=="cancel" then
+        if A.jobs[p.job] and p.progress>=A.jobs[p.job].goal then return "Заберите награду за контракт" end
+        p.job,p.progress,p.jobId,p.distinct=0,0,"",{}
+        return "Контракт отменён"
+    end
+end
+
+return Profile
