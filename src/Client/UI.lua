@@ -33,7 +33,7 @@ local guideRegion,refreshMap
 local archive,chosen
 local snap
 local menuScale,mapPanel,mapScale
-local object,mouseMode
+local object,mouseMode,lastNav
 
 -- Use the wider side of the screen outside the chat column. Coordinates in HUD units.
 local function panelLayout(width,height,first,last,bottom,isDock,top)
@@ -362,11 +362,21 @@ local function progress(region)
     return n.."/"..total
 end
 local function setCourse(site)
+    if object and object~=site then
+        object=nil
+        hud.detail.Visible=false
+    end
     selected=site.index
     send("nav",selected)
     UI.toggleMap()
 end
 local drawMap
+local function lengthText(metres)
+    if metres<1000 then return math.ceil(metres).." м" end
+    return (string.format("%.2f км",metres/1000):gsub("%.",","))
+end
+local driveNames={cruise="Крейсерский ход",boost="Форсаж",approach="Подход",maneuver="Манёвр"}
+
 local function switchPage(region)
     guideRegion=region
     drawMap()
@@ -421,7 +431,7 @@ local function drawGuide(panel)
     refreshMap=function()
         if A.surveyProgress(snap.p)~=n then switchPage(guideRegion) return end
         for site,row in pairs(distances) do
-            row.Text=math.floor((site.pos-snap.pos).Magnitude).." м"
+            row.Text=lengthText((site.pos-snap.pos).Magnitude)
         end
     end
 end
@@ -446,11 +456,12 @@ drawMap=function()
         box(chart,i*45,0,1,405,edge,.49)
         box(chart,0,i*45,405,1,edge,.49)
     end
+    local metresPerPixel=16*A.spacing
     local function project(pos)
-        return math.clamp(181+pos.X/16,12,393),math.clamp(256+pos.Z/16,12,393)
+        return math.clamp(181+pos.X/metresPerPixel,12,393),math.clamp(256+pos.Z/metresPerPixel,12,393)
     end
     local rows={}
-    label(panel,26,489,406,20,"Ромб  /  ваша позиция в реальном времени",14,amber)
+    label(panel,26,489,406,20,"Ромб  •  вы      /      Клетка  •  "..lengthText(45*metresPerPixel),14,amber)
     for i,site in ipairs(system.sites) do
         local c=site.to and amber or (site.id=="rift" or site.id=="wreck") and red or ice
         local px,py=project(site.pos)
@@ -474,7 +485,7 @@ drawMap=function()
         book.Text="L   Атлас    "..progress()
         for i,site in ipairs(system.sites) do
             local check=snap.p.visits and snap.p.visits[site.id] and "   •   открыто" or ""
-            rows[i].Text=i.."   "..site.name.."   /   "..math.floor((site.pos-snap.pos).Magnitude).." м"..check
+            rows[i].Text=i.."   "..site.name.."   /   "..lengthText((site.pos-snap.pos).Magnitude)..check
         end
     end
     refreshMap()
@@ -686,8 +697,14 @@ function UI.toggleGuide()
     if mapOpen and not guideRegion then switchPage(system.id) else UI.toggleMap(true) end
 end
 function UI.isMap() return mapOpen end
+-- N previews a site without changing the route. G confirms the open card.
+local function courseChoice()
+    if object and object.index and system.sites[object.index]==object then return object end
+    return system.sites[selected]
+end
 function UI.go()
-    send("nav",selected)
+    if not snap or mapOpen or snap.mode~="space" then return end
+    send("nav",courseChoice().index)
 end
 
 -- The navigator only sees charted sites and the next surface objective.
@@ -695,8 +712,9 @@ local function displayObject()
     hud.detail.Visible=object~=nil
     if not object then return end
     local distance=(snap.pos-object.pos).Magnitude
-    hud.objectName.Text=object.name.."   ·   "..math.floor(distance).." м"
+    hud.objectName.Text=object.name.."   ·   "..lengthText(distance)
     hud.objectTag.Text=object.id=="port" and "СТАНЦИЯ   /   РЫНОК" or object.tag
+    if object.index then hud.objectTag.Text..="    •    G   Курс" end
     hud.objectUse.Text=distance<=object.radius and (object.id=="port" and "Стыковка" or "Взаимодействовать") or "Проложить курс"
 end
 -- A chart marker may be distant. Reject off-screen and hidden sites before cycling.
@@ -716,6 +734,12 @@ local function projected(cam,site)
             local params=RaycastParams.new()
             params.FilterType=Enum.RaycastFilterType.Include
             params.FilterDescendantsInstances={workspace.Haven}
+            -- On very long lines of sight only the segment near Haven can hit its geometry.
+            if ray.Magnitude>12000 then
+                local axis=ray.Unit
+                local start=math.clamp(-origin:Dot(axis)-500,0,ray.Magnitude-1000)
+                origin,ray=origin+axis*start,axis*1000
+            end
             if workspace:Raycast(origin,ray,params) then return end
         end
     end
@@ -760,7 +784,7 @@ local function useObject()
         send("use")
     elseif object.beacon then send("expedition")
     elseif object.sample then send("sample")
-    elseif object.index then send("nav",object.index) end
+    elseif object.index then UI.go() end
 end
 function UI.steering(enabled)
     mouseMode=enabled
@@ -862,6 +886,12 @@ end
 
 function UI.update(s)
     snap=s
+    -- A newly confirmed route (e.g. H or a quest) supersedes an unrelated preview.
+    -- Repeated snapshots of the same route must not close a new card.
+    if s.mode=="space" and s.nav and s.nav~=lastNav and object and object.id~=s.nav then
+        object=nil
+    end
+    lastNav=s.nav
     local p=s.p
     if system~=A.systems[p.system] then
         system=A.systems[p.system]
@@ -969,12 +999,10 @@ function UI.update(s)
     hud.status.Text=stats.name.."    /    "..p.credits.." кр.    /    "..A.cargo(p).."/"..stats.hold.." т"
     hud.speed.Text=math.floor(s.speed).." м/с     "..(surface and "ПОЛЁТ" or "R  "..s.ammo..(s.reload>0 and string.format("   %.1f с",s.reload) or ""))
     if s.nav and system.byId[s.nav] then selected=system.byId[s.nav].index end
-    local dest=system.sites[selected]
-    local distance=(dest.pos-s.pos).Magnitude
-    if s.nav and not surface then
-        distance=math.max(0,distance-(dest.id=="port" and dest.radius or dest.stop))
-    end
-    hud.course.Text=surface and "H    Взлёт на орбиту" or (s.nav and "АВТО    " or "G    ")..dest.name.."   "..math.ceil(distance).." м"
+    local dest=s.nav and system.sites[selected] or courseChoice()
+    local remaining,phase,eta,zoneHint=A.transit(s,stats)
+    local distance=remaining or (dest.pos-s.pos).Magnitude
+    hud.course.Text=surface and "H    Взлёт на орбиту" or (s.nav and "АВТО    " or "G    ")..dest.name.."   "..lengthText(distance)
     if not surface and not s.nav and site and site.landmark then
         if not (p.visits and p.visits[site.id]) then
             hud.course.Text="X   Для атласа до "..A.surveySpeed.." м/с"
@@ -994,6 +1022,14 @@ function UI.update(s)
     hud.keys.Text=surface and "W S   Тяга     A D   Поворот     X   Тормоз" or "Z   Цель     T   Авто     ЛКМ / B   Огонь     R   Ракета"
     hud.tips.Text=surface and "Летите к маркеру образца" or "W S   Тяга     A D   Поворот     ↑ ↓   Тангаж     X   Стоп"
     hud.extra.Text=surface and "F   Сбор     H   Взлёт" or "C   Штурвал     N   Объект     Shift   Форсаж     M   Карта"
+    if phase then
+        local hint=site==dest and hud.near.Text or "X   Стоп"
+        hud.near.Text=driveNames[phase]..(eta and ("    •    ≈ "..eta.." с") or "")
+        local context=zoneHint=="belt" and "Пояс астероидов" or "Автопилот"
+        if s.cooling then context="Заряд форсажа"
+        elseif mouseMode and phase=="cruise" then context="Shift   Форсаж" end
+        hud.tips.Text=context.."     /     "..hint
+    end
     if onAmber then
         local b=A.beacons[p.beacons+1]
         hud.job.Text="Три огня    /    Маяки   "..p.beacons.." из 3"
@@ -1061,7 +1097,10 @@ function UI.render(cam,contacts)
         if not dots[id] then dots[id]=box(hud.radar,0,0,6,6,color) end
         local d=pos-s.pos
         local v=Vector2.new(d:Dot(flat:Cross(Vector3.yAxis)),-d:Dot(flat))/29
-        if v.Magnitude>65 then v=v.Unit*65 end
+        -- Leave nearby contacts legible, compress distant bearings into the outer band.
+        if v.Magnitude>30 then
+            v=v.Unit*math.min(65,30+(v.Magnitude-30)/6)
+        end
         dots[id].Position=off(71+v.X,71+v.Y)
         dots[id].Visible=true
     end
@@ -1081,7 +1120,7 @@ function UI.render(cam,contacts)
             local main=s.nav==v.id or object==v or (not s.nav and not object and selected==i)
             blip(v.id,v.pos,ice)
             if (not s.target or s.nav) and (main or dist<950) and dist>70 and not (v.id=="rift" and dist<800) then
-                mark(v.id,v.pos,v.name.."  "..math.floor(dist).." м",ice,main,cam,w,h)
+                mark(v.id,v.pos,v.name.."  "..lengthText(dist),ice,main,cam,w,h)
             end
         end
     end

@@ -8,11 +8,52 @@ do
     issued=nil
     UI.pickObject()
     assert(verify()["Стыковка"] and issued==nil,"near N")
+    -- Preview a planet while a different route is active. N must not steer.
+    s.nav="gate"
+    UI.update(s)
     view=planet
     UI.pickObject()
+    UI.update(s)
     assert((planet.pos-s.pos).Magnitude>950 and not issued)
+    assert(findLabel(root,"АВТО    "..sys.byId.gate.name),"preview changed live course")
+    UI.go()
+    assert(issued=="nav" and index==planet.index,"G sent the previous route instead of the N preview")
+    issued,index=nil,nil
     assert(verify()["Проложить курс"])()
     assert(issued=="nav" and index==planet.index,"far N")
+    assert(findLabel(root,"G   Курс"),"missing shortcut hint")
+    -- Closing an unconfirmed card keeps the original destination.
+    verify()["×"]()
+    issued,index=nil,nil
+    UI.go()
+    assert(issued=="nav" and index==sys.byId.gate.index,"closed card overrode the active route")
+    s.nav=nil
+    issued,index=nil,nil
+    UI.pickObject() UI.update(s)
+    assert(not issued and findLabel(root,"G    "..planet.name.."   "),"idle course hint disagrees with N")
+    UI.go()
+    assert(issued=="nav" and index==planet.index)
+    s.nav=planet.id
+    UI.update(s)
+    assert(verify()["Проложить курс"],"card lost when its course was confirmed")
+    -- Another acknowledged route, or a direct map choice, replaces the old preview.
+    s.nav="port"
+    UI.update(s)
+    assert(not verify()["Проложить курс"],"stale card after returning home")
+    s.nav=nil
+    UI.update(s)
+    UI.pickObject()
+    UI.toggleMap()
+    issued,index=nil,nil
+    UI.go()
+    assert(not issued,"G through map")
+    verify()[tostring(sys.byId.gate.index)]()
+    assert(issued=="nav" and index==sys.byId.gate.index)
+    UI.update(s)
+    assert(not verify()["Проложить курс"],"map course did not clear the old card")
+    issued,index=nil,nil
+    UI.go()
+    assert(issued=="nav" and index==sys.byId.gate.index,"G ignored map choice")
     issued=nil
     view=nil
     UI.pickObject() UI.update(s)

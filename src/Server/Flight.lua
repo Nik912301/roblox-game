@@ -27,6 +27,7 @@ function Flight.reset(s)
     s.hit,s.fire,s.rocket,s.lock=-100,0,0,0
     s.bank,s.yawRate,s.pitchRate=0,0,0
     s.recover,s.impactAt=nil,nil
+    s.drive,s.cooling=nil,false
 end
 
 function Flight.launch(s)
@@ -103,6 +104,8 @@ function Flight.step(s,dt,t,enemies)
     local goal
     local speed=surface and 86 or s.stats.speed
     local autoVelocity
+    s.drive=nil
+    if s.energy>=30 then s.cooling=false end
     if s.nav then
         local site=system.byId[s.nav]
         if surface then
@@ -110,24 +113,31 @@ function Flight.step(s,dt,t,enemies)
         end
         if not site then s.nav=nil return end
         local d=site.pos-s.pos
-        if d.Magnitude<=site.stop+4 or (s.nav=="port" and d.Magnitude<=site.radius) then
+        if d.Magnitude<=A.arrivalRadius(site) then
             local dock=s.nav=="port"
             s.nav=nil
             s.vel=zero
             if dock then return "dock" end
             return "arrival"
         end
-        local limit
-        goal,limit=Obstacles.course(s,d.Unit,d.Magnitude-site.stop)
+        local limit,clear
+        goal,limit,clear=Obstacles.course(s,d.Unit,d.Magnitude-site.stop)
         local cruise=s.p.sail and not surface and 1.6875 or 1.35
-        autoVelocity=goal*math.min(speed*cruise,(d.Magnitude-site.stop)*2.5,limit)
+        local top=speed*cruise
+        if not surface then
+            top,s.drive=A.driveLimit(top,clear,limit,u.boost and not s.cooling and s.energy>1)
+        end
+        autoVelocity=goal*math.min(top,(d.Magnitude-site.stop)*2.5,limit)
     elseif target and s.track then
         local delta=target.pos-s.pos
         if delta.Magnitude>.01 then goal=delta.Unit end
     end
     turn(s,goal,yaw,pitch,dt)
     local boost=u.boost and thrust>0 and s.energy>1 and not surface
-    if boost then
+    if s.drive=="boost" then
+        s.energy=math.max(0,s.energy-dt*28)
+        if s.energy<=1 then s.cooling=true end
+    elseif boost then
         speed*=1.75
         s.energy=math.max(0,s.energy-dt*28)
     else

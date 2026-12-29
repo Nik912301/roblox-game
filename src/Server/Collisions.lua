@@ -1,3 +1,4 @@
+local A=require(game.ReplicatedStorage.Perigee.Atlas)
 local Obstacles=require(script.Parent.Obstacles)
 local Collisions={}
 -- Minimum closing speed, damage per unit over it, catastrophic impact speed.
@@ -75,12 +76,13 @@ function Collisions.traffic(w)
     -- Keep both trade lanes on the far side of the port's -Z launch corridor.
     if side.Z<0 then side=-side end
     for i=1,2 do
-        local a=w.time*.084+(i-1)*math.pi
+        local rate=.084/math.sqrt(A.spacing)
+        local a=w.time*rate+(i-1)*math.pi
         -- Leave the centreline clear for traffic entering the system.
         local pos=route*(.54+.35*math.cos(a))+side*(245+175*math.sin(a))
         local tangent=side*(175*math.cos(a))-route*(.35*math.sin(a))
         local b=w.haulers[i] or {id="cargo"..i,cargo=true,mode="space",name="Артель 0"..i}
-        b.previous,b.pos,b.dir,b.vel=b.pos or pos,pos,tangent.Unit,tangent*.084
+        b.previous,b.pos,b.dir,b.vel=b.pos or pos,pos,tangent.Unit,tangent*rate
         w.haulers[i]=b
     end
 end

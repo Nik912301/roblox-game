@@ -10,8 +10,8 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'assets'
-PLACE = ROOT / 'Perigee.rbxlx'
-CLOUD_MAIL_SHA256 = '5cb2de39f4c944971cf35f7b52055de9eb75ddfcfe6529627cc6993ac70285aa'
+PLACE = ROOT / 'Perigee-Final.rbxlx'
+RELEASE_SHA256 = '1dbe1630e9d7267947bd7a7f5ffad7731abc4ec09e5a4978c6b7ae1282a217b1'
 
 
 def require(valid, message):
@@ -120,12 +120,12 @@ def assemble():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, help='Write only to a new .rbxlx file')
-    parser.add_argument('--release', action='store_true', help='Require the tested Cloud Mail SHA-256')
+    parser.add_argument('--release', action='store_true', help='Require the Deep Space SHA-256')
     args = parser.parse_args()
     data = assemble()
     digest = hashlib.sha256(data).hexdigest()
     if args.release:
-        require(digest == CLOUD_MAIL_SHA256, 'Cloud Mail release hash mismatch')
+        require(digest == RELEASE_SHA256, 'Deep Space release hash mismatch')
     path = args.output.resolve() if args.output else PLACE
     require(path.suffix == '.rbxlx', 'Output must be an .rbxlx file')
     if path.exists():

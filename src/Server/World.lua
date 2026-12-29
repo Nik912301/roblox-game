@@ -337,6 +337,10 @@ function World:snapshot(s)
         "nav","sample","message","seq","storage"}) do snap[k]=s[k] end
     snap.vel=s.vel
     snap.speed=s.vel.Magnitude
+    if s.nav and s.mode=="space" then
+        snap.drive=s.drive
+        snap.cooling=s.cooling
+    end
     snap.recoverIn=s.recover and math.clamp(math.ceil(s.recover-self.time),0,4) or nil
     snap.scan=s.scan and math.clamp((self.time-s.scan)/A.scanSeconds,0,1) or nil
     snap.reload=math.max(0,s.rocket-self.time)

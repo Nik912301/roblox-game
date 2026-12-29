@@ -96,14 +96,21 @@ end
 -- Steer toward the closest clear tangent before the velocity response catches up.
 function Obstacles.course(s,goal,distance)
     local nearest,avoid,limit=math.huge,goal,math.huge
+    local clear=distance
+    local rockGap,away=56,nil
     local margin=s.mode=="surface" and 12 or math.max(29,s.vel.Magnitude*.12)
     for _,zone in ipairs(s.world.zones[s.mode]) do
         if zone.id and zone.id==s.nav then continue end
         local delta=zone.pos-s.pos
+        local gap=delta.Magnitude-zone.r
+        clear=math.min(clear,gap)
+        if zone.kind=="rock" and gap<rockGap and delta.Magnitude>.01 then
+            rockGap,away=gap,-delta.Unit
+        end
         local along=delta:Dot(goal)
         if zone.kind=="rock" and along>=-zone.r then
             -- In a cluster a turn around one stone can expose another.
-            limit=math.min(limit,math.max(48,(delta.Magnitude-zone.r)*1.65))
+            limit=math.min(limit,math.max(48,gap*1.65))
         end
         if along<=0 then continue end
         local radius=zone.r+margin
@@ -119,7 +126,19 @@ function Obstacles.course(s,goal,distance)
         avoid=goal*math.cos(angle)+side.Unit*math.sin(angle)
         nearest=along-radius
     end
-    return avoid,limit
+    -- The tangent past one rock may point into its neighbour. Slide along the
+    -- nearest surface before the six-metre hull reaches it, even on a side pass.
+    if away then
+        local outward=avoid:Dot(away)
+        local minimum=math.clamp((20-rockGap)/36,-1,.7)
+        if outward<minimum then
+            local tangent=avoid-away*outward
+            if tangent.Magnitude<.001 then tangent=away:Cross(Vector3.yAxis) end
+            if tangent.Magnitude<.001 then tangent=Vector3.xAxis end
+            avoid=tangent.Unit*math.sqrt(1-minimum*minimum)+away*minimum
+        end
+    end
+    return avoid,limit,clear
 end
 
 local function push(pos,part,r)

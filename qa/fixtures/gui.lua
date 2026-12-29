@@ -12,7 +12,7 @@ local op={}
 local function sub(a,b)
     return {Magnitude=math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2)}
 end
-local function v3(x,y,z) return setmetatable({X=x,Y=y,Z=z,Magnitude=math.sqrt(x*x+y*y+z*z)},{__sub=sub,__add=function(a,b) return v3(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end,__eq=function(a,b) return (a-b).Magnitude==0 end}) end
+local function v3(x,y,z) return setmetatable({X=x,Y=y,Z=z,Magnitude=math.sqrt(x*x+y*y+z*z)},{__sub=sub,__add=function(a,b) return v3(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end,__mul=function(a,n) return v3(a.X*n,a.Y*n,a.Z*n) end,__eq=function(a,b) return (a-b).Magnitude==0 end}) end
 local Vector2={new=vec}
 local Vector3={new=v3,zero=v3(0,0,0)}
 --POSTALCAMERA--

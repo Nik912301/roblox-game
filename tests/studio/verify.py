@@ -5,8 +5,8 @@ import hashlib,re
 from datetime import datetime
 root=Path(__file__).resolve().parents[2]
 folder=root/'build'
-source=(root/'Perigee.rbxlx').read_bytes()
-assert hashlib.sha256(source).hexdigest()=='5cb2de39f4c944971cf35f7b52055de9eb75ddfcfe6529627cc6993ac70285aa'
+from release import release_bytes
+source=release_bytes()
 orig=ET.tostring(ET.fromstring(source))
 for tag,choice,branch,money in [('A','Watch','relay',[490,490,500,510,510,530]),('B','Artel','mailbox',[490,430,520,530,530,550])]:
     place=folder/f'Mail-F5-{tag}.rbxlx'

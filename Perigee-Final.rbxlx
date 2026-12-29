@@ -30556,7 +30556,8 @@ Run:BindToRenderStep("PerigeeCamera",Enum.RenderPriority.Camera.Value+5,function
         helmBlend+=((helm and 1 or 0)-helmBlend)*(1-math.exp(-dt*8))
         local pos=axes:PointToWorldSpace(V(0,7-2*helmBlend,24-3*helmBlend))
         cam.CFrame=CFrame.lookAt(pos,axes:PointToWorldSpace(V(0,0,-165)))
-        local fov=64+math.min(10,snap.speed*.03)
+        local travel=snap.mode=="space" and math.clamp((snap.speed-340)/600,0,1) or 0
+        local fov=64+math.min(10,snap.speed*.03)+travel*5
         cam.FieldOfView+=(fov-cam.FieldOfView)*blend
     end
     ship:PivotTo(pose)
@@ -30636,6 +30637,8 @@ local function planet(site,col,atmo)
     end
 end
 
+-- The background shell stays outside the enlarged flight volume, including at the boundary.
+local fogNear,fogFar=15500,52000
 local function backdrop()
     Light.ClockTime=0
     Light.Brightness=2.2
@@ -30643,8 +30646,8 @@ local function backdrop()
     Light.OutdoorAmbient=rgb(152,167,197)
     Light.ColorShift_Top=rgb(255,207,179)
     Light.FogColor=rgb(9,17,38)
-    Light.FogStart=9500
-    Light.FogEnd=33000
+    Light.FogStart=fogNear
+    Light.FogEnd=fogFar
     local sky=Instance.new("Sky")
     sky.StarCount=3000
     sky.SunAngularSize=0
@@ -30657,17 +30660,17 @@ local function backdrop()
     bloom.Parent=Light
     for i=1,52 do
         local a=i*.125
-        local pos=V(math.cos(a),.34*math.cos(a)+rand(-.22,.24),math.sin(a))*9900
+        local pos=V(math.cos(a),.34*math.cos(a)+rand(-.22,.24),math.sin(a))*26000
         local cloud=ball(space,pos,1,dark)
         cloud.Transparency=1
         local color=rgb(61,131,196):Lerp(rgb(158,82,196),(math.cos(3*a)+1)*.5)
-        M.glow(cloud,rand(4500,8400),color,rand(.32,.68),"rbxasset://textures/particles/smoke_main.dds").Rotation=rand(-165,165)
+        M.glow(cloud,rand(9600,17800),color,rand(.38,.72),"rbxasset://textures/particles/smoke_main.dds").Rotation=rand(-165,165)
     end
     for i=1,225 do
-        local v=V(rand(-1,1),rand(-1,1),rand(-1,1)).Unit*rand(8500,12500)
+        local v=V(rand(-1,1),rand(-1,1),rand(-1,1)).Unit*rand(21800,31500)
         local col=i%7==0 and rgb(255,212,182) or rgb(181,212,255)
-        local star=ball(space,v,rand(8,29),col,neon)
-        if i%6==0 then M.glow(star,150,col,.15,"rbxasset://textures/sparkle.png") end
+        local star=ball(space,v,rand(13,42),col,neon)
+        if i%6==0 then M.glow(star,260,col,.15,"rbxasset://textures/sparkle.png") end
     end
 end
 
@@ -30893,8 +30896,8 @@ function Scene.setLocation(id,active)
     if caldera then caldera.Parent=amber and workspace or nil end
     Light.Ambient=sys.peaceful and rgb(91,145,131) or rgb(98,109,149)
     Light.ColorShift_Top=sys.peaceful and rgb(183,255,205) or rgb(255,207,179)
-    Light.FogStart=active and 350 or 9500
-    Light.FogEnd=active and 2350 or 33000
+    Light.FogStart=active and 350 or fogNear
+    Light.FogEnd=active and 2350 or fogFar
     Light.FogColor=active and rgb(126,176,219) or rgb(9,17,38)
     if id=="rune" then
         Light.Ambient=rgb(145,91,117)
@@ -31027,7 +31030,7 @@ local guideRegion,refreshMap
 local archive,chosen
 local snap
 local menuScale,mapPanel,mapScale
-local object,mouseMode
+local object,mouseMode,lastNav
 
 -- Use the wider side of the screen outside the chat column. Coordinates in HUD units.
 local function panelLayout(width,height,first,last,bottom,isDock,top)
@@ -31356,11 +31359,21 @@ local function progress(region)
     return n.."/"..total
 end
 local function setCourse(site)
+    if object and object~=site then
+        object=nil
+        hud.detail.Visible=false
+    end
     selected=site.index
     send("nav",selected)
     UI.toggleMap()
 end
 local drawMap
+local function lengthText(metres)
+    if metres&lt;1000 then return math.ceil(metres).." м" end
+    return (string.format("%.2f км",metres/1000):gsub("%.",","))
+end
+local driveNames={cruise="Крейсерский ход",boost="Форсаж",approach="Подход",maneuver="Манёвр"}
+
 local function switchPage(region)
     guideRegion=region
     drawMap()
@@ -31415,7 +31428,7 @@ local function drawGuide(panel)
     refreshMap=function()
         if A.surveyProgress(snap.p)~=n then switchPage(guideRegion) return end
         for site,row in pairs(distances) do
-            row.Text=math.floor((site.pos-snap.pos).Magnitude).." м"
+            row.Text=lengthText((site.pos-snap.pos).Magnitude)
         end
     end
 end
@@ -31440,11 +31453,12 @@ drawMap=function()
         box(chart,i*45,0,1,405,edge,.49)
         box(chart,0,i*45,405,1,edge,.49)
     end
+    local metresPerPixel=16*A.spacing
     local function project(pos)
-        return math.clamp(181+pos.X/16,12,393),math.clamp(256+pos.Z/16,12,393)
+        return math.clamp(181+pos.X/metresPerPixel,12,393),math.clamp(256+pos.Z/metresPerPixel,12,393)
     end
     local rows={}
-    label(panel,26,489,406,20,"Ромб  /  ваша позиция в реальном времени",14,amber)
+    label(panel,26,489,406,20,"Ромб  •  вы      /      Клетка  •  "..lengthText(45*metresPerPixel),14,amber)
     for i,site in ipairs(system.sites) do
         local c=site.to and amber or (site.id=="rift" or site.id=="wreck") and red or ice
         local px,py=project(site.pos)
@@ -31468,7 +31482,7 @@ drawMap=function()
         book.Text="L   Атлас    "..progress()
         for i,site in ipairs(system.sites) do
             local check=snap.p.visits and snap.p.visits[site.id] and "   •   открыто" or ""
-            rows[i].Text=i.."   "..site.name.."   /   "..math.floor((site.pos-snap.pos).Magnitude).." м"..check
+            rows[i].Text=i.."   "..site.name.."   /   "..lengthText((site.pos-snap.pos).Magnitude)..check
         end
     end
     refreshMap()
@@ -31680,8 +31694,14 @@ function UI.toggleGuide()
     if mapOpen and not guideRegion then switchPage(system.id) else UI.toggleMap(true) end
 end
 function UI.isMap() return mapOpen end
+-- N previews a site without changing the route. G confirms the open card.
+local function courseChoice()
+    if object and object.index and system.sites[object.index]==object then return object end
+    return system.sites[selected]
+end
 function UI.go()
-    send("nav",selected)
+    if not snap or mapOpen or snap.mode~="space" then return end
+    send("nav",courseChoice().index)
 end
 
 -- The navigator only sees charted sites and the next surface objective.
@@ -31689,8 +31709,9 @@ local function displayObject()
     hud.detail.Visible=object~=nil
     if not object then return end
     local distance=(snap.pos-object.pos).Magnitude
-    hud.objectName.Text=object.name.."   ·   "..math.floor(distance).." м"
+    hud.objectName.Text=object.name.."   ·   "..lengthText(distance)
     hud.objectTag.Text=object.id=="port" and "СТАНЦИЯ   /   РЫНОК" or object.tag
+    if object.index then hud.objectTag.Text..="    •    G   Курс" end
     hud.objectUse.Text=distance&lt;=object.radius and (object.id=="port" and "Стыковка" or "Взаимодействовать") or "Проложить курс"
 end
 -- A chart marker may be distant. Reject off-screen and hidden sites before cycling.
@@ -31710,6 +31731,12 @@ local function projected(cam,site)
             local params=RaycastParams.new()
             params.FilterType=Enum.RaycastFilterType.Include
             params.FilterDescendantsInstances={workspace.Haven}
+            -- On very long lines of sight only the segment near Haven can hit its geometry.
+            if ray.Magnitude&gt;12000 then
+                local axis=ray.Unit
+                local start=math.clamp(-origin:Dot(axis)-500,0,ray.Magnitude-1000)
+                origin,ray=origin+axis*start,axis*1000
+            end
             if workspace:Raycast(origin,ray,params) then return end
         end
     end
@@ -31754,7 +31781,7 @@ local function useObject()
         send("use")
     elseif object.beacon then send("expedition")
     elseif object.sample then send("sample")
-    elseif object.index then send("nav",object.index) end
+    elseif object.index then UI.go() end
 end
 function UI.steering(enabled)
     mouseMode=enabled
@@ -31856,6 +31883,12 @@ end
 
 function UI.update(s)
     snap=s
+    -- A newly confirmed route (e.g. H or a quest) supersedes an unrelated preview.
+    -- Repeated snapshots of the same route must not close a new card.
+    if s.mode=="space" and s.nav and s.nav~=lastNav and object and object.id~=s.nav then
+        object=nil
+    end
+    lastNav=s.nav
     local p=s.p
     if system~=A.systems[p.system] then
         system=A.systems[p.system]
@@ -31963,12 +31996,10 @@ function UI.update(s)
     hud.status.Text=stats.name.."    /    "..p.credits.." кр.    /    "..A.cargo(p).."/"..stats.hold.." т"
     hud.speed.Text=math.floor(s.speed).." м/с     "..(surface and "ПОЛЁТ" or "R  "..s.ammo..(s.reload&gt;0 and string.format("   %.1f с",s.reload) or ""))
     if s.nav and system.byId[s.nav] then selected=system.byId[s.nav].index end
-    local dest=system.sites[selected]
-    local distance=(dest.pos-s.pos).Magnitude
-    if s.nav and not surface then
-        distance=math.max(0,distance-(dest.id=="port" and dest.radius or dest.stop))
-    end
-    hud.course.Text=surface and "H    Взлёт на орбиту" or (s.nav and "АВТО    " or "G    ")..dest.name.."   "..math.ceil(distance).." м"
+    local dest=s.nav and system.sites[selected] or courseChoice()
+    local remaining,phase,eta,zoneHint=A.transit(s,stats)
+    local distance=remaining or (dest.pos-s.pos).Magnitude
+    hud.course.Text=surface and "H    Взлёт на орбиту" or (s.nav and "АВТО    " or "G    ")..dest.name.."   "..lengthText(distance)
     if not surface and not s.nav and site and site.landmark then
         if not (p.visits and p.visits[site.id]) then
             hud.course.Text="X   Для атласа до "..A.surveySpeed.." м/с"
@@ -31988,6 +32019,14 @@ function UI.update(s)
     hud.keys.Text=surface and "W S   Тяга     A D   Поворот     X   Тормоз" or "Z   Цель     T   Авто     ЛКМ / B   Огонь     R   Ракета"
     hud.tips.Text=surface and "Летите к маркеру образца" or "W S   Тяга     A D   Поворот     ↑ ↓   Тангаж     X   Стоп"
     hud.extra.Text=surface and "F   Сбор     H   Взлёт" or "C   Штурвал     N   Объект     Shift   Форсаж     M   Карта"
+    if phase then
+        local hint=site==dest and hud.near.Text or "X   Стоп"
+        hud.near.Text=driveNames[phase]..(eta and ("    •    ≈ "..eta.." с") or "")
+        local context=zoneHint=="belt" and "Пояс астероидов" or "Автопилот"
+        if s.cooling then context="Заряд форсажа"
+        elseif mouseMode and phase=="cruise" then context="Shift   Форсаж" end
+        hud.tips.Text=context.."     /     "..hint
+    end
     if onAmber then
         local b=A.beacons[p.beacons+1]
         hud.job.Text="Три огня    /    Маяки   "..p.beacons.." из 3"
@@ -32055,7 +32094,10 @@ function UI.render(cam,contacts)
         if not dots[id] then dots[id]=box(hud.radar,0,0,6,6,color) end
         local d=pos-s.pos
         local v=Vector2.new(d:Dot(flat:Cross(Vector3.yAxis)),-d:Dot(flat))/29
-        if v.Magnitude&gt;65 then v=v.Unit*65 end
+        -- Leave nearby contacts legible, compress distant bearings into the outer band.
+        if v.Magnitude&gt;30 then
+            v=v.Unit*math.min(65,30+(v.Magnitude-30)/6)
+        end
         dots[id].Position=off(71+v.X,71+v.Y)
         dots[id].Visible=true
     end
@@ -32075,7 +32117,7 @@ function UI.render(cam,contacts)
             local main=s.nav==v.id or object==v or (not s.nav and not object and selected==i)
             blip(v.id,v.pos,ice)
             if (not s.target or s.nav) and (main or dist&lt;950) and dist&gt;70 and not (v.id=="rift" and dist&lt;800) then
-                mark(v.id,v.pos,v.name.."  "..math.floor(dist).." м",ice,main,cam,w,h)
+                mark(v.id,v.pos,v.name.."  "..lengthText(dist),ice,main,cam,w,h)
             end
         end
     end
@@ -32555,10 +32597,16 @@ Atlas.guides={
         {id="echo",title="Орбитальный архив",note="Архив ждёт сигналы со всех трёх маяков. Без них запись остаётся закрытой."},
     }},
 }
+-- Move orbital centres only. Shapes, landing skies, local formations and docking radii stay in metres.
+Atlas.spacing=2.5
 for key,system in pairs(Atlas.systems) do
     system.id=key
+    system.edge*=Atlas.spacing
+    if system.peaceful then system.safe=system.edge end
+    system.sun*=Atlas.spacing
     system.byId={}
     for i,site in ipairs(system.sites) do
+        site.pos*=Atlas.spacing
         site.index=i
         system.byId[site.id]=site
     end
@@ -32596,6 +32644,61 @@ function Atlas.near(pos,system)
         if (pos-s.pos).Magnitude&lt;=s.radius then return s end
     end
 end
+
+-- One arrival threshold for the autopilot and the distance shown to the pilot.
+function Atlas.arrivalRadius(site)
+    if site.id=="port" then return math.max(site.stop+4,site.radius) end
+    return site.stop+4
+end
+
+-- Speed envelope shared by the actual flight controller and the local ETA projection.
+function Atlas.driveLimit(base,clear,limit,boost)
+    local f=math.clamp((clear-75)/655,0,1)
+    local ramp=f*f*(3-2*f)
+    local top=math.min(base*(1+1.85*ramp),1250)
+    if ramp&gt;.55 and top&lt;limit then
+        if boost then return math.min(top*(1+.34*ramp),1500),"boost" end
+        return top,"cruise"
+    end
+    return top,nil
+end
+
+-- Client-only estimate. Use actual closing speed, then project a clear approach
+-- with the current charge. Never count future button presses or publish a stale ETA.
+function Atlas.transit(s,stats)
+    if s.mode~="space" or not s.nav then return end
+    local sites=Atlas.systems[s.p.system].byId
+    local dest=sites[s.nav]
+    if not dest then return end
+    local delta=dest.pos-s.pos
+    local stop=Atlas.arrivalRadius(dest)
+    local left=math.max(0,delta.Magnitude-stop)
+    local phase=s.drive or (left&lt;730 and "approach" or "maneuver")
+    -- The dense belt can force several detours. Wait until the ship clears it
+    -- instead of promising a straight-line time through the rocks.
+    if sites.belt and (dest==sites.belt or (s.pos-sites.belt.pos).Magnitude&lt;1500) then
+        return left,phase,nil,"belt"
+    end
+    if left==0 or not s.vel or phase=="maneuver" then return left,phase end
+    local closing=s.vel:Dot(delta.Unit)
+    if closing&lt;1 or closing&lt;s.speed*.85 then return left,phase end
+    local gap=delta.Magnitude-dest.stop
+    local base=stats.speed*(s.p.sail and 1.6875 or 1.35)
+    local charge=s.drive=="boost" and s.energy or 0
+    local step=.1
+    local response=1-math.exp(-5*step)
+    for i=1,450 do
+        local top,drive=Atlas.driveLimit(base,gap,math.huge,charge&gt;1)
+        if drive=="boost" then charge-=28*step end
+        closing+=(math.min(top,gap*2.5)-closing)*response
+        gap-=closing*step
+        if gap&lt;=stop-dest.stop then
+            return left,phase,math.max(1,math.round(i*step))
+        end
+    end
+    return left,phase
+end
+
 Atlas.ships={
     {name="Стриж",kind="Истребитель",price=0,speed=180,turn=2.1,hp=110,armor=55,shield=90,gun=18,hold=12},
     {name="Шило",kind="Перехватчик",price=1350,speed=264,turn=2.95,hp=85,armor=36,shield=85,gun=23,hold=8},
@@ -32624,9 +32727,9 @@ Atlas.jobs={
     {id="scan",name="Полярное сияние",faction="Спектр",goal=1,reward=65,site="ice",desc="Инея хранит голос. Возьмите образец"},
 }
 Atlas.enemies={
-    {name="Оса 01",home=V(-46,12,-1190),speed=102,hp=72,shield=38,armor=16,dmg=8,reward=280},
-    {name="Оса 02",home=V(155,62,-1490),speed=115,hp=90,shield=44,armor=18,dmg=9,reward=300},
-    {name="Корсар",home=V(1010,-350,1660),speed=124,hp=185,shield=95,armor=40,dmg=15,reward=490},
+    {name="Оса 01",home=Atlas.byId.rift.pos+V(-46,-8,140),speed=102,hp=72,shield=38,armor=16,dmg=8,reward=280},
+    {name="Оса 02",home=Atlas.byId.rift.pos+V(155,42,-160),speed=115,hp=90,shield=44,armor=18,dmg=9,reward=300},
+    {name="Корсар",home=Atlas.byId.wreck.pos+V(-10,50,-110),speed=124,hp=185,shield=95,armor=40,dmg=15,reward=490},
 }
 Atlas.range=770
 Atlas.rocketRange=1000
@@ -32646,7 +32749,7 @@ function Atlas.prices(p,key,destination)
     local remote=Atlas.systems[destination or system.byId.gate.to]
     return math.ceil(prices[1]*discount),prices[2],remote.market[key][2]
 end
-Atlas.surface=V(0,12000,0)
+Atlas.surface=V(0,24000,0)
 Atlas.samples={V(0,0,-250),V(280,0,-460),V(-360,0,-375)}
 Atlas.beacons={
     {name="Заря",pos=Atlas.surface+V(0,0,-319),stop=46},
@@ -33175,6 +33278,7 @@ function Flight.reset(s)
     s.hit,s.fire,s.rocket,s.lock=-100,0,0,0
     s.bank,s.yawRate,s.pitchRate=0,0,0
     s.recover,s.impactAt=nil,nil
+    s.drive,s.cooling=nil,false
 end
 
 function Flight.launch(s)
@@ -33251,6 +33355,8 @@ function Flight.step(s,dt,t,enemies)
     local goal
     local speed=surface and 86 or s.stats.speed
     local autoVelocity
+    s.drive=nil
+    if s.energy&gt;=30 then s.cooling=false end
     if s.nav then
         local site=system.byId[s.nav]
         if surface then
@@ -33258,24 +33364,31 @@ function Flight.step(s,dt,t,enemies)
         end
         if not site then s.nav=nil return end
         local d=site.pos-s.pos
-        if d.Magnitude&lt;=site.stop+4 or (s.nav=="port" and d.Magnitude&lt;=site.radius) then
+        if d.Magnitude&lt;=A.arrivalRadius(site) then
             local dock=s.nav=="port"
             s.nav=nil
             s.vel=zero
             if dock then return "dock" end
             return "arrival"
         end
-        local limit
-        goal,limit=Obstacles.course(s,d.Unit,d.Magnitude-site.stop)
+        local limit,clear
+        goal,limit,clear=Obstacles.course(s,d.Unit,d.Magnitude-site.stop)
         local cruise=s.p.sail and not surface and 1.6875 or 1.35
-        autoVelocity=goal*math.min(speed*cruise,(d.Magnitude-site.stop)*2.5,limit)
+        local top=speed*cruise
+        if not surface then
+            top,s.drive=A.driveLimit(top,clear,limit,u.boost and not s.cooling and s.energy&gt;1)
+        end
+        autoVelocity=goal*math.min(top,(d.Magnitude-site.stop)*2.5,limit)
     elseif target and s.track then
         local delta=target.pos-s.pos
         if delta.Magnitude&gt;.01 then goal=delta.Unit end
     end
     turn(s,goal,yaw,pitch,dt)
     local boost=u.boost and thrust&gt;0 and s.energy&gt;1 and not surface
-    if boost then
+    if s.drive=="boost" then
+        s.energy=math.max(0,s.energy-dt*28)
+        if s.energy&lt;=1 then s.cooling=true end
+    elseif boost then
         speed*=1.75
         s.energy=math.max(0,s.energy-dt*28)
     else
@@ -34166,6 +34279,10 @@ function World:snapshot(s)
         "nav","sample","message","seq","storage"}) do snap[k]=s[k] end
     snap.vel=s.vel
     snap.speed=s.vel.Magnitude
+    if s.nav and s.mode=="space" then
+        snap.drive=s.drive
+        snap.cooling=s.cooling
+    end
     snap.recoverIn=s.recover and math.clamp(math.ceil(s.recover-self.time),0,4) or nil
     snap.scan=s.scan and math.clamp((self.time-s.scan)/A.scanSeconds,0,1) or nil
     snap.reload=math.max(0,s.rocket-self.time)
@@ -34187,7 +34304,8 @@ return World
 					<UniqueId name="UniqueId">42706a721806d0810b42e5050000050c</UniqueId>
 				</Properties>
 			</Item>
-		<Item class="ModuleScript" referent="RBXPerigeeCollisions"><Properties><string name="Name">Collisions</string><ProtectedString name="Source">local Obstacles=require(script.Parent.Obstacles)
+		<Item class="ModuleScript" referent="RBXPerigeeCollisions"><Properties><string name="Name">Collisions</string><ProtectedString name="Source">local A=require(game.ReplicatedStorage.Perigee.Atlas)
+local Obstacles=require(script.Parent.Obstacles)
 local Collisions={}
 -- Minimum closing speed, damage per unit over it, catastrophic impact speed.
 local rules={
@@ -34264,12 +34382,13 @@ function Collisions.traffic(w)
     -- Keep both trade lanes on the far side of the port's -Z launch corridor.
     if side.Z&lt;0 then side=-side end
     for i=1,2 do
-        local a=w.time*.084+(i-1)*math.pi
+        local rate=.084/math.sqrt(A.spacing)
+        local a=w.time*rate+(i-1)*math.pi
         -- Leave the centreline clear for traffic entering the system.
         local pos=route*(.54+.35*math.cos(a))+side*(245+175*math.sin(a))
         local tangent=side*(175*math.cos(a))-route*(.35*math.sin(a))
         local b=w.haulers[i] or {id="cargo"..i,cargo=true,mode="space",name="Артель 0"..i}
-        b.previous,b.pos,b.dir,b.vel=b.pos or pos,pos,tangent.Unit,tangent*.084
+        b.previous,b.pos,b.dir,b.vel=b.pos or pos,pos,tangent.Unit,tangent*rate
         w.haulers[i]=b
     end
 end
@@ -34403,14 +34522,21 @@ end
 -- Steer toward the closest clear tangent before the velocity response catches up.
 function Obstacles.course(s,goal,distance)
     local nearest,avoid,limit=math.huge,goal,math.huge
+    local clear=distance
+    local rockGap,away=56,nil
     local margin=s.mode=="surface" and 12 or math.max(29,s.vel.Magnitude*.12)
     for _,zone in ipairs(s.world.zones[s.mode]) do
         if zone.id and zone.id==s.nav then continue end
         local delta=zone.pos-s.pos
+        local gap=delta.Magnitude-zone.r
+        clear=math.min(clear,gap)
+        if zone.kind=="rock" and gap&lt;rockGap and delta.Magnitude&gt;.01 then
+            rockGap,away=gap,-delta.Unit
+        end
         local along=delta:Dot(goal)
         if zone.kind=="rock" and along&gt;=-zone.r then
             -- In a cluster a turn around one stone can expose another.
-            limit=math.min(limit,math.max(48,(delta.Magnitude-zone.r)*1.65))
+            limit=math.min(limit,math.max(48,gap*1.65))
         end
         if along&lt;=0 then continue end
         local radius=zone.r+margin
@@ -34426,7 +34552,19 @@ function Obstacles.course(s,goal,distance)
         avoid=goal*math.cos(angle)+side.Unit*math.sin(angle)
         nearest=along-radius
     end
-    return avoid,limit
+    -- The tangent past one rock may point into its neighbour. Slide along the
+    -- nearest surface before the six-metre hull reaches it, even on a side pass.
+    if away then
+        local outward=avoid:Dot(away)
+        local minimum=math.clamp((20-rockGap)/36,-1,.7)
+        if outward&lt;minimum then
+            local tangent=avoid-away*outward
+            if tangent.Magnitude&lt;.001 then tangent=away:Cross(Vector3.yAxis) end
+            if tangent.Magnitude&lt;.001 then tangent=Vector3.xAxis end
+            avoid=tangent.Unit*math.sqrt(1-minimum*minimum)+away*minimum
+        end
+    end
+    return avoid,limit,clear
 end
 
 local function push(pos,part,r)

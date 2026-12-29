@@ -51,6 +51,8 @@ local function planet(site,col,atmo)
     end
 end
 
+-- The background shell stays outside the enlarged flight volume, including at the boundary.
+local fogNear,fogFar=15500,52000
 local function backdrop()
     Light.ClockTime=0
     Light.Brightness=2.2
@@ -58,8 +60,8 @@ local function backdrop()
     Light.OutdoorAmbient=rgb(152,167,197)
     Light.ColorShift_Top=rgb(255,207,179)
     Light.FogColor=rgb(9,17,38)
-    Light.FogStart=9500
-    Light.FogEnd=33000
+    Light.FogStart=fogNear
+    Light.FogEnd=fogFar
     local sky=Instance.new("Sky")
     sky.StarCount=3000
     sky.SunAngularSize=0
@@ -72,17 +74,17 @@ local function backdrop()
     bloom.Parent=Light
     for i=1,52 do
         local a=i*.125
-        local pos=V(math.cos(a),.34*math.cos(a)+rand(-.22,.24),math.sin(a))*9900
+        local pos=V(math.cos(a),.34*math.cos(a)+rand(-.22,.24),math.sin(a))*26000
         local cloud=ball(space,pos,1,dark)
         cloud.Transparency=1
         local color=rgb(61,131,196):Lerp(rgb(158,82,196),(math.cos(3*a)+1)*.5)
-        M.glow(cloud,rand(4500,8400),color,rand(.32,.68),"rbxasset://textures/particles/smoke_main.dds").Rotation=rand(-165,165)
+        M.glow(cloud,rand(9600,17800),color,rand(.38,.72),"rbxasset://textures/particles/smoke_main.dds").Rotation=rand(-165,165)
     end
     for i=1,225 do
-        local v=V(rand(-1,1),rand(-1,1),rand(-1,1)).Unit*rand(8500,12500)
+        local v=V(rand(-1,1),rand(-1,1),rand(-1,1)).Unit*rand(21800,31500)
         local col=i%7==0 and rgb(255,212,182) or rgb(181,212,255)
-        local star=ball(space,v,rand(8,29),col,neon)
-        if i%6==0 then M.glow(star,150,col,.15,"rbxasset://textures/sparkle.png") end
+        local star=ball(space,v,rand(13,42),col,neon)
+        if i%6==0 then M.glow(star,260,col,.15,"rbxasset://textures/sparkle.png") end
     end
 end
 
@@ -308,8 +310,8 @@ function Scene.setLocation(id,active)
     if caldera then caldera.Parent=amber and workspace or nil end
     Light.Ambient=sys.peaceful and rgb(91,145,131) or rgb(98,109,149)
     Light.ColorShift_Top=sys.peaceful and rgb(183,255,205) or rgb(255,207,179)
-    Light.FogStart=active and 350 or 9500
-    Light.FogEnd=active and 2350 or 33000
+    Light.FogStart=active and 350 or fogNear
+    Light.FogEnd=active and 2350 or fogFar
     Light.FogColor=active and rgb(126,176,219) or rgb(9,17,38)
     if id=="rune" then
         Light.Ambient=rgb(145,91,117)

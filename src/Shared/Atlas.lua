@@ -61,10 +61,16 @@ Atlas.guides={
         {id="echo",title="Орбитальный архив",note="Архив ждёт сигналы со всех трёх маяков. Без них запись остаётся закрытой."},
     }},
 }
+-- Move orbital centres only. Shapes, landing skies, local formations and docking radii stay in metres.
+Atlas.spacing=2.5
 for key,system in pairs(Atlas.systems) do
     system.id=key
+    system.edge*=Atlas.spacing
+    if system.peaceful then system.safe=system.edge end
+    system.sun*=Atlas.spacing
     system.byId={}
     for i,site in ipairs(system.sites) do
+        site.pos*=Atlas.spacing
         site.index=i
         system.byId[site.id]=site
     end
@@ -102,6 +108,61 @@ function Atlas.near(pos,system)
         if (pos-s.pos).Magnitude<=s.radius then return s end
     end
 end
+
+-- One arrival threshold for the autopilot and the distance shown to the pilot.
+function Atlas.arrivalRadius(site)
+    if site.id=="port" then return math.max(site.stop+4,site.radius) end
+    return site.stop+4
+end
+
+-- Speed envelope shared by the actual flight controller and the local ETA projection.
+function Atlas.driveLimit(base,clear,limit,boost)
+    local f=math.clamp((clear-75)/655,0,1)
+    local ramp=f*f*(3-2*f)
+    local top=math.min(base*(1+1.85*ramp),1250)
+    if ramp>.55 and top<limit then
+        if boost then return math.min(top*(1+.34*ramp),1500),"boost" end
+        return top,"cruise"
+    end
+    return top,nil
+end
+
+-- Client-only estimate. Use actual closing speed, then project a clear approach
+-- with the current charge. Never count future button presses or publish a stale ETA.
+function Atlas.transit(s,stats)
+    if s.mode~="space" or not s.nav then return end
+    local sites=Atlas.systems[s.p.system].byId
+    local dest=sites[s.nav]
+    if not dest then return end
+    local delta=dest.pos-s.pos
+    local stop=Atlas.arrivalRadius(dest)
+    local left=math.max(0,delta.Magnitude-stop)
+    local phase=s.drive or (left<730 and "approach" or "maneuver")
+    -- The dense belt can force several detours. Wait until the ship clears it
+    -- instead of promising a straight-line time through the rocks.
+    if sites.belt and (dest==sites.belt or (s.pos-sites.belt.pos).Magnitude<1500) then
+        return left,phase,nil,"belt"
+    end
+    if left==0 or not s.vel or phase=="maneuver" then return left,phase end
+    local closing=s.vel:Dot(delta.Unit)
+    if closing<1 or closing<s.speed*.85 then return left,phase end
+    local gap=delta.Magnitude-dest.stop
+    local base=stats.speed*(s.p.sail and 1.6875 or 1.35)
+    local charge=s.drive=="boost" and s.energy or 0
+    local step=.1
+    local response=1-math.exp(-5*step)
+    for i=1,450 do
+        local top,drive=Atlas.driveLimit(base,gap,math.huge,charge>1)
+        if drive=="boost" then charge-=28*step end
+        closing+=(math.min(top,gap*2.5)-closing)*response
+        gap-=closing*step
+        if gap<=stop-dest.stop then
+            return left,phase,math.max(1,math.round(i*step))
+        end
+    end
+    return left,phase
+end
+
 Atlas.ships={
     {name="Стриж",kind="Истребитель",price=0,speed=180,turn=2.1,hp=110,armor=55,shield=90,gun=18,hold=12},
     {name="Шило",kind="Перехватчик",price=1350,speed=264,turn=2.95,hp=85,armor=36,shield=85,gun=23,hold=8},
@@ -130,9 +191,9 @@ Atlas.jobs={
     {id="scan",name="Полярное сияние",faction="Спектр",goal=1,reward=65,site="ice",desc="Инея хранит голос. Возьмите образец"},
 }
 Atlas.enemies={
-    {name="Оса 01",home=V(-46,12,-1190),speed=102,hp=72,shield=38,armor=16,dmg=8,reward=280},
-    {name="Оса 02",home=V(155,62,-1490),speed=115,hp=90,shield=44,armor=18,dmg=9,reward=300},
-    {name="Корсар",home=V(1010,-350,1660),speed=124,hp=185,shield=95,armor=40,dmg=15,reward=490},
+    {name="Оса 01",home=Atlas.byId.rift.pos+V(-46,-8,140),speed=102,hp=72,shield=38,armor=16,dmg=8,reward=280},
+    {name="Оса 02",home=Atlas.byId.rift.pos+V(155,42,-160),speed=115,hp=90,shield=44,armor=18,dmg=9,reward=300},
+    {name="Корсар",home=Atlas.byId.wreck.pos+V(-10,50,-110),speed=124,hp=185,shield=95,armor=40,dmg=15,reward=490},
 }
 Atlas.range=770
 Atlas.rocketRange=1000
@@ -152,7 +213,7 @@ function Atlas.prices(p,key,destination)
     local remote=Atlas.systems[destination or system.byId.gate.to]
     return math.ceil(prices[1]*discount),prices[2],remote.market[key][2]
 end
-Atlas.surface=V(0,12000,0)
+Atlas.surface=V(0,24000,0)
 Atlas.samples={V(0,0,-250),V(280,0,-460),V(-360,0,-375)}
 Atlas.beacons={
     {name="Заря",pos=Atlas.surface+V(0,0,-319),stop=46},

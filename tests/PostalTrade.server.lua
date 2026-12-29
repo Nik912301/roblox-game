@@ -12,6 +12,7 @@ local function go(id)
     cmd("nav",site.index)
     for _=1,1300 do
         if not s.nav then break end
+        if boostTransit then s.world:input(s,{0,0,0,0,false,true}) end
         frames+=1
         for _,w in pairs(net) do w:step(1/30) w.effects={} end
     end

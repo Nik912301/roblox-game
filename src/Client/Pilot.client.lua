@@ -234,7 +234,8 @@ Run:BindToRenderStep("PerigeeCamera",Enum.RenderPriority.Camera.Value+5,function
         helmBlend+=((helm and 1 or 0)-helmBlend)*(1-math.exp(-dt*8))
         local pos=axes:PointToWorldSpace(V(0,7-2*helmBlend,24-3*helmBlend))
         cam.CFrame=CFrame.lookAt(pos,axes:PointToWorldSpace(V(0,0,-165)))
-        local fov=64+math.min(10,snap.speed*.03)
+        local travel=snap.mode=="space" and math.clamp((snap.speed-340)/600,0,1) or 0
+        local fov=64+math.min(10,snap.speed*.03)+travel*5
         cam.FieldOfView+=(fov-cam.FieldOfView)*blend
     end
     ship:PivotTo(pose)

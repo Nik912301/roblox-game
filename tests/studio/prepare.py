@@ -3,8 +3,8 @@ from xml.etree import ElementTree as ET
 import hashlib, sys, re
 here=Path(__file__).resolve().parent
 root=here.parents[1]
-data=(root/'Perigee.rbxlx').read_bytes()
-assert hashlib.sha256(data).hexdigest()=='5cb2de39f4c944971cf35f7b52055de9eb75ddfcfe6529627cc6993ac70285aa'
+from release import release_bytes
+data=release_bytes()
 doc=ET.fromstring(data)
 def read(p): return p.read_text(encoding='utf-8')
 def original(name):

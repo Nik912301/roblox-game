@@ -4,7 +4,16 @@ from xml.etree import ElementTree as ET
 import hashlib
 here=Path(__file__).resolve().parents[2]/'build'
 src=(here/'Mail-F5-A.rbxlx').read_bytes()
-assert hashlib.sha256(src).hexdigest()=='e73cc1147b70d4d2ebe359fc3448af6733606d160eae9c46391060e78aa10b1f'
+from release import release_bytes
+check=ET.fromstring(src)
+drivers=[]
+for parent in check.iter('Item'):
+    for node in list(parent.findall('Item')):
+        if node.get('referent','').startswith('RBXQACloud'):
+            drivers.append(node.get('referent'))
+            parent.remove(node)
+assert sorted(drivers)==['RBXQACloudBounds','RBXQACloudChecks','RBXQACloudJourney','RBXQACloudWard']
+assert ET.tostring(check)==ET.tostring(ET.fromstring(release_bytes()))
 doc=ET.fromstring(src)
 target=doc.find(".//Item[@referent='RBXQACloudJourney']/Properties/ProtectedString[@name='Source']")
 start=target.text

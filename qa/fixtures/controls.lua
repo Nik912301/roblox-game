@@ -40,6 +40,8 @@ function panel.steering(v) panel.enabled=v end
 function panel.isMap() return panel.map end
 function panel.toggleMap() panel.map=not panel.map end
 function panel.pickObject() panel.picks+=1 end
+local courses=0
+function panel.go() courses+=1 end
 local function model(_,_,enemy)
     local part={IsA=function(_,kind) return kind=="BasePart" end}
     if enemy then graphics.part=part end
@@ -78,20 +80,23 @@ assert(sent.control[2]>0 and sent.control[3]>0 and sent.control[4]==0)
 press("L") draw() freed() assert(panel.map)
 press("L") draw() assert(not panel.map)
 press("M") draw() freed() assert(panel.map)
-press("N") assert(panel.picks==0)
+press("N") press("G") assert(panel.picks==0 and courses==0)
 press("M") draw()
 panel.toggle() draw() assert(panel.enabled)
 press("N") draw() freed() assert(panel.picks==1)
+press("G") assert(courses==1)
 press("C") draw()
 bar.IsFocused=true bar.changed.fn() draw() freed()
-press("N") press("C") draw() assert(panel.picks==1) freed()
+press("N") press("G") press("C") draw() assert(panel.picks==1 and courses==1) freed()
 press("L") assert(not panel.map)
 bar.IsFocused=false
 press("C") draw() gui.MenuIsOpen=true gui.MenuOpened.fn() draw() freed()
+press("G") assert(courses==1)
 press("L") assert(not panel.map)
 gui.MenuIsOpen=false
 panel.toggle() draw() input.WindowFocusReleased.fn() draw() freed()
 input.WindowFocused.fn() press("C") draw() assert(panel.enabled)
 press("C") draw() freed()
 press("C") draw() snap.mode="dock" sync() draw() freed()
+press("G") assert(courses==1)
 return "PASS input, toggle, mouse axes, no lift, map, object, chat, menu, focus, dock, NPC fade and outline"

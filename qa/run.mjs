@@ -10,9 +10,9 @@ const here=dirname(fileURLToPath(import.meta.url))
 const root=dirname(here)
 // Separate WASM heaps for server, UI and input tests. Run sequentially.
 if(process.argv[2]!=='--suite'){
-    const suites=['server','layout','controls']
-    if(process.argv.includes('--extended')) suites.push('routes')
-    const file=resolve(process.argv.slice(2).find(arg=>arg!=='--extended')||join(root,'Perigee.rbxlx'))
+    const suites=process.argv.includes('--offline-flight')?['server','transit','routes']:['server','layout','controls']
+    if(process.argv.includes('--extended')&&!suites.includes('routes')) suites.push('transit','routes')
+    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Final.rbxlx'))
     for(const name of suites){
         execFileSync(process.execPath,[process.argv[1],'--suite',name,file],{stdio:'inherit',windowsHide:true})
     }
@@ -82,6 +82,10 @@ async function check(){
     }
     async function server(name,body){
         await run(name,insert(shim,'--MODULES--',modules+'do\n'+body+'\nend'))
+    }
+    if(suite==='transit'){
+        await server('Transit',read('tests/Transit.server.lua'))
+        return server('Boost cargo','local boostTransit=true\n'+read('tests/PostalTrade.server.lua'))
     }
     if(suite==='routes'){
         await server('FlightQA',read('tests/FlightQA.server.lua'))
