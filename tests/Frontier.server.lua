@@ -225,6 +225,8 @@ do
 end
 do
     local w,s,p=launch()
+    -- This scenario deliberately uses an existing combat contract, not the new starter default.
+    p.job,p.jobId=1,"hunt"
     s.pos,s.vel=A.byId.rift.pos+V(0,0,290),Vector3.zero
     tick(w,1)
     local other=w:add(20,"Two",Profile.new(),"test")
@@ -775,7 +777,9 @@ do
         local w=World.new("nacre")
         local pilots={}
         for i=1,4 do
-            local s=w:add(i,"Fleet "..i,Profile.new(),"test")
+            local p=Profile.new()
+            p.job,p.jobId=1,"hunt" -- explicit cooperative combat contract
+            local s=w:add(i,"Fleet "..i,p,"test")
             w:command(s,"launch")
             s.pos=A.enemies[1].home+V(0,0,-55)
             s.dir=Vector3.zAxis
@@ -917,4 +921,49 @@ do
     local restored=Profile.read(p)
     assert(restored.credits==180 and A.factionState(restored,row)=="done")
     print("PASS field atlas voluntary route: prerequisite, no old visits, stop/order, gates, save, one-time 80 credits")
+end
+
+-- STARTER ROUTE: actual default, protected course, collection, return, one-time reward and old saves.
+do
+    local p=Profile.read(nil)
+    assert(p.job==A.jobIndex.ore and p.jobId=="ore" and p.progress==0 and p.credits==100)
+    local legacy=Profile.new()
+    legacy.version,legacy.job,legacy.jobId,legacy.progress=1,1,nil,1
+    legacy.distinct["1"]=true
+    local old=Profile.read(legacy)
+    assert(old.job==1 and old.jobId=="hunt" and old.progress==1 and old.distinct["1"],"v1 contract overwritten")
+    legacy.version,legacy.jobId,legacy.job=2,"hunt",2
+    old=Profile.read(legacy)
+    assert(old.job==1 and old.jobId=="hunt" and old.progress==1,"v2 contract overwritten")
+    legacy.completed.hunt=true
+    old=Profile.read(legacy)
+    assert(old.job==0 and old.completed.hunt and old.progress==0,"completed old contract resurrected")
+    local w=World.new()
+    local s=w:add(91,"New pilot",p,"test")
+    w:command(s,"launch")
+    w:command(s,"nav",A.byId.belt.index)
+    local function course()
+        for _=1,2100 do
+            w:step(1/30)
+            if not s.nav then break end
+        end
+        assert(not s.nav,"starter course never arrived")
+    end
+    course()
+    assert(s.mode=="space" and A.near(s.pos,w.system)==A.byId.belt and A.protected(w.system,s.pos))
+    w:command(s,"use")
+    assert(p.ore==3 and p.progress==3)
+    w:command(s,"use")
+    assert(p.ore==3 and p.progress==3,"collection cooldown bypassed")
+    p.collectAt=0 -- advance the wall-clock cooldown in this isolated mock
+    w:command(s,"use")
+    assert(p.ore==6 and p.progress==6 and p.credits==100)
+    w:command(s,"home")
+    course()
+    assert(s.mode=="dock" and p.credits==100)
+    w:command(s,"job",2)
+    assert(p.completed.ore and p.job==0 and p.credits==155)
+    w:command(s,"job",2)
+    assert(p.credits==155 and Profile.read(p).job==0)
+    print("PASS starter ore contract: actual protected flight, collection cooldown, return and one claim; v1/v2 hunt preserved")
 end

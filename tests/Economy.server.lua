@@ -230,6 +230,7 @@ local function run()
     end
     print("[Economy] PASS provenance, mail, repairs")
     p=Profile.new()
+    port("cancel",2) port("job",1)
     Profile.progress(p,"hunt",1,1)
     p=Profile.read(p)
     Profile.progress(p,"hunt",1,1)

@@ -185,3 +185,10 @@ Layout 135 scenarios, 11961 views, 124418 bounds PASS, including actual cancel1 
 ScoutRadio PASS: P3 scan 5/4/3s; point2 HUD 40.7/50.8/67.8%; journey duration 27.1/26.1/25.1s, one reward 28; other hulls and regular surveys unchanged. Frontier15 PASS.
 Module fixture PASS 31 fittings, factory to level1 plate 3.8 to 5.6 (+47%), same AABB/count/flags, only factory plates changed, further levels/rare/light/NPC unchanged. 
 No live Roblox Studio or production experience publication; no unrelated full/route repetition.
+
+FRONTIER LAUNCH — 30.12.2026
+Build --release MATCH SHA256 4acf3f81593ceb0ce556d2717d25bbe66aa781f7deb61d5b019a05f30b214b76; Luau compile44 PASS.
+Server suite (EconomyPace, Survey, Commerce, Expedition, Economy, Ward, Postal, PostalTrade, MultiplayerNPC, ManualBoost) PASS. Frontier16 blocks PASS incl new actual starter ore route, cooldown, one claim, v1/v2 hunt preservation. Storage all prior cases PASS, ambiguous durable claim exact receipt merged once, later credits/wear recovered, no replay, foreign owner/mismatched rev/overlapping completion and cargo conflict fail-closed. No production DataStore.
+Layout 135 scenarios, 11963 views, 124439 bounds PASS. UpgradeProgression diagnostic PASS: first mining job 100->227 simulated 35.8s (without menus/load), engine next full route 44.1 vs48.3s, hold 280 vs240 per full route; early protection and first contract valid. Prices unchanged.
+FlightQA and routes PASS 248, 100 round trips, ETA median .30s p90 .67 worst2.73s. Rock fixture actual 77 rocks/37 refined pairs (25 faceted, 12 retain full volumes), 213 primitive rows, 268 RNG calls/state byte-exact, OBB/count/material/inert flags unchanged.
+Main changes compiled, Main actual Roblox runtime not run. If unresolved overlapping claim state, fail-closed and rejoin may be required; temporary salvage bonus recovery not reproduced by durable flow. No new audio IDs or production experience publication.

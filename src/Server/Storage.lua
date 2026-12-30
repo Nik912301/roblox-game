@@ -93,13 +93,13 @@ local function commit(lease,p,release,claim)
     end
     -- A routine autosave can have committed even if both responses were
     -- lost. Retain the immutable snapshot and receipt, not just its revision.
-    -- Never do this for a reward/claim, whose application requires its own
-    -- transaction reconciliation, or for a final release.
+    -- A claim uses its own immutable candidate and three-way merge below.
+    -- Do not retain a final release.
     if not release and not claim and (not record or
         (record.owner==lease.owner and record.data.rev==tx.expected)) then
         lease.pendingSave=tx
     end
-    return false
+    return false,tx,record
 end
 
 local function reconcileSave(lease,p)
@@ -114,6 +114,74 @@ local function reconcileSave(lease,p)
     lease.pendingSave=nil
     return true
 end
+-- A delayed claim is already durable only if its exact receipt is recovered.
+-- Merge into a private copy first; overlapping non-additive changes are
+-- deliberately refused, never overwritten with a stale candidate.
+local function equal(a,b)
+    if a==b then return true end
+    if type(a)~="table" or type(b)~="table" then return false end
+    for k,v in pairs(a) do if not equal(v,b[k]) then return false end end
+    for k in pairs(b) do if a[k]==nil then return false end end
+    return true
+end
+local function mergeClaim(before,after,current,path)
+    if equal(before,after) then return true,current end
+    if equal(before,current) then return true,after end
+    if type(before)=="number" and type(after)=="number" and type(current)=="number" then
+        if path=="credits" then
+            local value=current+after-before
+            return value>=0,value
+        end
+        if string.sub(path,1,4)=="rep." then return true,math.clamp(current+after-before,-100,100) end
+    end
+    if type(before)=="table" and type(after)=="table" and type(current)=="table" and path~="lots" then
+        local keys={}
+        for k in pairs(before) do keys[k]=true end
+        for k in pairs(after) do keys[k]=true end
+        local merged=table.clone(current)
+        for k in pairs(keys) do
+            local ok,value=mergeClaim(before[k],after[k],current[k],path=="" and tostring(k) or path.."."..tostring(k))
+            if not ok then return false end
+            merged[k]=value
+        end
+        return true,merged
+    end
+    -- Overlapping changes, including completion flags already set locally,
+    -- are not conflated with the committed claim. Fail closed.
+    return false
+end
+
+local function reconcileClaim(lease,p)
+    local pending=lease.pendingClaim
+    if not pending then return true end
+    local tx=pending.tx
+    if p.rev~=tx.expected then return false end
+    local record=write(lease,tx)
+    if not record or record.receipt~=tx.receipt or record.owner~=lease.owner or record.data.rev~=tx.profile.rev then return false end
+    local ok,merged=mergeClaim(pending.before,tx.profile,Profile.read(p),"")
+    if not ok then return false end
+    table.clear(p)
+    for k,v in pairs(merged) do p[k]=v end
+    lease.pendingClaim=nil
+    return true
+end
+
+function Storage.claimPending(player)
+    local lease=leases[player]
+    return lease~=nil and lease.pendingClaim~=nil
+end
+
+function Storage.resolveClaim(player,p)
+    local lease=leases[player]
+    if not lease or not lease.pendingClaim then return true end
+    if lease.busy or os.clock()<(lease.claimRetryAt or 0) then return false end
+    lease.claimRetryAt=os.clock()+2
+    lease.busy=true
+    local ok,saved=pcall(reconcileClaim,lease,p)
+    lease.busy=false
+    return ok and saved
+end
+
 function Storage.save(player,p,release)
     local lease=leases[player]
     if not lease then return not store end
@@ -122,7 +190,7 @@ function Storage.save(player,p,release)
     if leases[player]~=lease then return false end
     lease.busy=true
     local ok,saved=pcall(function()
-        if not reconcileSave(lease,p) then return false end
+        if not reconcileClaim(lease,p) or not reconcileSave(lease,p) then return false end
         -- Snapshot current state only after the old receipt is confirmed:
         -- damage, credits and progress acquired since that snapshot survive.
         return commit(lease,p,release)
@@ -132,6 +200,12 @@ function Storage.save(player,p,release)
     return ok and saved
 end
 function Storage.port(player,p,cmd,index,mode,pos)
+    -- Do not execute an action based on a stale pre-claim profile. This
+    -- includes ordinary market operations and automatic world interactions.
+    if Storage.claimPending(player) then
+        if Storage.resolveClaim(player,p) then return "Сохранение восстановлено. Повторите действие." end
+        return "Награда не подтверждена. Повторите позднее или войдите заново."
+    end
     local pricedAt=os.time() -- one authoritative market quote for claim and execution
     local function apply(profile)
         if cmd=="archive" then return Profile.archiveClaim(profile,index,mode,pos) end
@@ -182,6 +256,7 @@ function Storage.port(player,p,cmd,index,mode,pos)
         lease.busy=false
         if not ok or not saved then return "Сохранение не подтверждено. Повторите позднее." end
     end
+    local before=Profile.read(p)
     local candidate=Profile.read(p)
     local message=apply(candidate)
     if cmd=="find" then
@@ -193,7 +268,7 @@ function Storage.port(player,p,cmd,index,mode,pos)
         if not message or not candidate.completed[claim] or p.completed[claim] then return message end
     elseif candidate.credits<=p.credits and candidate.chapter2.rev==p.chapter2.rev and candidate.postal.step==p.postal.step then return message end
     lease.busy=true
-    local ok,saved=pcall(commit,lease,candidate,false,claim)
+    local ok,saved,tx,record=pcall(commit,lease,candidate,false,claim)
     if ok and saved then
         if cmd=="archive" then
             local row=A.archiveTrail[index]
@@ -226,6 +301,10 @@ function Storage.port(player,p,cmd,index,mode,pos)
             for k,v in pairs(candidate) do p[k]=v end
         end
     else
+        if ok and tx and not record then
+            -- Do not rerun apply() or invent a new receipt on retry.
+            lease.pendingClaim={tx=tx,before=before}
+        end
         message="Выплата не подтверждена. Проверьте журнал после входа."
     end
     lease.busy=false

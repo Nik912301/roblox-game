@@ -43,8 +43,15 @@ local function stone(p,r,index,kind)
     end
     Detail.rock(space,cf,r,index)
     local color=({rgb(149,91,77),rgb(83,116,150),rgb(81,73,109)})[index%3+1]:Lerp(steel,rand(0,.65))
-    part(space,cf,V(r*1.3,r,r*1.15),color,Enum.Material.Slate)
-    part(space,cf*R(.7,.5,.4),V(r,r*1.14,r*1.22),color,Enum.Material.Rock)
+    -- Keep one broad rock mass and cut the other into a sloping mineral
+    -- face. Alternating the cut avoids identical cuboids across the field;
+    -- both shapes remain in the old oriented boxes and consume no new RNG.
+    -- Unadorned rock pairs keep both masses, rather than losing their silhouette.
+    local cutPrimary=index%3~=2 and (index%3==0 or index%2==0)
+    local cutSecondary=index%3~=2 and not cutPrimary
+    part(space,cf,V(r*1.3,r,r*1.15),color,Enum.Material.Slate,cutPrimary and "wedge" or nil)
+    local facet=color:Lerp(cutPrimary and rgb(138,151,164) or rgb(56,65,84),.19)
+    part(space,cf*R(.7,.5,.4),V(r,r*1.14,r*1.22),facet,Enum.Material.Rock,cutSecondary and "wedge" or nil)
 end
 local function planet(site,col,atmo)
     local d=site.solid*2

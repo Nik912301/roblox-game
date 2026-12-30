@@ -3,9 +3,9 @@ local Chapter=require(game.ReplicatedStorage.Perigee.Chapter)
 local Profile = {}
 
 function Profile.new()
-    local p={version=2,rev=0,jobId="hunt",distinct={},lots={cells={},silk={}},crossed=false,mail=false,mailAt=0,collectAt=0,
+    local p={version=2,rev=0,jobId="ore",distinct={},lots={cells={},silk={}},crossed=false,mail=false,mailAt=0,collectAt=0,
         ship=1,owned={["1"]=true},credits=100,ore=0,cells=0,silk=0,system=A.active,beacons=0,sail=false,level={gun=0,shield=0,speed=0,hp=0,hold=0},
-        rep={["Дозор"]=0,["Спектр"]=0,["Артель"]=0,["Пепел"]=0},seen={},completed={},kills=0,relic=false,job=1,progress=0}
+        rep={["Дозор"]=0,["Спектр"]=0,["Артель"]=0,["Пепел"]=0},seen={},completed={},kills=0,relic=false,job=A.jobIndex.ore,progress=0}
     p.visits={}
     p.wear={}
     p.bounties={}

@@ -400,6 +400,113 @@ do
     assert(fresh and fresh.credits==155 and fresh.completed.ore)
 end
 print("PASS pending autosave reconciles before durable quest claim; reward remains one-time")
+-- A durable job transaction is written but both acknowledgement and lookup
+-- disappear. The caller exits before another successful port action.
+do
+    record=nil
+    local pilot={UserId=15}
+    local p=Storage.load(pilot)
+    Storage.port(pilot,p,"cancel",1)
+    Storage.port(pilot,p,"job",2)
+    Profile.progress(p,"ore",6)
+    lost,readBlocked=true,true
+    Storage.port(pilot,p,"job",2)
+    assert(record.data.rev==1 and record.data.completed.ore and record.data.credits==155)
+    assert(p.rev==0 and p.credits==100 and not p.completed.ore)
+    lost,readBlocked=false,false
+    p.credits+=15
+    local w=modules.World.new(p.system)
+    local s=w:add(15,"ClaimQA",p,"test")
+    s.hp=40
+    Profile.remember(s)
+    assert(Storage.save(pilot,p,true),"final save after ambiguous durable claim rejected")
+    assert(record.owner=="" and record.data.completed.ore and record.data.credits==170 and record.data.wear["1"].hp==38)
+    local again=Storage.load({UserId=15})
+    assert(again and again.rev==2 and again.credits==170 and again.completed.ore and again.wear["1"].hp==38)
+end
+print("PASS ambiguous durable claim: confirmed receipt merged once, later credits and damage survive final disconnect")
+do
+    record=nil
+    local pilot={UserId=16}
+    local p=Storage.load(pilot)
+    Storage.port(pilot,p,"cancel",1)
+    Storage.port(pilot,p,"job",2)
+    Profile.progress(p,"ore",6)
+    lost,readBlocked=true,true
+    Storage.port(pilot,p,"job",2)
+    assert(Storage.claimPending(pilot))
+    assert(not Storage.resolveClaim(pilot,p))
+    local credits=p.credits
+    Storage.port(pilot,p,"buy",1)
+    assert(p.credits==credits,"unconfirmed claim permitted a port purchase")
+    lost,readBlocked=false,false
+    assert(Storage.save(pilot,p,false))
+    assert(not Storage.claimPending(pilot) and p.credits==155 and p.rev==2)
+    Storage.port(pilot,p,"job",2)
+    assert(p.credits==155)
+    assert(Storage.save(pilot,p,true))
+    local again=Storage.load({UserId=16})
+    assert(again and again.credits==155 and again.completed.ore)
+end
+print("PASS ambiguous claim blocks new port action; autosave recovery, replay, rejoin pays once")
+do
+    record=nil
+    local pilot={UserId=17}
+    local p=Storage.load(pilot)
+    Storage.port(pilot,p,"cancel",1)
+    Storage.port(pilot,p,"job",2)
+    Profile.progress(p,"ore",6)
+    lost,readBlocked=true,true
+    Storage.port(pilot,p,"job",2)
+    lost,readBlocked=false,false
+    local receipt=record.receipt
+    record.owner="foreign-lease"
+    assert(not Storage.save(pilot,p,true) and p.rev==0 and p.credits==100 and not p.completed.ore)
+    assert(record.owner=="foreign-lease" and record.receipt==receipt and record.data.credits==155)
+end
+print("PASS foreign owner with same revision and receipt rejected")
+do
+    record=nil
+    local pilot={UserId=18}
+    local p=Storage.load(pilot)
+    p.seen.lab=true
+    p.rep["Артель"]=1
+    Profile.loadCargo(p,"cells",3,30)
+    p.system="thalas"
+    lost,readBlocked=true,true
+    Storage.port(pilot,p,"faction",1,"dock",Vector3.zero)
+    lost,readBlocked=false,false
+    assert(record.data.credits==190 and record.data.cells==1)
+    -- Concurrent external mutation of the claimed cargo is intentionally
+    -- unsupported: neither cloud inventory nor local credits may be overwritten.
+    Profile.loadCargo(p,"cells",1,49)
+    assert(not Storage.save(pilot,p,true))
+    assert(p.rev==0 and p.credits==100 and p.cells==4 and not p.completed["faction:artelSupply"])
+    assert(record.data.credits==190 and record.data.cells==1 and record.data.completed["faction:artelSupply"])
+    record.expires=os.time()-1
+    local again=Storage.load({UserId=18})
+    assert(again and again.credits==190 and again.cells==1 and again.completed["faction:artelSupply"])
+end
+print("PASS conflicting cargo mutation fails atomically; expired lease rejoin retains committed reward")
+for _,conflict in ipairs({"revision","completion"}) do
+    record=nil
+    local pilot={UserId=19}
+    local p=Storage.load(pilot)
+    Storage.port(pilot,p,"cancel",1)
+    Storage.port(pilot,p,"job",2)
+    Profile.progress(p,"ore",6)
+    lost,readBlocked=true,true
+    Storage.port(pilot,p,"job",2)
+    lost,readBlocked=false,false
+    if conflict=="revision" then record.data.rev+=1
+    else p.completed.ore=true end
+    local expected=record.data.rev
+    assert(not Storage.save(pilot,p,true) and p.rev==0 and p.credits==100)
+    assert(record.data.rev==expected and record.data.credits==155 and record.data.completed.ore)
+end
+print("PASS mismatched revision and overlapping completion flag both fail closed")
+
+
 
 end)
 if not ok then print("FAIL STORAGE "..tostring(why)) end

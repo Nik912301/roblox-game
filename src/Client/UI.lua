@@ -190,11 +190,21 @@ local function lessonRows(p)
         if (p.level[m.key] or 0)>0 then upgrade=true end
         if m.key=="hp" then bodyCost=A.cost(m,p.level.hp or 0) end
     end
+    local contractHint="«Задания»: отмените боевой, возьмите «Сырьё». M → Россыпь, F до 6 т, H домой — награда."
+    if completed then
+        contractHint="Первый контракт уже закрыт. Остальные доступны во вкладке «Задания»."
+    elseif p.job==A.jobIndex.ore then
+        contractHint=p.progress>=A.jobs[p.job].goal and "«Сырьё» выполнено. H домой: заберите награду в порту." or "«Сырьё» уже принято. Вылет, G → Россыпь, F до 6 т, H домой — награда."
+    elseif p.job==0 then
+        contractHint="«Задания»: примите «Сырьё». Вылет, G → Россыпь, F до 6 т, H домой — награда."
+    elseif p.job~=A.jobIndex.hunt then
+        contractHint="Контракт уже принят. Цель указана во вкладке «Задания». H домой — награда."
+    end
     return {
         {done=learned.flight,title="Первый вылет",text="Enter — вылет. W/S — тяга, A/D — поворот, X — стоп. Оставайтесь у порта."},
         {done=learned.course,title="Выбор объекта и курс",text="N — объект, G — подтвердить курс. M — карта: «Курс» у порта. X — отмена."},
         {done=learned.returned,title="Возвращение и стыковка",text="H — автопилот и стыковка. Вблизи порта: X (стоп), F (стыковка)."},
-        {done=completed,title="Первый контракт",text="«Задания»: отмените боевой, возьмите «Сырьё». M → Россыпь, F до 6 т, H домой — награда."},
+        {done=completed,title="Первый контракт",text=contractHint},
         {done=upgrade,title="Первая прокачка",text="«Модули»: Обшивка улучшает корпус и броню. Цена "..bodyCost.." кр. (если доступен слот)."},
     }
 end

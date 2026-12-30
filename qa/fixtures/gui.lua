@@ -185,6 +185,9 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             issued,index=nil,nil
             s.mode="dock" profile.job=2
             s.seq+=1 UI.update(s)
+            verify()["Помощь пилоту"]()
+            assert(hasLesson(root,"«Сырьё» уже принято. Вылет, G → Россыпь, F до 6 т, H домой — награда."),"new starter was told to cancel ore")
+            verify()["База"]()
             s.mode="space"
             s.seq+=1 UI.update(s)
             UI.go()

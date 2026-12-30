@@ -46,6 +46,20 @@ remote.OnServerEvent:Connect(function(player,cmd,arg)
     if c.budget<cost then return end
     c.budget-=cost
     local w=c.pilot.world
+    if Storage.claimPending(player) then
+        -- Hold new player actions until the exact durable claim is known.
+        -- Do not replay a stale UI command after recovering the profile.
+        if cmd=="input" or c.pilot.saving then return end
+        local restored=Storage.resolveClaim(player,c.pilot.p)
+        if clients[player]~=c then return end
+        if restored then
+            c.pilot.stats=require(root.Atlas).stats(c.pilot.p)
+            c.pilot.world:note(c.pilot,"Сохранение восстановлено. Повторите действие.")
+        else
+            c.pilot.world:note(c.pilot,"Награда не подтверждена. Повторите позднее или войдите заново.")
+        end
+        return
+    end
     if cmd=="input" then w:input(c.pilot,arg)
     else w:command(c.pilot,cmd,arg) end
 end)
@@ -78,9 +92,17 @@ Run.Heartbeat:Connect(function(dt)
         for player,c in pairs(clients) do
             task.spawn(function()
                 Profile.remember(c.pilot)
-                if not Storage.save(player,c.pilot.p,false) and clients[player] then
-                    warn("[Perigee] Autosave failed")
-                    c.pilot.world:note(c.pilot,"Сбой автосохранения  /  повтор через минуту")
+                local hadClaim=Storage.claimPending(player)
+                local saved=Storage.save(player,c.pilot.p,false)
+                if clients[player] then
+                    if hadClaim and not Storage.claimPending(player) then
+                        c.pilot.stats=require(root.Atlas).stats(c.pilot.p)
+                        c.pilot.world:note(c.pilot,"Сохранение восстановлено. Повторите действие.")
+                    end
+                    if not saved then
+                        warn("[Perigee] Autosave failed")
+                        c.pilot.world:note(c.pilot,"Сбой автосохранения  /  повтор через минуту")
+                    end
                 end
             end)
         end

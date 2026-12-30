@@ -4,6 +4,7 @@ local World=require(script.Parent.World)
 local Chapter=require(game.ReplicatedStorage.Perigee.Chapter)
 local function complete(choice)
     local p=Profile.new()
+    p.job,p.jobId=1,"hunt" -- existing contract must survive postal journey
     p.sail=true
     for _,r in ipairs(Chapter.list) do p.chapter2.done[r.id]=true end
     p.chapter2.choice=choice or "watch"

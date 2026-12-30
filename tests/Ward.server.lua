@@ -8,6 +8,7 @@ local function reload(p)
 end
 local function fresh()
     local p=Profile.new()
+    p.job,p.jobId=1,"hunt" -- existing contract must survive the story
     p.system,p.sail,p.credits,p.chapter2="rune",true,435,nil
     p.rep["Артель"]=-5
     p=reload(p)

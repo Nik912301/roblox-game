@@ -6,6 +6,7 @@ local Http=game:GetService("HttpService")
 local function run()
     local net=World.network()
     local legacy=Profile.new()
+    legacy.job,legacy.jobId=1,"hunt"
     legacy.beacons,legacy.sail=nil,nil
     local p=Profile.read(legacy)
     assert(not p.sail and p.beacons==0)
