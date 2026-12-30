@@ -644,12 +644,17 @@ end
 -- Pack displayed phase and freight class into the existing bounded numeric
 -- command argument. A returned phase has identical prices after an hour.
 -- Raw 1..3 is kept for legacy internal commands; their price is server-only.
+local marketRegion={nacre=0,thalas=1,rune=2}
+Atlas.marketArgumentMax=384
 function Atlas.marketQuote(p,index,now)
     local freight=Atlas.freightDiscount(p)/5
-    return index+4*(Atlas.marketPhase(p,now)+2)+32*freight
+    -- Regions occupy disjoint 128-number blocks. The old Nacre codes stay
+    -- stable, and the same phase/discount in another port is never a quote
+    -- for a different local market.
+    return index+4*(Atlas.marketPhase(p,now)+2)+32*freight+128*marketRegion[p.system]
 end
 function Atlas.marketIndex(p,arg,now)
-    if type(arg)~="number" or arg%1~=0 or arg<1 or arg>128 then return end
+    if type(arg)~="number" or arg%1~=0 or arg<1 or arg>Atlas.marketArgumentMax then return end
     if arg<=#Atlas.goods then return arg end
     local index=arg%4
     if index<1 or index>#Atlas.goods or arg~=Atlas.marketQuote(p,index,now) then return end

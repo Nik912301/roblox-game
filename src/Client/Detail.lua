@@ -194,21 +194,26 @@ function D.factionMark(parent,cf,key,size,role)
 end
 local natural={Tide=Enum.Material.Ice,Ochre=Enum.Material.Sand,Basalt=Enum.Material.Slate,Glacier=Enum.Material.Glacier,FrostFan=Enum.Material.Ice}
 local warm={Exchange=true,Caravan=true,Courier=true,Folio=true,Harbor=true,Lantern=true,Waymark=true}
+local authoredLivery={Courier=true,Relay=true,Garden=true,Harbor=true,Prism=true,Parallax=true,Lantern=true,Waymark=true,Basalt=true,Glacier=true,FrostFan=true,Strata=true}
 function D.civil(m,name,scale,faction,role)
     local best,area=nil,0
     local style=factionStyle[faction]
     local accent=style and style.color or (warm[name] and amber or ice)
     for _,p in ipairs(m:GetChildren()) do
         if style and p.Material==neon then
-            p.Color=p.Color:Lerp(accent,.72)
+            p.Color=p.Color:Lerp(accent,authoredLivery[name] and .28 or .72)
         elseif p.Material~=neon then
             if natural[name] then
-                p.Material=natural[name]
+                if not authoredLivery[name] then p.Material=natural[name] end
             else
                 local sz=p.Size
                 local dark=p.Color.R<.38
-                p.Material=dark and Enum.Material.Metal or Enum.Material.SmoothPlastic
-                p.Color=p.Color:Lerp(accent,dark and .06 or .1)
+                if authoredLivery[name] then
+                    if style then p.Color=p.Color:Lerp(accent,.07) end
+                else
+                    p.Material=dark and Enum.Material.Metal or Enum.Material.SmoothPlastic
+                    p.Color=p.Color:Lerp(accent,dark and .06 or .1)
+                end
                 if p:IsA("Part") and p.Shape==Enum.PartType.Block and sz.X*sz.Y>area then
                     best,area=p,sz.X*sz.Y
                 end

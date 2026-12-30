@@ -142,6 +142,23 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
         UI.update(s)
         if not baseline then assert(window.HorizontalAlignment=="Right") end
         local buttons=verify()
+        issued,index=nil,nil
+        assert(buttons["Помощь пилоту"])()
+        local help=verify()
+        assert(help["К контрактам"] and help["К модулям"] and not issued,"opening help sent command")
+        local function hasLesson(item,text)
+            if not item.Visible then return false end
+            if item.class=="TextLabel" and item.Text==text then return true end
+            for _,child in ipairs(item.children) do if hasLesson(child,text) then return true end end
+            return false
+        end
+        if cases==1 then assert(hasLesson(root,"ПЕРВЫЕ ШАГИ  •  0/5"),"unearned lessons") end
+        help["К модулям"]()
+        verify()["Помощь пилоту"]()
+        verify()["К контрактам"]()
+        verify()["База"]()
+        assert(not issued,"help navigation sent command")
+        buttons=verify()
         for _,tab in ipairs({"Модули","Верфь","Задания","Трюм","Рынок","Фракции","База"}) do
             assert(buttons[tab],tab)()
             buttons=verify()
@@ -350,6 +367,15 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
                 -- Optional tracker is local, independent, and preserves every old HUD row.
                 issued,index=nil,nil
                 assert(verify()["Журнал"])()
+                assert(verify()["Помощь пилоту"])()
+                assert(hasLesson(root,"✓  Первый вылет") and not issued)
+                if cases==1 then
+                    assert(not hasLesson(root,"✓  Выбор объекта и курс"),"map browsing counted as course")
+                    s.nav="port" s.seq+=1 UI.update(s)
+                    assert(hasLesson(root,"✓  Выбор объекта и курс"),"server course not recognized")
+                    s.nav=nil s.seq+=1 UI.update(s)
+                end
+                verify()["К задачам"]()
                 assert(verify()["Закрепить 1"])()
                 assert(not issued,"pin changed route")
                 assert(verify()["Снять 1"])

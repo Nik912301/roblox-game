@@ -302,7 +302,10 @@ end
 
 function World:command(s,cmd,arg)
     if type(cmd)~="string" or s.mode=="down" or s.saving then return end
-    if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg<1 or arg>128 then arg=0 end
+    -- Only market quotes use the wider numeric range. Navigation, quests,
+    -- module purchases and all other commands retain the original limit.
+    local limit=(cmd=="buy" or cmd=="fill" or cmd=="sellGoods") and A.marketArgumentMax or 128
+    if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg<1 or arg>limit then arg=0 end
     if cmd=="find" or cmd=="rare" or cmd=="archive" then return end -- internal claims, never accept a remote index
     if cmd=="faction" and s.mode~="dock" then return end
     if cmd=="power" then

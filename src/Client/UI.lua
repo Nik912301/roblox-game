@@ -25,6 +25,8 @@ local root,scale,dock,flight,overlay,send,menu,hud,notices
 local page=1
 local shipyardChoice
 local advancedFactions=false
+-- Local learning checklist, never a gameplay gate or a persisted quest.
+local learned={flight=false,course=false,returned=false}
 local pinnedJob
 local function pinKey(row)
     return row.site and A.archiveKey(row) or A.factionKey(row)
@@ -175,6 +177,34 @@ local function button(parent,x,y,w,h,txt,fn,primary,color)
     b.Activated:Connect(fn)
     return b
 end
+local function lessonRows(p)
+    local completed=false
+    for _,job in ipairs(A.jobs) do if p.completed[job.id] then completed=true break end end
+    local upgrade=false
+    local bodyCost=0
+    for _,m in ipairs(A.modules) do
+        if (p.level[m.key] or 0)>0 then upgrade=true end
+        if m.key=="hp" then bodyCost=A.cost(m,p.level.hp or 0) end
+    end
+    return {
+        {done=learned.flight,title="Первый вылет",text="Enter — вылет. W/S — тяга, A/D — поворот, X — стоп. Оставайтесь у порта."},
+        {done=learned.course,title="Выбор объекта и курс",text="N — объект, G — подтвердить курс. M — карта: «Курс» у порта. X — отмена."},
+        {done=learned.returned,title="Возвращение и стыковка",text="H — автопилот и стыковка. Вблизи порта: X (стоп), F (стыковка)."},
+        {done=completed,title="Первый контракт",text="«Задания»: например, 6 т руды для верфи. Сдайте в порту. Избегайте P3–4."},
+        {done=upgrade,title="Первая прокачка",text="«Модули»: Обшивка улучшает корпус и броню. Цена "..bodyCost.." кр. (если доступен слот)."},
+    }
+end
+local function drawLessons(parent,p,w,dy,y,font)
+    local rows=lessonRows(p)
+    local count=0
+    for _,row in ipairs(rows) do if row.done then count+=1 end end
+    label(parent,0,y,w,24,"ПЕРВЫЕ ШАГИ  •  "..count.."/5",font+3,ice,bold)
+    for i,row in ipairs(rows) do
+        local top=y+28+(i-1)*dy
+        label(parent,0,top,w,20,(row.done and "✓  " or i..".  ")..row.title,font+1,row.done and ice or white,bold)
+        label(parent,0,top+20,w,dy-24,row.text,font,steel).TextWrapped=true
+    end
+end
 local function line(parent,y,w)
     box(parent,0,y,w,1,edge)
 end
@@ -314,6 +344,7 @@ dockPage=function(s)
         end,page==section)
     end
     if p.sail then button(panel,221,16,92,32,"K  Палата 7",UI.ward,false,ice) end
+    button(panel,23,114,148,18,"Помощь пилоту",function() page=10 dockPage(snap) end,page==10,ice)
     local body=box(panel,23,133,410,315,ink,1)
     local job=A.jobs[p.job]
     if page==1 then
@@ -492,6 +523,10 @@ dockPage=function(s)
         else
             label(body,0,255,408,38,"Архив собран  •  свободные маршруты",15,ice,bold)
         end
+    elseif page==10 then
+        drawLessons(body,p,408,50,0,12)
+        button(body,0,280,198,31,"К контрактам",function() page=4 dockPage(snap) end,false,ice)
+        button(body,210,280,198,31,"К модулям",function() page=2 dockPage(snap) end,false,ice)
     else
         market(body,p,stats)
     end
@@ -622,13 +657,25 @@ local function drawJobs(panel)
     if visible==0 then label(panel,28,70,880,30,"Все фракционные поручения выполнены",18,ice) end
     local nextRow,done=A.archiveNext(p)
     button(panel,28,440,355,44,"Архив маршрутов  •  "..done.."/3",function() switchPage("archive") end,false,amber)
-    label(panel,398,442,509,40,"Закрепление не меняет курс. Сдача — в порту.",15,steel)
+    label(panel,398,442,300,40,"Закрепление не меняет курс. Сдача — в порту.",14,steel).TextWrapped=true
+    button(panel,705,440,202,44,"Помощь пилоту",function() switchPage("help") end,false,ice)
     local seq=snap.seq
     refreshMap=function()
         if snap.seq~=seq then switchPage("jobs") end
     end
 end
 
+local function drawHelp(panel)
+    local p=snap.p
+    label(panel,28,16,530,38,"ПОМОЩЬ ПИЛОТУ",24,white,bold)
+    button(panel,598,18,176,32,"К задачам",function() switchPage("jobs") end,false,ice)
+    local body=box(panel,28,70,880,430,ink,1)
+    drawLessons(body,p,880,76,0,17)
+    local seq=snap.seq
+    refreshMap=function()
+        if snap.seq~=seq then switchPage("help") end
+    end
+end
 local function drawArchive(panel)
     local p=snap.p
     local nextRow,done=A.archiveNext(p)
@@ -667,7 +714,7 @@ drawMap=function()
     mapScale=Instance.new("UIScale",panel)
     button(panel,793,18,116,32,"Закрыть  M",function() UI.toggleMap() end)
     if guideRegion then
-        if guideRegion=="archive" then drawArchive(panel) elseif guideRegion=="jobs" then drawJobs(panel) else drawGuide(panel) end
+        if guideRegion=="archive" then drawArchive(panel) elseif guideRegion=="jobs" then drawJobs(panel) elseif guideRegion=="help" then drawHelp(panel) else drawGuide(panel) end
         refreshMap()
         return
     end
@@ -1202,6 +1249,12 @@ end
 
 function UI.update(s)
     snap=s
+    if s.mode=="space" then
+        learned.flight=true
+        if s.nav then learned.course=true end
+    elseif s.mode=="dock" and lastMode=="space" then
+        learned.returned=true
+    end
     -- A newly confirmed route (e.g. H or a quest) supersedes an unrelated preview.
     -- Repeated snapshots of the same route must not close a new card.
     if s.mode=="space" and s.nav and s.nav~=lastNav and object and object.id~=s.nav then

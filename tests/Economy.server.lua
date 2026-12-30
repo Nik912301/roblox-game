@@ -138,6 +138,38 @@ local function run()
     q.ship=1
     assert(not A.marketIndex(q,cheap,t))
     print("[Economy] PASS six regional market phases, cross-phase spreads, stale quotes, saves and fixed invoices")
+    -- A quote identifies the entire market, not merely the hour/ship class.
+    -- Moving to another port with the same phase must not spend that quote.
+    local regional=Profile.new()
+    regional.seen.lab=true
+    regional.credits=500
+    local oldQuote=A.marketQuote(regional,2,0)
+    local oldPrice=A.prices(regional,"cells",nil,0)
+    regional.system="thalas"
+    local newPrice=A.prices(regional,"cells",nil,0)
+    assert(oldPrice==30 and newPrice==49)
+    local before=regional.credits
+    local reject=Profile.port(regional,"buy",oldQuote,0)
+    assert(reject=="Цена изменилась  /  обновите рынок" and regional.credits==before and regional.cells==0,
+        "Cross-port quote mispriced purchase: "..tostring(reject).." cash="..regional.credits)
+    Profile.loadCargo(regional,"cells",1,newPrice)
+    reject=Profile.port(regional,"sellGoods",oldQuote,0)
+    assert(reject=="Цена изменилась  /  обновите рынок" and regional.credits==before and regional.cells==1)
+    reject=Profile.port(regional,"fill",oldQuote,0)
+    assert(reject=="Цена изменилась  /  обновите рынок" and regional.credits==before and regional.cells==1)
+    local localQuote=A.marketQuote(regional,2,0)
+    assert(localQuote~=oldQuote and A.marketIndex(regional,localQuote,0)==2)
+    -- The extended numeric quote must survive the real command gate, only
+    -- market commands are allowed to use that wider range.
+    local portWorld=World.new("thalas")
+    local pilot=portWorld:add(888,"Regional quote",regional,"test")
+    portWorld:command(pilot,"buy",oldQuote)
+    assert(regional.credits==before and regional.cells==1)
+    portWorld:command(pilot,"buy",localQuote)
+    assert(regional.credits==before-newPrice and regional.cells==2)
+    portWorld:command(pilot,"ship",localQuote)
+    assert(regional.ship==1)
+    print("[Economy] PASS stale cross-port buy/fill/sell, live quote through dock command gate")
     p=Profile.new()
     p.ore=6 p.crossed=true
     port("sellGoods",1)
