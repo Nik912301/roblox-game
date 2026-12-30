@@ -12,7 +12,7 @@ const root=dirname(here)
 if(process.argv[2]!=='--suite'){
     const suites=process.argv.includes('--offline-flight')?['server','frontier','storage','transit','routes']:['server','frontier','storage','layout','controls']
     if(process.argv.includes('--extended')&&!suites.includes('routes')) suites.push('transit','routes')
-    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Frontier-Relay.rbxlx'))
+    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Frontier-Chronicle.rbxlx'))
     const failures=[]
     for(const name of suites){
         try {
@@ -98,7 +98,7 @@ async function check(){
     async function server(name,body){
         // Reproducible phase zero for the pace scenario; all production
         // code still uses the same server-side os.time() entry point.
-        const clock=(name==='EconomyPace'||name==='DangerProgression')?"local os=table.clone(os)\nos.time=function() return 3600 end\n":""
+        const clock=(name==='EconomyPace'||name==='DangerProgression'||name==='LateCargoDepth')?"local os=table.clone(os)\nos.time=function() return 3600 end\n":""
         const timed=name==='UpgradeProgression'?"local mockTime=3600\nlocal os=table.clone(os)\nos.time=function() return mockTime end\n":clock
         await run(name,insert(shim,'--MODULES--',timed+modules+'do\n'+body+'\nend'))
     }
@@ -115,6 +115,7 @@ async function check(){
     if(suite==='upgrade-progression') return server('UpgradeProgression',read('tests/UpgradeProgression.server.lua'))
     if(suite==='science-license') return server('ScienceLicense',read('tests/ScienceLicense.server.lua'))
     if(suite==='speed-relay') return server('SpeedRelay',read('tests/SpeedRelay.server.lua'))
+    if(suite==='late-cargo-depth') return server('LateCargoDepth',read('tests/LateCargoDepth.server.lua'))
     if(suite==='frontier') return server('Frontier',read('tests/Frontier.server.lua'))
     if(suite==='storage') return server('Storage',insert(fixture('storage.lua'),'--STORAGE--',read('src/Server/Storage.lua')))
     if(suite==='compile'){compile();return}

@@ -396,7 +396,7 @@ function World:command(s,cmd,arg)
     if s.mode~="space" then s.pvpTarget=nil end
     -- Only market quotes use the wider numeric range. Navigation, quests,
     -- module purchases and all other commands retain the original limit.
-    local limit=cmd=="repair" and 10000 or (cmd=="buy" or cmd=="fill" or cmd=="sellGoods") and A.marketArgumentMax or 128
+    local limit=cmd=="repair" and 10000 or cmd=="sellGoods" and A.saleArgumentMax or (cmd=="buy" or cmd=="fill") and A.marketArgumentMax or 128
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg<1 or arg>limit then arg=0 end
     if cmd=="find" or cmd=="rare" or cmd=="archive" then return end -- internal claims, never accept a remote index
     if cmd=="faction" and s.mode~="dock" then return end
@@ -427,6 +427,23 @@ function World:command(s,cmd,arg)
             s.nav=row.site
             s.speedRelay={world=self,ship=s.p.ship,started=self.time}
             self:note(s,"Скоростная связь Арки  /  "..row.seconds.." с  •  X отмена")
+        end
+        return
+    end
+    if cmd=="chronicle" then
+        local p,c=s.p,A.chronicle
+        local stage=A.chronicleStage(p)
+        if s.world~=self or self.players[s.id]~=s or s.hp<=0 or p.system~=self.system.id
+            or not A.chronicleHere(p,s.mode,s.pos,s.vel.Magnitude,s.nav) then return end
+        if stage==1 and arg==1 then
+            p.completed[c.accepted]=true
+            self:note(s,"Поручение принято  /  Линза: сверить срок записи")
+        elseif stage==2 and (arg==2 or arg==3) then
+            p.completed[c.verified]=true
+            self:note(s,"Подтверждено: предупреждение было временным  /  Прилив: решение")
+        elseif stage==3 and (arg==4 or arg==5) then
+            p.completed[arg==4 and c.amend or c.record]=true
+            self:note(s,"Право на проход  /  запись сохранена в журнале K")
         end
         return
     end

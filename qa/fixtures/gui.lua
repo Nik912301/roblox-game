@@ -433,6 +433,22 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             for _,row in ipairs(A.archiveTrail) do profile.completed[A.archiveKey(row)]=true end
             s.seq+=1 UI.update(s)
             assert(not verify()["Вылет к следующему архиву"],"completed archive kept course")
+            issued,index=nil,nil
+            profile.completed[A.fieldStart]=true
+            profile.completed[A.fieldKey(A.fieldRoute[1])]=true
+            s.seq+=1 UI.update(s)
+            verify()["Полевые записи  •  1/3"]()
+            assert(hasLesson(root,A.fieldRoute[1].note) and not hasLesson(root,A.fieldRoute[2].note),"dock revealed unreceived note")
+            for _,row in ipairs(A.fieldRoute) do profile.completed[A.fieldKey(row)]=true end
+            profile.completed[A.factionKey(A.fieldContract)]=true
+            s.seq+=1 UI.update(s)
+            for _,row in ipairs(A.fieldRoute) do assert(hasLesson(root,row.note),"completed field note missing in dock") end
+            assert(not issued,"read-only notes sent command")
+            verify()["← Архив маршрутов"]()
+            assert(verify()["Полевые записи  •  3/3"])
+            profile.completed[A.fieldStart]=nil
+            profile.completed[A.factionKey(A.fieldContract)]=nil
+            for _,row in ipairs(A.fieldRoute) do profile.completed[A.fieldKey(row)]=nil end
             for _,row in ipairs(A.archiveTrail) do profile.completed[A.archiveKey(row)]=nil end
             s.seq+=1 UI.update(s)
             verify()["База"]()
@@ -474,6 +490,25 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             assert(verify()["Все "..retail])()
             assert(issued=="fill" and index==A.marketQuote(profile,2,s.now))
             issued,index=nil,nil
+            -- Whole sale displays the real grouped total and the explicit
+            -- markdown, not the listed price times all stock.
+            local oldCells,oldLots=profile.cells,profile.lots
+            profile.cells=30 profile.lots=table.clone(oldLots)
+            profile.lots.cells={{origin=profile.system=="nacre" and "thalas" or "nacre",cost=1,count=30}}
+            s.seq+=1 UI.update(s)
+            local total,markdown=A.saleQuote(profile,"cells",s.now)
+            assert(markdown==24)
+            local function hasPart(item,part)
+                if not item.Visible then return false end
+                if item.class=="TextLabel" and string.find(item.Text,part,1,true) then return true end
+                for _,child in ipairs(item.children) do if hasPart(child,part) then return true end end
+                return false
+            end
+            assert(hasPart(root,"опт −24 кр."))
+            assert(verify()["Продать "..total])()
+            assert(issued=="sellGoods" and index==A.saleArgument(profile,2,s.now))
+            issued,index=nil,nil
+            profile.cells,profile.lots=oldCells,oldLots
             profile.ship,profile.credits=oldShip,oldCredits
             profile.rep["Артель"],s.now=priorRep,priorNow
             s.seq+=1 UI.update(s)
@@ -660,10 +695,60 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
                     profile.completed[A.civilRelay.receipt]=nil
                     s.seq+=1 UI.update(s)
                 end
+                if cases==1 or (X==640 and Y==360 and kind=="none") then
+                    local prior=table.clone(profile.completed)
+                    for _,row in ipairs(A.archiveTrail) do profile.completed[A.archiveKey(row)]=true end
+                    profile.completed[A.civilRelay.receipt]=true
+                    profile.completed[A.fieldStart]=true
+                    profile.completed[A.fieldKey(A.fieldRoute[1])]=true
+                    issued,index=nil,nil
+                    s.seq+=1 UI.update(s)
+                    verify()["Журнал"]()
+                    verify()["Архив маршрутов  •  3/3"]()
+                    assert(hasLesson(root,"✓ Связь с Артелью  •  "..A.civilRelay.log))
+                    verify()["Полевые записи  •  1/3"]()
+                    assert(hasLesson(root,A.fieldRoute[1].note) and not hasLesson(root,A.fieldRoute[2].note),"map revealed unreceived note")
+                    for _,row in ipairs(A.fieldRoute) do profile.completed[A.fieldKey(row)]=true end
+                    profile.completed[A.factionKey(A.fieldContract)]=true
+                    s.seq+=1 UI.update(s)
+                    for _,row in ipairs(A.fieldRoute) do assert(hasLesson(root,row.note),"completed field note missing in map") end
+                    verify()["← Архив маршрутов"]()
+                    assert(verify()["Полевые записи  •  3/3"] and hasLesson(root,"✓ Связь с Артелью  •  "..A.civilRelay.log))
+                    verify()["Закрыть  M"]()
+                    UI.update(s)
+                    assert(not issued,"archive reading sent command")
+                    for _,item in ipairs(tasks.children) do
+                        if item.class=="TextLabel" and item.Visible then assert(not string.find(item.Text,"Поле 3/3",1,true),"completed field returned to active HUD") end
+                    end
+                    profile.completed=prior
+                    s.seq+=1 UI.update(s)
+                    verify()
+                end
                 UI.ward() verify()["Закрыть  K"]()
                 profile.progress=2 profile.seen.echo=true profile.sail=true profile.ending="public" profile.chapter2.done={C01=true,C02=true,C03=true,C04=true,C05=true,C06=true,C07=true,C08=true,C09=true,C10=true}
                 UI.update(s)
                 assert(tasks.Visible,"D1 missing after C10")
+                if X==640 and Y==360 and kind=="none" then
+                    local c=A.chronicle
+                    issued,index=nil,nil
+                    UI.ward() assert(verify()["Право на проход"])()
+                    assert(not issued,"reading chapter changes progress")
+                    verify()["Закрыть  K"]()
+                    profile.completed[c.accepted]=true
+                    s.seq+=1 UI.update(s)
+                    assert(hasLesson(root,"Право на проход • Линза / K"))
+                    profile.completed[c.verified]=true
+                    s.seq+=1 UI.update(s)
+                    assert(hasLesson(root,"Право на проход • Прилив / K"))
+                    profile.completed[c.record]=true
+                    s.seq+=1 UI.update(s)
+                    assert(not hasLesson(root,"Право на проход • Прилив / K"))
+                    UI.ward() verify()["Право на проход"]()
+                    assert(hasLesson(root,c.finalRecord) and not issued)
+                    verify()["К Почте облаков"]() verify()["Закрыть  K"]()
+                    profile.completed[c.accepted],profile.completed[c.verified],profile.completed[c.record]=nil,nil,nil
+                    s.seq+=1 UI.update(s)
+                end
                 profile.postal={step=6,mode="sealed",branch="relay"}
                 UI.update(s)
                 assert(tasks.Visible,"pending job payout hidden")

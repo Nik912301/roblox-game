@@ -234,7 +234,10 @@ function D.civil(m,name,scale,faction,role)
     local h=math.min(a.Y*.24,scale*.48)
     panel(m,cf,V(a.X*.84,h,.11*scale),ink)
     for i=-1,1 do
-        panel(m,cf*C(i*a.X*.26,0,-.07*scale),V(a.X*.21,h*.45,.055*scale),i==0 and silver or accent,neon)
+        local stripe=panel(m,cf*C(i*a.X*.26,0,-.07*scale),V(a.X*.21,h*.45,.055*scale),i==0 and silver or accent,neon)
+        -- Scene may reuse these existing, inert service indicators without
+        -- touching the separate faction sign or adding geometry.
+        if name=="Relay" then stripe.Name="RelayServiceStrip_"..i end
     end
     if style and role then
         local size=math.clamp(math.min(a.X,a.Y)*.48,2.4,22)

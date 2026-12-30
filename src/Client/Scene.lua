@@ -182,6 +182,40 @@ local function scienceGrid(target,face,across,along,column)
     for i=1,along do line(0,i/(along+1)-.002,1,.004) end
 end
 
+-- Only the already existing Lens Relay's three service strips are tracked.
+-- The two-document accent is local and is never a new site or interaction.
+local lensService,lensAccent
+local function rememberLens(model)
+    local strips={}
+    for i=-1,1 do
+        local stripe=model:FindFirstChild("RelayServiceStrip_"..i)
+        if not stripe then return end
+        strips[i+2]={part=stripe,color=stripe.Color,transparency=stripe.Transparency}
+    end
+    lensService,lensAccent=strips,false
+end
+local function chronicleAccent(p,mode,pos)
+    if not lensService then return end
+    local lab=A.byId.lab
+    local active=false
+    if p.system=="nacre" and mode=="space" and pos and A.chronicleStage then
+        active=A.chronicleStage(p)==2 and (pos-lab.pos).Magnitude<=lab.radius
+    end
+    if lensAccent==active then return end
+    lensAccent=active
+    for i,row in ipairs(lensService) do
+        local color=row.color
+        local alpha=row.transparency
+        if active then
+            if i==1 then color=rgb(153,219,235)
+            elseif i==3 then color=rgb(237,185,118)
+            else alpha=.72 end
+        end
+        if row.part.Color~=color then row.part.Color=color end
+        if row.part.Transparency~=alpha then row.part.Transparency=alpha end
+    end
+end
+
 local function outposts()
     local b=A.byId.belt.pos
     for i=1,9 do
@@ -194,7 +228,7 @@ local function outposts()
     end
     local lab=C(A.byId.lab.pos)*R(.32,-.6,.18)
     Civil.place("Prism",space,lab*C(0,-70,0),3,"spectrum")
-    Civil.place("Relay",space,lab*C(0,62,0),3.5,"spectrum","Исследования")
+    rememberLens(Civil.place("Relay",space,lab*C(0,62,0),3.5,"spectrum","Исследования"))
     Civil.place("Parallax",space,lab*C(0,36.5,-43),2.2,"spectrum")
     -- Four dark radial joints distinguish the laboratory frame from its optics.
     local length=2*82*math.tan(math.pi/24)
@@ -605,7 +639,8 @@ end
 local personal=Instance.new("Folder")
 personal.Name="Ward7"
 local lastPattern,folder
-function Scene.ward(p,mode,now)
+function Scene.ward(p,mode,now,pos)
+    chronicleAccent(p,mode,pos)
     if anomaly then
         local parent=A.available(A.signals[4],now) and sectors.nacre or nil
         if anomaly.Parent~=parent then anomaly.Parent=parent end

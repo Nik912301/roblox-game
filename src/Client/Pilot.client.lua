@@ -281,12 +281,15 @@ local function apply(state,list,effects)
         if snap.mode=="down" then ship.Parent=nil end
     end
     if mode~=snap.mode or systemId~=snap.p.system then
+        -- A down snapshot retains the surface coordinates until recovery.
+        -- Keep that same landscape; a real return or system cut clears it.
+        local keepSurface=snap.mode=="down" and mode=="surface" and systemId==snap.p.system
         sync({})
         mode=snap.mode
         systemId=snap.p.system
         pose=nil
         release()
-        Scene.setLocation(systemId,mode=="surface")
+        Scene.setLocation(systemId,mode=="surface" or keepSurface)
         ship.Parent=mode~="down" and workspace or nil
         print("[Perigee] Client mode",mode,systemId)
     end
@@ -294,7 +297,7 @@ local function apply(state,list,effects)
     M.damage(shipDamage,snap.hp,shipMax)
     M.damageVisible(shipDamage,mode=="space" or mode=="surface")
     sync(mode=="dock" and {} or contacts)
-    Scene.ward(snap.p,mode,snap.now)
+    Scene.ward(snap.p,mode,snap.now,snap.pos)
     Scene.effects(effects,snap.pos)
     UI.update(snap)
 end

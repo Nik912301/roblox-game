@@ -501,6 +501,27 @@ end
 Atlas.civilRelay={system="thalas",receipt="civil:thalassRelay",minimum=120,maximum=320,
     log="Артель сверяет безопасные пути для гражданских рейсов."}
 -- Optional speed certification along an existing protected course.
+-- Optional post-Ward inquiry; no economy or navigational mutation.
+Atlas.chronicle={accepted="chronicle:accepted",verified="chronicle:verified",amend="chronicle:amend",record="chronicle:record",
+    title="Право на проход",steps={{system="rune",site="port"},{system="nacre",site="lab"},{system="thalas",site="port"}},
+    finalAmend="В открытом журнале уточнено: предупреждения о погоде имеют срок. Гражданский проход нельзя считать запретным по старой записи.",
+    finalRecord="В архиве оставлена заверенная выписка с датами. Источник ошибки предстоит проверить, имена экипажей не раскрыты."}
+function Atlas.chronicleStage(p)
+    local c=Atlas.chronicle
+    if not p.chapter2.done.C10 then return 0 end
+    if not p.completed[c.accepted] then return 1 end
+    if not p.completed[c.verified] then return 2 end
+    if p.completed[c.amend] or p.completed[c.record] then return 4 end
+    return 3
+end
+function Atlas.chronicleHere(p,mode,pos,speed,nav)
+    local row=Atlas.chronicle.steps[Atlas.chronicleStage(p)]
+    if not row or p.system~=row.system then return false end
+    if row.site=="port" then return mode=="dock" end
+    local sys=Atlas.systems[row.system]
+    local site=sys.byId[row.site]
+    return mode=="space" and not nav and speed<=Atlas.surveySpeed and (pos-site.pos).Magnitude<=site.radius and Atlas.protected(sys,pos)
+end
 Atlas.speedRelay={system="thalas",site="arch",seconds=13.5,receipt="challenge:fastRelay",title="Быстрая связь"}
 function Atlas.speedRelayReady(p)
     local row=Atlas.speedRelay
@@ -749,11 +770,40 @@ function Atlas.purchase(p,key,fill,now)
     end
     return buy,math.min(fill and free or math.min(free,1),math.floor(p.credits/buy)),0
 end
+-- Local buyer depth: the first ordinary-hull-sized profitable foreign
+-- batch keeps the listed rate. Excess freight gets at most 3 less per ton,
+-- while every originally profitable lot keeps at least one credit of margin.
+function Atlas.saleQuote(p,key,now)
+    now=now or os.time()
+    local _,sell=Atlas.prices(p,key,nil,now)
+    local total=p[key]*sell
+    if p.ship~=4 or (key~="cells" and key~="silk") or Atlas.marketPhase(p,now)<0 then return total,0 end
+    -- Exact C05 eligibility (Chapter.active for C05); its story sale keeps
+    -- the previous price, including the final part of a partial delivery.
+    local done=p.chapter2 and p.chapter2.done
+    if key=="silk" and p.system=="nacre" and p.sail and done and done.C03 and not done.C05 then return total,0 end
+    local remaining,eligible,markdown=p[key],0,0
+    local cutoff=Atlas.freightThreshold-1
+    for _,lot in ipairs(p.lots and p.lots[key] or {}) do
+        if remaining<=0 then break end
+        local n=math.min(remaining,math.max(0,math.floor(lot.count)))
+        remaining-=n
+        if n>0 and Atlas.systems[lot.origin] and lot.origin~=p.system and sell>lot.cost then
+            local excess=math.max(0,eligible+n-cutoff)-math.max(0,eligible-cutoff)
+            markdown+=excess*math.min(3,math.max(0,sell-lot.cost-1))
+            eligible+=n
+        end
+    end
+    return total-markdown,markdown
+end
 -- Pack displayed phase and freight class into the existing bounded numeric
 -- command argument. A returned phase has identical prices after an hour.
 -- Raw 1..3 is kept for legacy internal commands; their price is server-only.
 local marketRegion={nacre=0,thalas=1,rune=2}
 Atlas.marketArgumentMax=384
+-- Whole-sale totals are at most 74 grandfathered tons * 46 credits < 4096.
+-- The extra high block is reserved for sellGoods, never buy/fill/other actions.
+Atlas.saleArgumentMax=Atlas.marketArgumentMax*4097
 function Atlas.marketQuote(p,index,now)
     local _,_,discount=Atlas.purchase(p,Atlas.goods[index].key,true,now)
     local freight=discount/5
@@ -762,11 +812,27 @@ function Atlas.marketQuote(p,index,now)
     -- for a different local market.
     return index+4*(Atlas.marketPhase(p,now)+2)+32*freight+128*marketRegion[p.system]
 end
-function Atlas.marketIndex(p,arg,now)
-    if type(arg)~="number" or arg%1~=0 or arg<1 or arg>Atlas.marketArgumentMax then return end
-    if arg<=#Atlas.goods then return arg end
+function Atlas.saleArgument(p,index,now)
+    now=now or os.time()
+    local total=Atlas.saleQuote(p,Atlas.goods[index].key,now)
+    return Atlas.marketQuote(p,index,now)+Atlas.marketArgumentMax*(total+1)
+end
+function Atlas.marketIndex(p,arg,now,sale)
+    now=now or os.time()
+    local limit=sale and Atlas.saleArgumentMax or Atlas.marketArgumentMax
+    if type(arg)~="number" or arg%1~=0 or arg<1 or arg>limit then return end
+    if arg<=#Atlas.goods then return arg end -- legacy: current authoritative price only
     local index=arg%4
-    if index<1 or index>#Atlas.goods or arg~=Atlas.marketQuote(p,index,now) then return end
+    if index<1 or index>#Atlas.goods then return end
+    if arg>Atlas.marketArgumentMax then
+        if sale and arg==Atlas.saleArgument(p,index,now) then return index end
+        return
+    end
+    if arg~=Atlas.marketQuote(p,index,now) then return end
+    if sale then
+        local _,markdown=Atlas.saleQuote(p,Atlas.goods[index].key,now)
+        if markdown>0 then return end -- older displayed tariff lacks the actual total
+    end
     return index
 end
 Atlas.surface=V(0,24000,0)

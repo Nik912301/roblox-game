@@ -62,7 +62,7 @@ again.system="thalas"
 Profile.loadCargo(again,"silk",1,27)
 again.system="nacre"
 assert(Storage.save(player,again,false))
-local silkQuote=modules.Atlas.marketQuote(again,3,os.time())
+local silkQuote=modules.Atlas.saleArgument(again,3,os.time())
 local staleQuote=silkQuote+4
 assert(Storage.port(player,again,"sellGoods",staleQuote,"dock",Vector3.zero):find("Цена изменилась"))
 assert(again.credits==220 and again.silk==1 and not again.chapter2.done.C05)

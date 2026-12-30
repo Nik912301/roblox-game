@@ -240,7 +240,7 @@ function Storage.port(player,p,cmd,index,mode,pos)
         local row=Chapter.list[math.floor(index/10)]
         if not row then return end
         claim=row.id
-    elseif cmd=="sellGoods" and A.marketIndex(p,index,pricedAt)==3 and p.system=="nacre" and Chapter.active(p,Chapter.byId.C05) then
+    elseif cmd=="sellGoods" and A.marketIndex(p,index,pricedAt,true)==3 and p.system=="nacre" and Chapter.active(p,Chapter.byId.C05) then
         claim="C05"
     elseif cmd=="report" then claim="lights"
     elseif cmd=="record" then claim="return_log"

@@ -1136,3 +1136,66 @@ do
     assert(not rune:snapshot(x).waypointSite)
     print("PASS cooperative waypoint: 4 profiles, known site, anonymous TTL8, world12/player20, old actor/rejoin, PvP/surface/system isolation, no nav")
 end
+
+
+do
+    local c=A.chronicle
+    local net=World.network()
+    local function veteran(id)
+        local p=Profile.new()
+        p.sail=true p.system="rune" p.seen.lab,p.seen.jade,p.seen.echo=true,true,true
+        for i=1,10 do p.chapter2.done[string.format("C%02d",i)]=true end
+        p.chapter2.choice="artel"
+        p=Profile.read(p)
+        assert(A.chronicleStage(p)==1)
+        return net.rune:add(id,"Pilot",p,"test"),p
+    end
+    local s,p=veteran(11)
+    local t,other=veteran(12)
+    local credits=p.credits
+    net.rune:command(s,"chronicle",2) assert(A.chronicleStage(p)==1)
+    net.rune:command(s,"chronicle",1) assert(A.chronicleStage(p)==2 and A.chronicleStage(other)==1)
+    net.rune:command(s,"chronicle",4) assert(A.chronicleStage(p)==2)
+    net.rune:command(t,"chronicle",1)
+    local function jumpTo(pilot,id)
+        local w=pilot.world
+        if pilot.mode=="dock" then w:command(pilot,"launch") end
+        local gate=w.system.byId[id]
+        pilot.pos,pilot.vel,pilot.nav,pilot.nextJump=gate.pos,V(0,0,0),nil,0
+        w:command(pilot,"use")
+        assert(pilot.world.system.id==gate.to)
+    end
+    for i,pilot in ipairs({s,t}) do
+        jumpTo(pilot,"gate") jumpTo(pilot,"gate")
+        local w=pilot.world
+        local site=w.system.byId.lab
+        pilot.pos,pilot.vel=V(0,0,0),V(0,0,0)
+        w:command(pilot,"chronicle",1+i) assert(A.chronicleStage(pilot.p)==2)
+        pilot.pos,pilot.vel=site.pos,V(100,0,0)
+        w:command(pilot,"chronicle",1+i) assert(A.chronicleStage(pilot.p)==2)
+        pilot.vel=V(0,0,0) pilot.nav="lab"
+        w:command(pilot,"chronicle",1+i) assert(A.chronicleStage(pilot.p)==2)
+        pilot.nav=nil
+        w:command(pilot,"chronicle",1+i) assert(A.chronicleStage(pilot.p)==3)
+        assert(A.chronicleStage(Profile.read(pilot.p))==3)
+        jumpTo(pilot,"gate")
+        w=pilot.world
+        w:command(pilot,"chronicle",3+i) assert(A.chronicleStage(pilot.p)==3)
+        pilot.pos,pilot.vel=V(0,0,0),V(0,0,0) w:command(pilot,"use")
+        assert(pilot.mode=="dock")
+        w:command(pilot,"chronicle",3+i) assert(A.chronicleStage(pilot.p)==4)
+        w:command(pilot,"chronicle",i==1 and 5 or 4)
+        assert(pilot.p.completed[i==1 and c.amend or c.record] and not pilot.p.completed[i==1 and c.record or c.amend])
+        local saved=Profile.read(pilot.p)
+        assert(A.chronicleStage(saved)==4 and saved.credits==credits)
+        for k,v in pairs(pilot.p.rep) do assert(saved.rep[k]==v and v==0) end
+        w.players[pilot.id]=nil
+        local replacement=w:add(pilot.id,"Rejoin",saved,"test")
+        w:command(pilot,"chronicle",5)
+        assert(A.chronicleStage(replacement.p)==4)
+    end
+    local invalid=Profile.new() invalid.completed[c.accepted]=true invalid.completed[c.verified]=true invalid.completed[c.amend]=true
+    assert(A.chronicleStage(Profile.read(invalid))==0)
+    p.completed[c.record]=true assert(A.chronicleStage(Profile.read(p))==3,"ambiguous final rejected")
+    print("PASS chronicle both endings, two actors, actual gate transitions, stopped verification, sealed progression, rejoin")
+end

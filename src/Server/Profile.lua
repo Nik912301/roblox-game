@@ -118,6 +118,15 @@ function Profile.read(data)
     end
     p.job=data.version==2 and (A.jobIndex[data.jobId] or 0) or uint(data.job,#A.jobs)
     if type(data.completed)=="table" then
+        local c=A.chronicle
+        if p.chapter2.done.C10 and data.completed[c.accepted]==true then
+            p.completed[c.accepted]=true
+            if data.completed[c.verified]==true then
+                p.completed[c.verified]=true
+                local amend,record=data.completed[c.amend]==true,data.completed[c.record]==true
+                if amend~=record then p.completed[amend and c.amend or c.record]=true end
+            end
+        end
         if data.completed[A.civilRelay.receipt]==true then p.completed[A.civilRelay.receipt]=true end
         if data.completed[A.speedRelay.receipt]==true then p.completed[A.speedRelay.receipt]=true end
         for _,row in ipairs(A.rareEvents) do
@@ -375,7 +384,7 @@ function Profile.port(p,action,index,now)
         -- One server timestamp for validation and execution. If the displayed
         -- quote expired, refresh price without taking cargo or credits.
         local pricedAt=now or os.time()
-        local goodIndex=action=="sell" and 1 or A.marketIndex(p,index,pricedAt)
+        local goodIndex=action=="sell" and 1 or A.marketIndex(p,index,pricedAt,action=="sellGoods")
         if not goodIndex then return "Цена изменилась  /  обновите рынок" end
         local good=A.goods[goodIndex]
         if not good then return end
@@ -383,7 +392,7 @@ function Profile.port(p,action,index,now)
         local buy,sell=A.prices(p,k,nil,pricedAt)
         if action=="sell" or action=="sellGoods" then
             if p[k]==0 then return "Нет товара в трюме" end
-            local total=p[k]*sell
+            local total,markdown=A.saleQuote(p,k,pricedAt)
             local profitable=0
             for _,lot in ipairs(p.lots[k] or {}) do
                 if lot.origin~=p.system and sell>lot.cost then profitable+=lot.count end
@@ -398,7 +407,7 @@ function Profile.port(p,action,index,now)
             p[k]=0
             p.legacyHold=nil
             if A.cargo(p)>A.stats(p).hold then p.legacyHold=A.cargo(p) end
-            return good.name.."  /  продано на "..total.." кр."..(extra and "  •  "..extra or "")
+            return good.name.."  /  продано на "..total.." кр."..(markdown>0 and "  •  опт −"..markdown.." кр." or "")..(extra and "  •  "..extra or "")
         end
         if buy<=0 then return "Кобальт добывается в Россыпи" end
         local free=A.stats(p).hold-A.cargo(p)

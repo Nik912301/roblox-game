@@ -73,6 +73,7 @@ local lastMode,lastSeq,toastUntil,lastView
 local lastMarketQuote
 local mapOpen,wardOpen=false,false
 local postOpen=false
+local chronicleOpen=false
 local guideRegion,refreshMap
 local archive,chosen
 local snap
@@ -222,6 +223,18 @@ end
 local function line(parent,y,w)
     box(parent,0,y,w,1,edge)
 end
+-- Field observations are already saved as per-stop receipts. Both archive
+-- views read the same existing text; opening this page is never a command.
+local function fieldRecords(parent,p,width,dy,font)
+    for i,row in ipairs(A.fieldRoute) do
+        local y=(i-1)*dy
+        local read=p.completed[A.fieldKey(row)]==true
+        local region=A.systems[row.system]
+        label(parent,0,y,width,24,(read and "✓  " or i..".  ")..region.name.."  /  "..region.byId[row.id].name,font+2,read and ice or steel,bold)
+        label(parent,0,y+25,width,dy-30,read and row.note or "Запись ещё не получена",font,read and white or steel).TextWrapped=true
+        line(parent,y+dy-3,width)
+    end
+end
 local function anchor(o,x,y,dx,dy)
     o.AnchorPoint=Vector2.new(x,y)
     o.Position=UDim2.new(x,dx,y,dy)
@@ -279,12 +292,14 @@ local function market(body,p,stats)
         else
             label(body,151,y,149,31,"Добыча в Россыпи",13,steel)
         end
-        button(body,304,y,104,31,"Продать "..stock*sell,function() send("sellGoods",quote) end,false,stock>0 and amber or steel)
+        local total,markdown=A.saleQuote(p,good.key,now)
+        local saleArg=A.saleArgument(p,i,now)
+        button(body,304,y,104,31,"Продать "..total,function() send("sellGoods",saleArg) end,false,stock>0 and amber or steel)
         local localState=A.marketStatus(p,good.key,system.id,now)
         local remoteState=A.marketStatus(p,good.key,other.id,now)
         local localText=phase<0 and "" or " ("..localState..")"
         local remoteText=phase<0 and "" or " ("..remoteState..")"
-        label(body,0,y+32,407,20,system.name.." "..sell..localText.."  /  "..other.name.." "..abroad..remoteText,13,abroad>sell and ice or steel)
+        label(body,0,y+32,407,20,system.name.." "..sell..localText.."  /  "..other.name.." "..abroad..remoteText..(markdown>0 and " · опт −"..markdown.." кр." or ""),13,abroad>sell and ice or steel)
         line(body,y+58,408)
     end
     if system.id=="rune" or (system.id=="thalas" and p.mail) then
@@ -576,6 +591,15 @@ dockPage=function(s)
         else
             label(body,0,255,408,38,"Архив собран  •  свободные маршруты",15,ice,bold)
         end
+        local fieldCount=A.fieldProgress(p)
+        if fieldCount>0 then
+            button(body,0,294,408,20,"Полевые записи  •  "..fieldCount.."/3",function() page=11 dockPage(snap) end,false,ice)
+        end
+    elseif page==11 then
+        label(body,0,0,408,26,"Полевые записи  •  "..A.fieldProgress(p).."/3",18,ice,bold)
+        local records=box(body,0,35,408,219,ink,1)
+        fieldRecords(records,p,408,73,13)
+        button(body,0,265,408,38,"← Архив маршрутов",function() page=9 dockPage(snap) end,false,ice)
     elseif page==10 then
         drawLessons(body,p,408,50,0,12)
         button(body,0,280,198,31,"К контрактам",function() page=4 dockPage(snap) end,false,ice)
@@ -747,8 +771,12 @@ local function drawArchive(panel)
         if not read then button(card,704,7,158,28,pinTitle(row,i),function() togglePin(row) switchPage("archive") end,false,ice) end
         label(card,17,37,850,52,read and row.lore or nextRow==row and row.clue or "Раскроется после предыдущей записи",16,white).TextWrapped=true
     end
+    local fieldCount=A.fieldProgress(p)
     if p.completed[A.civilRelay.receipt] then
-        label(panel,28,405,880,23,"✓ Связь с Артелью  •  "..A.civilRelay.log,14,ice)
+        label(panel,28,405,fieldCount>0 and 675 or 880,23,"✓ Связь с Артелью  •  "..A.civilRelay.log,14,ice)
+    end
+    if fieldCount>0 then
+        button(panel,710,405,198,23,"Полевые записи  •  "..fieldCount.."/3",function() switchPage("fieldNotes") end,false,ice)
     end
     if nextRow then
         local site=A.surveyLeg(p,nextRow.system,nextRow.id)
@@ -760,7 +788,20 @@ local function drawArchive(panel)
     end
     refreshMap=function()
         local _,current=A.archiveNext(snap.p)
-        if current~=done then switchPage("archive") end
+        if current~=done or A.fieldProgress(snap.p)~=fieldCount then switchPage("archive") end
+    end
+end
+
+local function drawFieldNotes(panel)
+    local p=snap.p
+    local count=A.fieldProgress(p)
+    label(panel,28,16,540,38,"ПОЛЕВЫЕ ЗАПИСИ     "..count.."/3",24,white,bold)
+    button(panel,598,18,176,32,"← Архив маршрутов",function() switchPage("archive") end,false,ice)
+    local records=box(panel,28,70,880,336,ink,1)
+    fieldRecords(records,p,880,112,17)
+    label(panel,28,440,880,42,"Записи остаются после сдачи Полевого атласа.",18,ice,bold)
+    refreshMap=function()
+        if A.fieldProgress(snap.p)~=count then switchPage("fieldNotes") end
     end
 end
 
@@ -773,7 +814,7 @@ drawMap=function()
     mapScale=Instance.new("UIScale",panel)
     button(panel,793,18,116,32,"Закрыть  M",function() UI.toggleMap() end)
     if guideRegion then
-        if guideRegion=="archive" then drawArchive(panel) elseif guideRegion=="jobs" then drawJobs(panel) elseif guideRegion=="help" then drawHelp(panel) else drawGuide(panel) end
+        if guideRegion=="archive" then drawArchive(panel) elseif guideRegion=="fieldNotes" then drawFieldNotes(panel) elseif guideRegion=="jobs" then drawJobs(panel) elseif guideRegion=="help" then drawHelp(panel) else drawGuide(panel) end
         refreshMap()
         return
     end
@@ -907,7 +948,7 @@ drawMap=function()
     refreshMap()
 end
 
-local function drawPost(panel,back)
+local function drawPost(panel,back,chronicle)
     local p=snap.p
     local q=p.postal
     local step=q.step
@@ -915,7 +956,8 @@ local function drawPost(panel,back)
     local sys=A.systems[row.system]
     local site=sys.byId[row.site]
     local done=step==6
-    label(panel,26,12,470,38,"ПОЧТА ОБЛАКОВ     "..step.." / 6",24,white,bold)
+    label(panel,26,12,382,38,"ПОЧТА ОБЛАКОВ     "..step.." / 6",24,white,bold)
+    button(panel,411,15,145,36,"Право на проход",chronicle,false,ice)
     button(panel,566,15,192,36,"Архив Палаты 7",back,false,ice)
     button(panel,776,15,134,36,"Закрыть  K",UI.ward)
     line(panel,64,936)
@@ -968,6 +1010,41 @@ local function drawPost(panel,back)
     label(panel,369,451,530,57,snap.message or "",15,amber).TextWrapped=true
 end
 
+local function drawChronicle(panel,back)
+    local p,c=snap.p,A.chronicle
+    local stage=A.chronicleStage(p)
+    button(panel,566,15,192,36,"К Почте облаков",back,false,ice)
+    button(panel,776,15,134,36,"Закрыть  K",UI.ward)
+    label(panel,26,12,525,38,"ПРАВО НА ПРОХОД",24,white,bold)
+    line(panel,64,936)
+    local body={
+        "В журнале Ковчега стоит «проход закрыт». В накладной рейса Пепла тот же путь отмечен открытым. Дозор подозревает подлог, Артель — ошибку записи. Кто прав?",
+        "В Линзе сохранились две независимые выписки. Технический журнал: предупреждение о погоде, срок 12 часов. Накладная: рейс прошёл позже срока. Сверьте один источник с другим.",
+        "Установлено: срок исчез из копии. Запись не доказывает умышленного нарушения этим экипажем. Это не оправдывает другие нападения. Что сделать с исправлением?",
+        p.completed[c.amend] and c.finalAmend or c.finalRecord,
+    }
+    local names={"Расхождение","Сверка источников","Исправление","Архив • завершено"}
+    for i,name in ipairs(names) do
+        label(panel,26,92+(i-1)*76,300,42,(i<stage and "✓  " or i==stage and "◆  " or "·  ")..name,18,i<=stage and ice or steel,bold).TextWrapped=true
+    end
+    box(panel,342,83,1,405,edge)
+    local row=c.steps[stage]
+    label(panel,369,82,536,30,row and (A.systems[row.system].name.." / "..A.systems[row.system].byId[row.site].name) or "Запись сохранена",18,ice,bold)
+    label(panel,369,122,530,162,body[stage] or "Завершите Палату 7.",18,white).TextWrapped=true
+    label(panel,369,295,530,54,"Без платы и награды. Курс не меняется. Выбор окончателен.",15,steel).TextWrapped=true
+    if stage==4 then return end
+    if not A.chronicleHere(p,snap.mode,snap.pos,snap.speed or 0,snap.nav) then
+        label(panel,369,367,530,68,stage==2 and "Подлетите к Линзе, остановитесь X и вновь откройте K." or "Стыкуйтесь в указанном порту и вновь откройте K.",17,amber).TextWrapped=true
+    elseif stage==1 then
+        button(panel,369,424,528,50,"Принять поручение",function() send("chronicle",1) end,true)
+    elseif stage==2 then
+        button(panel,369,424,258,50,"Сверить журнал",function() send("chronicle",2) end,true)
+        button(panel,640,424,257,50,"Сверить накладную",function() send("chronicle",3) end,true)
+    elseif stage==3 then
+        button(panel,369,424,258,50,"Исправить правило",function() send("chronicle",4) end,true)
+        button(panel,640,424,257,50,"Сохранить доказательство",function() send("chronicle",5) end,true)
+    end
+end
 local function drawWard()
     overlay:ClearAllChildren()
     local p=snap.p
@@ -977,8 +1054,13 @@ local function drawWard()
     mapScale=Instance.new("UIScale",panel)
     box(panel,0,0,5,66,ice)
     if c.done.C10 then
+        if chronicleOpen then
+            drawChronicle(panel,function() chronicleOpen=false postOpen=true drawWard() end)
+            layoutPanels()
+            return
+        end
         if postOpen then
-            drawPost(panel,function() postOpen=false drawWard() end)
+            drawPost(panel,function() postOpen=false drawWard() end,function() chronicleOpen=true drawWard() end)
             layoutPanels()
             return
         end
@@ -1091,6 +1173,7 @@ function UI.ward()
     if wardOpen then
         chosen=snap.p.chapter2.tracked
         postOpen=snap.p.chapter2.done.C10==true
+        chronicleOpen=false
         archive=false
         drawWard()
     else
@@ -1318,7 +1401,7 @@ function UI.build(action,toggleSteering)
     -- One contract, the return letter and C02/C04/C05 may be open together.
     for i=1,5 do hud.rows[i]=label(tasks,11,23+(i-1)*16,240,16,"",13,i<=2 and white or amber) end
     hud.liveTasks={}
-    for i=1,3 do
+    for i=1,4 do
         local row=label(tasks,11,103+(i-1)*18,238,18,"",12,ice)
         row.Name="LiveTask"..i
         row.Visible=false
@@ -1400,6 +1483,9 @@ function UI.update(s)
     if p.completed[A.fieldStart] and not p.completed[A.factionKey(A.fieldContract)] and pinnedJob~=A.factionKey(A.fieldContract) then
         table.insert(active,"Поле "..A.fieldProgress(p).."/3  •  "..A.fieldHint(p))
     end
+    local chronicle=A.chronicleStage(p)
+    if chronicle==2 then table.insert(active,"Право на проход • Линза / K")
+    elseif chronicle==3 then table.insert(active,"Право на проход • Прилив / K") end
     for i,row in ipairs(hud.liveTasks) do
         row.Text=active[i] or ""
         row.Visible=active[i]~=nil
