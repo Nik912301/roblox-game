@@ -33919,7 +33919,7 @@ for k,id in pairs(ids) do custom[k]=voice(k,"rbxassetid://"..id,loops[k]) end
 -- landing transient, not the loud explosion, unless a dedicated ID is loaded.
 local cockpitSources={Radio="UI",RadioTail="UI",ShieldHit="Dock",HullHit="Dock"}
 local damageFallbackVolume={ShieldHit=.85,HullHit=.88}
-local cockpitEQ={Radio={-15,1,-9},RadioTail={-15,0,-10},ShieldHit={-6,0,1},HullHit={0,1,-2}}
+local cockpitEQ={Radio={-6,1,-9},RadioTail={-6,0,-10},ShieldHit={-6,0,1},HullHit={0,1,-2}}
 local function filter(sound,k)
     local gains=cockpitEQ[k]
     local eq=Instance.new("EqualizerSoundEffect")
@@ -33929,14 +33929,9 @@ end
 for k,from in pairs(cockpitSources) do
     backup[k]=voice(k,"rbxasset://sounds/"..built[from],false)
     filter(backup[k],k)
-    if damageFallbackVolume[k] then
-        -- A dedicated damage ID, if authorized later, is already in custom.
-        -- Do not clone the bass-heavy Bump or unrelated custom Dock clip.
-        if custom[k] then filter(custom[k],k) end
-    elseif ids[from] then
-        custom[k]=voice(k,"rbxassetid://"..ids[from],false)
-        filter(custom[k],k)
-    end
+    -- Use the clear, quiet built-in UI click for radio, not the uploaded
+    -- bass-heavy UI clip. Dedicated cockpit IDs, if authorized, take priority.
+    if custom[k] then filter(custom[k],k) end
 end
 local function ready(k) return custom[k] and custom[k].IsLoaded end
 local function cue(k,v,pitch,cd,fallbackScale)

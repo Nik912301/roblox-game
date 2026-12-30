@@ -60,12 +60,25 @@ state(18,space(40,0,5,false,nil,100,2,"thalas"),{contact(1600)})
 state(21.3,space(40,0,5,false,nil,100,2,"thalas"),{})
 state(22.1,space(40,0,5,false,nil,100,2,"thalas"),{contact(1000)});expect("Radio",4)
 state(22.2,snapshot("dock","thalas",2,100,40,0,5),{});advance(22.4);expect("RadioTail",3)
+local radioGains={.36*.62,.42*.62,.42*.62,.36*.62}
+local tailGains={.25*.62,.32*.62,.32*.62}
+local radioPitches={1.32,1.48,1.48,1.32}
+local tailPitches={.88,1.12,1.12}
+local nr,nt=0,0
 for _,row in ipairs(log) do
  if row.name=="Perigee_ShieldHit" then assert(row.id=="rbxasset://sounds/action_jump_land.mp3" and row.vol==.85 and row.pitch==1.48)
  elseif row.name=="Perigee_HullHit" then assert(row.id=="rbxasset://sounds/action_jump_land.mp3" and row.vol==.88 and row.pitch==.86)
- elseif row.name=="Perigee_Radio" or row.name=="Perigee_RadioTail" then assert(row.vol<=.48 and row.vol>0 and string.find(row.id,"rbxassetid://",1,true)) end
+ elseif row.name=="Perigee_Radio" then nr+=1;assert(row.id=="rbxasset://sounds/volume_slider.ogg" and row.vol==radioGains[nr] and row.pitch==radioPitches[nr])
+ elseif row.name=="Perigee_RadioTail" then nt+=1;assert(row.id=="rbxasset://sounds/volume_slider.ogg" and row.vol==tailGains[nt] and row.pitch==tailPitches[nt]) end
 end
-return "PASS snapshot damage / shields / armor / down, friends/far/dead/retreat/safe filtered, 4 radio and 3 tail events, incoming shot and rocket alert dedup, no tail after dock; authorized existing IDs and bounded gain."
+assert(nr==4 and nt==3)
+local eqs=0
+for _,o in ipairs(objects) do
+ if o.ClassName=="EqualizerSoundEffect" and o.Parent and (o.Parent.Name=="Perigee_Radio" or o.Parent.Name=="Perigee_RadioTail") then eqs+=1;assert(o.LowGain== -6 and o.MidGain<=1 and o.HighGain<= -9) end
+end
+assert(eqs==2)
+Fx.click();local row=log[#log];assert(row.name=="Perigee_UI" and string.find(row.id,"rbxassetid://",1,true) and row.vol==.35,"ordinary UI unchanged")
+return "PASS snapshot damage / shields / armor / down, friends/far/dead/retreat/safe filtered, four radio and three tail events use clearer short built-in source, exact bounded gain/pitch, no tail after dock, ordinary UI unchanged."
 `;
 const fallbackTests=String.raw`
 end)()

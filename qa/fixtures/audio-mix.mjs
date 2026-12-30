@@ -29,7 +29,8 @@ local g=bus()
 const tests=String.raw`
 assert(g.Volume==1)
 for _,n in ipairs({"Orbit","Pressure"})do assert(voice(n,true).SoundGroup==g)end
-for _,n in ipairs({"Engine","Cabin","Bump","UI","Radio","RadioTail","Dock","Warp"})do assert(voice(n,true).SoundGroup==nil,n.." on music bus")end
+for _,n in ipairs({"Engine","Cabin","Bump","UI","Dock","Warp"})do assert(voice(n,true).SoundGroup==nil,n.." on music bus")end
+for _,n in ipairs({"Radio","RadioTail"})do local v=voice(n,false);assert(v.SoundGroup==nil and v.SoundId=="rbxasset://sounds/volume_slider.ogg" and not voice(n,true))end
 for _,n in ipairs({"ShieldHit","HullHit"})do local v=voice(n,false);assert(v.SoundGroup==nil and v.SoundId=="rbxasset://sounds/action_jump_land.mp3" and not voice(n,true))end
 Fx.state(current,{});interval(2);assert(g.Volume==1 and voice("Orbit",true).Volume>.14)
 Fx.click();Fx.hit(10);frame(2.05,.05);assert(g.Volume==1,"ordinary cue ducked")
