@@ -527,7 +527,7 @@ dockPage=function(s)
             label(body,x,197+shift,101,16,names[i],13,steel,bold,center)
             label(body,x,213+shift,101,19,base[key].."→"..fit[key]..(key=="hold" and " т" or ""),16,white,bold,center)
         end
-        label(body,0,232+shift,408,16,("Сейчас %s: %d HP · %d щ · %d бр · %d т"):format(stats.name,stats.hp,stats.shield,stats.armor,stats.hold),13,steel)
+        label(body,0,232+shift,408,16,("Лазер: %d→%d (%+d) · Ракеты: %s"):format(base.gun,fit.gun,fit.gun-stats.gun,fit.rockets>0 and tostring(fit.rockets) or "нет слота"),13,white)
         label(body,0,248+shift,408,18,("Скор. %d→%d (%+d) · пов. %.2f→%.2f (%+.2f)"):format(base.speed,fit.speed,fit.speed-stats.speed,base.turn,fit.turn,fit.turn-stats.turn),14,white)
         local defense=selectedHull.defense.."/"..A.bossChallenge.minimumDefense
         local allowed="P4 "..(selectedHull.boss and "допуск" or "нет").." ("..defense..") · "..selectedHull.cargoGoal.."т "..(selectedHull.freight and "да" or "нет")

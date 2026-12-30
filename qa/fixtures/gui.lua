@@ -319,6 +319,17 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             assert(heavy.boss==A.bossEligible(q) and heavy.stats.armor==A.stats(q).armor)
             assert(profile.ship==4 and profile.cells==20 and profile.special["4"]==2 and profile.credits==6000)
             assert(verify()["Верфь"])()
+            local priorGun,priorRelic=profile.level.gun,profile.relic
+            profile.level.gun,profile.relic=3,nil
+            s.seq+=1 UI.update(s)
+            issued,index=nil,nil
+            for i,expected in ipairs({"Лазер: 10→15 (-1) · Ракеты: нет слота", "Лазер: 20→35 (+19) · Ракеты: 4", "Лазер: 16→26 (+10) · Ракеты: 2", "Лазер: 11→16 (+0) · Ракеты: нет слота", "Лазер: 30→45 (+29) · Ракеты: 6"}) do
+                assert(verify()[A.ships[i].name])()
+                assert(hasLesson(root,expected),"Wrong candidate weapon preview: "..expected)
+                assert(not issued and profile.ship==4 and profile.credits==6000,"Weapon preview changed active loadout")
+            end
+            profile.level.gun,profile.relic=priorGun,priorRelic
+            s.seq+=1 UI.update(s)
             local list=verify()
             issued,index=nil,nil
             assert(list["Стриж"])()

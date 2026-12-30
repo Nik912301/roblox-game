@@ -484,7 +484,14 @@ local function sector(sys)
     local folder=Instance.new("Folder")
     folder.Name=sys.id
     space=folder
-    for i,rock in ipairs(rocks[sys.id]) do stone(rock.pos,rock.size,i,rock.kind) end
+    for i,rock in ipairs(rocks[sys.id]) do
+        -- New remote formations must not perturb the old planets, outposts
+        -- or later sector compositions that share the scene RNG.
+        local original=rng
+        if rock.cluster then rng=Random.new(2707+i) end
+        stone(rock.pos,rock.size,i,rock.kind)
+        rng=original
+    end
     for _,zone in ipairs(A.patrols or {}) do
         if zone.base and zone.system==sys.id then
             Detail.pirateBase(space,C(zone.pos)*R(.18,.5,0),zone.name,zone.risk)

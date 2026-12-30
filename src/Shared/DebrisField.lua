@@ -8,7 +8,7 @@ local function rand(a,b)
     return a+(b-a)*seed/2147483647
 end
 local field={nacre={},rune={},thalas={}}
-local function pocket(id,center,count,span,kind)
+local function pocket(id,center,count,span,kind,cluster)
     local system=A.systems[id]
     local row={}
     for _,site in ipairs(system.sites) do table.insert(row,site) end
@@ -26,6 +26,17 @@ local function pocket(id,center,count,span,kind)
                 if (d-axis*t).Magnitude<390+size then return false end
             end
         end
+        if cluster then
+            -- Neutral exploration pockets are static, outside pirate envelopes and
+            -- charted site approaches (including the broad port safety radius).
+            if p.Magnitude<700+size or p.Magnitude+size>system.edge-700 then return false end
+            for _,site in pairs(system.courses) do
+                if (p-site.pos).Magnitude<math.max(700,site.radius or 0)+size then return false end
+            end
+            for _,zone in ipairs(A.patrols) do
+                if zone.system==id and (p-zone.pos).Magnitude<zone.r+1700+size then return false end
+            end
+        end
         for _,rock in ipairs(field[id]) do
             if (rock.pos-p).Magnitude<rock.size+size+14 then return false end
         end
@@ -37,7 +48,7 @@ local function pocket(id,center,count,span,kind)
         local pos=center+V(x*span,rand(-115,115)+x*90,rand(-160,160)+x*x*135)
         local size=rand(16,54)
         if clear(pos,size) then
-            table.insert(field[id],{pos=pos,size=size,kind=kind})
+            table.insert(field[id],{pos=pos,size=size,kind=kind,cluster=cluster})
             made+=1
             if made==count then break end
         end
@@ -51,4 +62,8 @@ for i=-1,1,2 do pocket("nacre",A.byId.gas.pos+V(160*i,630*i,1470*i),10,640) end
 pocket("nacre",A.byId.wreck.pos+V(210,580,-240),9,310,"scrap")
 pocket("rune",A.systems.rune.byId.echo.pos+V(110,-580,380),11,350,"scrap")
 pocket("thalas",A.systems.thalas.byId.garden.pos+V(480,615,80),9,260)
+-- Two remote, distinct neutral formations. Append after all old pockets so
+-- the existing deterministic positions and collision radii never change.
+pocket("thalas",V(4200,900,-1950),10,460,nil,"thalasRidge")
+pocket("rune",V(-3700,950,4300),9,340,"scrap","runeShards")
 return field

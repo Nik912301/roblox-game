@@ -25,13 +25,13 @@
   },
   {
     "name": "Courier",
-    "parts": 13,
+    "parts": 21,
     "model": "RBXCivilCourier",
     "first": "RBXCivilCourier0"
   },
   {
     "name": "Relay",
-    "parts": 15,
+    "parts": 25,
     "model": "RBXCivilRelay",
     "first": "RBXCivilRelay0"
   },
