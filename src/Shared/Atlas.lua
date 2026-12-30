@@ -248,6 +248,13 @@ local roles={
     warden={variant=3,hull=3,speed=82,hp=156,shield=56,armor=48,dmg=13,rate=2.5,reach=640,orbit=420,detect=760,reward=46},
     ambusher={variant=4,hull=2,speed=118,hp=78,shield=25,armor=12,dmg=7,rate=1.65,reach=500,orbit=230,detect=1100,reward=27},
 }
+-- Pure gameplay difficulty: P2 is a skirmish, P3 calls for upgrades and
+-- P4 is a strong fleet. Story slots and protected lanes are unchanged.
+local threats={
+    [2]={speed=1.05,hp=1.04,shield=1.05,armor=1.05,dmg=1.25,rate=.91,reach=1.08,detect=1.2,hit=.78},
+    [3]={speed=1.16,hp=1.16,shield=1.20,armor=1.16,dmg=1.65,rate=.78,reach=1.12,detect=1.45,hit=.88,specialDamage=24,specialCooldown=17},
+    [4]={speed=1.30,hp=1.32,shield=1.38,armor=1.28,dmg=2.10,rate=.68,reach=1.18,detect=1.65,hit=.93,specialDamage=36,specialCooldown=14},
+}
 local crews={
     {zone=5,name="Пепел",roles={"interceptor","ambusher"}},
     {zone=6,name="Контрабандист",roles={"raider","interceptor","warden"}},
@@ -261,6 +268,16 @@ for _,crew in ipairs(crews) do
     local leader=#Atlas.enemies+1
     for n,role in ipairs(crew.roles) do
         local spec=table.clone(roles[role])
+        local tier=Atlas.patrols[crew.zone].risk
+        local threat=threats[tier]
+        for _,k in ipairs({"speed","hp","shield","armor","dmg","reach","detect"}) do spec[k]=math.floor(spec[k]*threat[k]+.5) end
+        spec.rate=spec.rate*threat.rate
+        spec.hitChance,spec.tier=threat.hit,tier
+        -- One telegraphed game effect per high-risk crew, no new actors or
+        -- simulated projectile. Escaping the sector breaks the charge.
+        if n==1 and threat.specialDamage then
+            spec.specialDamage,spec.specialCooldown,spec.specialWindup=threat.specialDamage,threat.specialCooldown,2.4
+        end
         local phase=n*math.pi*2/#crew.roles
         spec.name=crew.name.." "..({"I","II","III"})[n]
         spec.zone,spec.role,spec.leader,spec.delay,spec.cooldown=crew.zone,role,leader,(n-1)*5,900
@@ -275,7 +292,7 @@ end
 Atlas.optionalEncounterCap=6
 Atlas.special={
     [3]={name="Сканер",price=320,info="Быстрее исследует сигналы"},
-    [4]={name="Контейнеры",price=760,penalty=6,info="+4 т, −6 м/с"},
+    [4]={name="Контейнеры",price=760,penalty=6,hold=10,info="+10 т, −6 м/с"},
     [5]={name="Бронеплиты",price=620,penalty=6,armor=55,info="+55 брони, −6 м/с"},
 }
 function Atlas.specialized(p,id)
@@ -324,6 +341,46 @@ function Atlas.pirateAt(sys,pos)
     for _,zone in ipairs(Atlas.patrols) do
         if zone.optional and zone.system==sys.id and (pos-zone.pos).Magnitude<=zone.r then return zone end
     end
+end
+-- A four-minute radio opportunity per system, staggered across a 15-minute
+-- window. No new NPC slots: these signals reuse the local pirate crews.
+-- Only the completed rescue/report is a persistent, once-per-profile reward.
+Atlas.rareEvents={
+    {id="rareRescue",system="nacre",zone=5,name="SOS: эвакуация",offset=0,seconds=4,radius=190,stop=125,reward=15,retreat="port",action="Забрать капсулу",delivered="Экипаж спасён"},
+    {id="rareCourier",system="thalas",zone=8,name="Потерянный курьер",offset=300,seconds=7,radius=220,stop=150,reward=24,retreat="gate",action="Считать грузовой журнал",delivered="Журнал передан Дозору"},
+    {id="rareBeacon",system="rune",zone=10,name="Молчащий маяк",offset=600,seconds=5,radius=350,stop=255,reward=28,retreat="echo",action="Принять эхо издалека",delivered="Сигнал доставлен в архив"},
+}
+Atlas.rareById={}
+Atlas.rareBySystem={}
+for i,row in ipairs(Atlas.rareEvents) do
+    local sys=Atlas.systems[row.system]
+    local zone=Atlas.patrols[row.zone]
+    row.index=i
+    -- Keep the signal on the retreat-facing side of the sector; a pilot can
+    -- backtrack towards protection without crossing the entire hostile pocket.
+    row.pos=zone.pos+(sys.byId[row.retreat].pos-zone.pos).Unit*520
+    row.site={id=row.id,index=123+i,pos=row.pos,radius=row.radius,stop=row.stop,tag="СИГНАЛ",name=row.name,rare=true}
+    sys.courses[row.site.index]=row.site
+    sys.byId[row.id]=row.site
+    Atlas.rareById[row.id]=row
+    Atlas.rareBySystem[row.system]=row
+end
+function Atlas.rareWindow(row,now)
+    local elapsed=(now-row.offset)%900
+    return elapsed<240,elapsed<240 and 240-elapsed or 900-elapsed
+end
+function Atlas.rareOpen(p,now)
+    local row=Atlas.rareBySystem[p.system]
+    if row and not p.completed["rare:"..row.id] then
+        local open,left=Atlas.rareWindow(row,now)
+        if open then return row,left end
+    end
+end
+function Atlas.rareDelivery(row,p,mode,pos)
+    if not row or p.system~=row.system then return false end
+    if row.retreat=="port" then return mode=="dock" end
+    local site=Atlas.systems[row.system].byId[row.retreat]
+    return mode=="space" and (pos-site.pos).Magnitude<=site.radius
 end
 function Atlas.window(now) return math.floor(now/900) end
 function Atlas.available(row,now)
@@ -416,10 +473,18 @@ end
 function Atlas.cargo(p)
     return p.ore+p.cells+p.silk+Atlas.reserved(p)
 end
+-- Freight licensing is a reason to operate the slow cargo hull rather than
+-- using a cheap interceptor as the optimal trader. Story invoices use a
+-- quote without a hull and retain their original reputation-based rate.
+function Atlas.freightDiscount(p)
+    if p.ship==4 then return p.rep["Артель"]>=8 and 10 or 5 end
+    if p.ship==nil then return p.rep["Артель"]>=8 and 5 or 0 end
+    return 0
+end
 function Atlas.prices(p,key,destination)
     local system=Atlas.systems[p.system]
     local prices=system.market[key]
-    local discount=p.rep["Артель"]>=8 and .95 or 1
+    local discount=1-Atlas.freightDiscount(p)/100
     local remote=Atlas.systems[destination or system.byId.gate.to]
     return math.ceil(prices[1]*discount),prices[2],remote.market[key][2]
 end
@@ -443,7 +508,7 @@ function Atlas.maxLevel(m,ship)
 end
 function Atlas.capacity(p,ship)
     local spec=Atlas.ships[ship]
-    return spec.hold+math.min(spec.caps.hold,p.level.hold)*2+(ship==4 and Atlas.specialized(p,ship) and 4 or 0)
+    return spec.hold+math.min(spec.caps.hold,p.level.hold)*2+(ship==4 and Atlas.specialized(p,ship) and Atlas.special[4].hold or 0)
 end
 function Atlas.hold(p,ship)
     return math.max(Atlas.capacity(p,ship),p.legacyHold or 0)

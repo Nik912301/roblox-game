@@ -10,7 +10,7 @@ end
 function Combat.spawn(id,t)
     local spec=A.enemies[id]
     return {id=id,spec=spec,pos=spec.home,dir=Vector3.zAxis,vel=Vector3.zero,
-        ready=t+A.warningTime,shield=spec.shield,hp=spec.hp,armor=spec.armor,fire=t+2,hit=t-5,attackers={},state="Патруль"}
+        ready=t+A.warningTime,shield=spec.shield,hp=spec.hp,armor=spec.armor,fire=t+2,hit=t-5,attackers={},specialAt=t+9,state="Патруль"}
 end
 
 local function hurt(o,amount,t)
@@ -132,6 +132,50 @@ function Combat.ordnance(w,dt)
     end
 end
 
+local function damagePilot(w,target,amount)
+    if target.mode~="space" or target.hp<=0 then return end
+    hurt(target,amount,w.time)
+    if target.hp<=0 then
+        target.mode,target.recover="down",w.time+4
+        target.p.ore=math.floor(target.p.ore/2)
+        target.vel=Vector3.zero
+        w:effect("boom",target.pos,target.pos)
+        w:note(target,"Катапультирование  /  потеряно 50% груза")
+    end
+end
+
+-- A transparent game-rule effect, not a physical projectile: the pilot
+-- sees a 2.4-second alert, and may break it by leaving the optional sector.
+local function specialAttack(w,e,target,zone,dist)
+    local spec,t=e.spec,w.time
+    if not spec.specialDamage then return false end
+    if e.specialUntil then
+        local original=w.players[e.specialTarget]
+        if not original or original.mode~="space" or original.hp<=0 or A.protected(w.system,original.pos)
+            or (original.pos-zone.pos).Magnitude>zone.r or (original.pos-e.pos).Magnitude>spec.detect then
+            e.specialTarget,e.specialUntil=nil,nil
+            e.specialAt=t+spec.specialCooldown
+            return false
+        end
+        e.state="Ракетная тревога"
+        if t>=e.specialUntil then
+            e.specialTarget,e.specialUntil=nil,nil
+            e.specialAt=t+spec.specialCooldown
+            e.fire=t+spec.rate
+            w:effect("impact",original.pos,original.pos)
+            damagePilot(w,original,spec.specialDamage)
+        end
+        return true
+    end
+    if target and dist<=spec.reach and t>=(e.specialAt or 0) then
+        e.specialTarget,e.specialUntil=target.id,t+spec.specialWindup
+        e.state="Ракетная тревога"
+        w:note(target,"РАКЕТНАЯ ТРЕВОГА  /  покиньте сектор")
+        return true
+    end
+    return false
+end
+
 function Combat.patrol(w,e,dt)
     local t=w.time
     if e.hp<=0 then return end
@@ -159,10 +203,10 @@ function Combat.patrol(w,e,dt)
         local side=unit(away:Cross(Vector3.yAxis))
         local dodge=side*(math.sin(phase*2)*145)+V(0,math.cos(phase*3)*50,0)
         local orbit=spec.orbit or 260
-        if spec.role=="warden" and (target.pos-spec.home).Magnitude>540 then
+        if spec.role=="warden" and (target.pos-spec.home).Magnitude>(spec.tier and spec.tier>=3 and zone.r*.85 or 540) then
             e.state="Охрана"
             dest=spec.home
-        elseif e.hp<spec.hp*.3 and dist<400 then
+        elseif e.hp<spec.hp*(spec.tier and spec.tier>=3 and .12 or .3) and dist<400 then
             e.state="Отход"
             dest=e.pos+away*300+dodge
         elseif spec.role=="ambusher" and dist>orbit+150 then
@@ -175,23 +219,26 @@ function Combat.patrol(w,e,dt)
             e.state=spec.role=="raider" and "Дальний огонь" or "Манёвр"
             dest=target.pos+away*orbit+dodge*(spec.role=="interceptor" and 1.35 or 1)
         end
-        if dist<(spec.reach or 540) and t>=e.fire then
+        local charging=specialAttack(w,e,target,zone,dist)
+        if not charging and dist<(spec.reach or 540) and t>=e.fire then
             e.fire=t+(spec.rate or 1.12+e.id*.06)
-            local lateral=(target.vel-away*target.vel:Dot(away)).Magnitude
-            local miss=math.sin(t*7.7+e.id)>math.clamp(.84-lateral*.009,-.55,.84)
+            local miss
+            if spec.hitChance then
+                -- Discrete fictional hit roll. High-risk enemies apply more
+                -- pressure even when a player is simply circling in place.
+                e.shots=(e.shots or 0)+1
+                local dodge=target.vel.Magnitude>spec.speed*1.35 and .12 or 0
+                miss=((e.id*29+e.shots*73)%100)/100>=spec.hitChance-dodge
+            else
+                local lateral=(target.vel-away*target.vel:Dot(away)).Magnitude
+                miss=math.sin(t*7.7+e.id)>math.clamp(.84-lateral*.009,-.55,.84)
+            end
             local point=target.pos+(miss and side*32 or Vector3.zero)
             w:effect("enemy",e.pos,point)
-            if not miss then
-                hurt(target,spec.dmg,t)
-                if target.hp<=0 then
-                    target.mode,target.recover="down",t+4
-                    target.p.ore=math.floor(target.p.ore/2)
-                    target.vel=Vector3.zero
-                    w:effect("boom",target.pos,target.pos)
-                    w:note(target,"Катапультирование  /  потеряно 50% груза")
-                end
-            end
+            if not miss then damagePilot(w,target,spec.dmg) end
         end
+    elseif e.specialUntil then
+        specialAttack(w,e,nil,zone,math.huge)
     end
     if zone.optional and not e.inbound then
         local d=dest-zone.pos

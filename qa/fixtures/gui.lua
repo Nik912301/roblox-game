@@ -9,10 +9,18 @@ local op={}
                 local function vec(x,y) return setmetatable({X=x,Y=y},op) end
                 function op.__mul(a,b) return vec(a.X*b,a.Y*b) end
                 function op.__sub(a,b) return {Magnitude=math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2)} end
-local function sub(a,b)
-    return {Magnitude=math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2)}
+local v3
+local function sub(a,b) return v3(a.X-b.X,a.Y-b.Y,a.Z-b.Z) end
+v3=function(x,y,z)
+    return setmetatable({X=x,Y=y,Z=z,Magnitude=math.sqrt(x*x+y*y+z*z)},{
+        __sub=sub,__add=function(a,b) return v3(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end,
+        __mul=function(a,n) return v3(a.X*n,a.Y*n,a.Z*n) end,
+        __eq=function(a,b) return (a-b).Magnitude==0 end,
+        __index=function(a,k)
+            if k=="Unit" then local m=a.Magnitude; return m==0 and v3(0,0,0) or v3(a.X/m,a.Y/m,a.Z/m) end
+        end
+    })
 end
-local function v3(x,y,z) return setmetatable({X=x,Y=y,Z=z,Magnitude=math.sqrt(x*x+y*y+z*z)},{__sub=sub,__add=function(a,b) return v3(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end,__mul=function(a,n) return v3(a.X*n,a.Y*n,a.Z*n) end,__eq=function(a,b) return (a-b).Magnitude==0 end}) end
 local Vector2={new=vec}
 local Vector3={new=v3,zero=v3(0,0,0)}
 --POSTALCAMERA--
@@ -235,6 +243,29 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
                 end
         assert(b["M   Карта"])()
         UI.update(s)
+        -- Rare-event map is optional; a course is sent only after clicking.
+        local rare=A.rareBySystem[profile.system]
+        s.rareEvent,s.rareStage,s.rareSeconds=rare.index,"open",180
+        issued,index=nil,nil
+        UI.update(s)
+        local encounter=verify()
+        local choice=encounter[rare.name.."  •  курс  /  3 мин"]
+        assert(choice and not issued,"radio cue must not start navigation")
+        choice()
+        assert(issued=="nav" and index==rare.site.index,"wrong radio course")
+        if not UI.isMap() then UI.toggleMap() end
+        s.rareStage="return"
+        issued,index=nil,nil
+        UI.update(s)
+        local retreat=A.systems[profile.system].byId[rare.retreat]
+        local returnChoice=verify()["СДАТЬ  •  "..retreat.name]
+        assert(returnChoice and not issued,"radio return not shown")
+        returnChoice()
+        assert(issued=="nav" and index==retreat.index,"wrong radio return")
+        if not UI.isMap() then UI.toggleMap() end
+        s.rareEvent,s.rareStage,s.rareSeconds=nil,nil,nil
+        UI.update(s)
+        assert(not verify()[rare.name.."  •  курс  /  3 мин"],"expired radio button")
         --SURVEYUI--
         assert(verify()["Закрыть  M"])()
         --POSTALUI--

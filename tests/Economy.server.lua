@@ -5,7 +5,7 @@ local function run()
     local p=Profile.new()
     local function port(cmd,n) Profile.port(p,cmd,n) end
     local function enter(id) p.system,p.crossed=id,true end
-    local milestones={[1]=210,[4]=860,[6]=1388,[10]=2444,[17]=4292,[21]=5348}
+    local milestones={[1]=210,[4]=860,[6]=1340,[10]=2300,[17]=3980,[21]=4940}
     for i=1,21 do
         port("fill",2)
         if i==1 then p.credits+=A.discoveries.lab p.seen.lab=true end
@@ -24,7 +24,44 @@ local function run()
     p=Profile.read(old)
     assert(p.jobId=="ore" and p.progress==3 and A.stats(p).hold==50 and p.silk==50)
     port("sellGoods",3) assert(A.stats(p).hold==40)
-    print("[Economy] PASS 21 loops, migration, capacity and discount")
+    print("[Economy] PASS 21 starter loops, migration and capacity")
+    -- Non-transport hulls retain first-route prices even at reputation 8;
+    -- the slow dedicated freighter has a distinct purchasing advantage.
+    for id=1,#A.ships do
+        for _,rep in ipairs({0,8}) do
+            local q=Profile.new()
+            q.ship,q.owned[tostring(id)],q.rep["Артель"]=id,true,rep
+            assert(A.freightDiscount(q)==(id==4 and (rep==8 and 10 or 5) or 0))
+            for system in pairs(A.systems) do
+                q.system=system
+                for _,good in ipairs(A.goods) do
+                    local buy,sell=A.prices(q,good.key)
+                    assert(buy==0 or buy>sell,"No local buy/sell arbitrage")
+                end
+            end
+        end
+    end
+    local function haul(mod)
+        local q=Profile.new()
+        q.ship,q.owned["4"],q.credits,q.rep["Артель"]=4,true,5000,8
+        if mod then Profile.port(q,"special",4) end
+        q=Profile.read(q)
+        local before=q.credits
+        local n=mod and 50 or 40
+        assert(A.stats(q).hold==n and A.stats(q).speed==(mod and 72 or 78))
+        Profile.port(q,"fill",2)
+        assert(q.cells==n and q.credits==before-27*n)
+        q.system,q.crossed="thalas",true
+        Profile.port(q,"sellGoods",2)
+        Profile.port(q,"fill",3)
+        assert(q.silk==n and q.credits==before+13*n-25*n)
+        q.system,q.crossed="nacre",true
+        Profile.port(q,"sellGoods",3)
+        assert(q.credits-before==25*n and A.cargo(q)==0)
+        return q.credits-before
+    end
+    assert(haul(false)==1000 and haul(true)==1250)
+    print("[Economy] PASS all hulls/markets: rates, no local arbitrage, freighter module and saved cargo")
     p=Profile.new()
     p.ore=6 p.crossed=true
     port("sellGoods",1)

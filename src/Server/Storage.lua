@@ -92,13 +92,18 @@ function Storage.save(player,p,release)
 end
 function Storage.port(player,p,cmd,index,mode,pos)
     local function apply(profile)
+        if cmd=="rare" then return Profile.encounter(profile,index,mode,pos) end
         if cmd=="find" then return Profile.find(profile,index,mode,pos,os.time()) end
         if cmd=="postal" then return Chapter.deliver(profile,mode,pos,index) end
         if cmd=="ward" then return Chapter.perform(profile,mode,pos,index) end
         return Profile.port(profile,cmd,index)
     end
     local claim
-    if cmd=="find" then
+    if cmd=="rare" then
+        local row=A.rareEvents[index]
+        if not A.rareDelivery(row,p,mode,pos) then return end
+        claim="rare:"..row.id
+    elseif cmd=="find" then
         local row=A.signals[index]
         if mode~="space" or not row then return end
         claim="find:"..row.id
@@ -129,7 +134,12 @@ function Storage.port(player,p,cmd,index,mode,pos)
     lease.busy=true
     local ok,saved=pcall(commit,lease,candidate,false,claim)
     if ok and saved then
-        if cmd=="find" then
+        if cmd=="rare" then
+            local row=A.rareEvents[index]
+            p.rev=candidate.rev
+            p.completed["rare:"..row.id]=true
+            p.credits+=row.reward
+        elseif cmd=="find" then
             local row=A.signals[index]
             local prior=p.survey.window==candidate.survey.window and p.survey.paid or 0
             p.credits+=candidate.survey.paid-prior

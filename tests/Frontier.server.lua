@@ -52,7 +52,7 @@ do
         local loaded=Profile.read(p)
         local spec=A.stats(loaded)
         if id==3 then assert(A.duration(loaded,A.signals[4])==4)
-        elseif id==4 then assert(spec.hold==44 and spec.speed==72)
+        elseif id==4 then assert(spec.hold==50 and spec.speed==72)
         else assert(spec.armor==230 and spec.speed==122) end
     end
     local legacy=Profile.new()
@@ -335,4 +335,157 @@ do
     local saved=Profile.read(p)
     assert(saved.bounties["6"]>=os.time()+795)
     print("PASS seven optional pirate sectors, 18 slots, four roles, safe lanes, staggered groups, cap and cleanup")
+end
+
+-- Radio excursions are optional, cannot be forged, and pay once even after reload.
+do
+    assert(#A.rareEvents==3)
+    local counted=0
+    for i,row in ipairs(A.rareEvents) do
+        local sys=A.systems[row.system]
+        local p=Profile.new()
+        p.system=row.system
+        if row.system~="nacre" then p.seen.lab=true end
+        if row.system=="rune" then p.seen.jade=true end
+        assert(not A.protected(sys,row.pos) and A.protected(sys,sys.byId[row.retreat].pos))
+        assert(A.rareOpen(p,3600+row.offset)==row and not A.rareOpen(p,3840+row.offset))
+        local w=World.new(row.system)
+        w.rareNow=function() return 3600+row.offset end
+        local s=w:add(100+i,"RadioQA",p,"test")
+        w:command(s,"rare",i)
+        assert(p.credits==100 and not p.completed["rare:"..row.id])
+        w:command(s,"launch")
+        w:command(s,"nav",row.site.index)
+        assert(s.nav==row.id)
+        w.rareNow=function() return 3840+row.offset end
+        w:step(1/30)
+        assert(not s.nav)
+        w.rareNow=function() return 3600+row.offset end
+        s.pos,s.vel=row.pos,Vector3.zero
+        w:command(s,"use")
+        assert(s.rare and s.rare.stage=="scan")
+        -- One quick motion invalidates the scan; a forged remote receipt cannot pay.
+        s.pos=row.pos+Vector3.new(0,row.radius+20,0)
+        w:step(1/30)
+        assert(not s.rare and p.credits==100)
+        s.pos,s.vel=row.pos,Vector3.zero
+        w:command(s,"use")
+        w.time+=row.seconds+.01
+        w:command(s,"use")
+        assert(s.rare.stage=="return" and s.nav==row.retreat and p.credits==100)
+        w:command(s,"rare",i)
+        assert(p.credits==100)
+        -- The signal may close while a pilot is safely retreating.
+        w.rareNow=function() return 3840+row.offset end
+        if row.retreat=="port" then w:dock(s)
+        else
+            s.pos,s.vel=sys.byId[row.retreat].pos,Vector3.zero
+            w:command(s,"use")
+        end
+        assert(not s.rare and p.completed["rare:"..row.id] and p.credits==100+row.reward)
+        local loaded=Profile.read(p)
+        assert(loaded.completed["rare:"..row.id] and loaded.credits==p.credits)
+        Profile.encounter(loaded,i,s.mode,s.pos)
+        assert(loaded.credits==p.credits and not A.rareOpen(loaded,3600+row.offset))
+        local lost=Profile.new()
+        lost.system=row.system
+        local dead=w:add(150+i,"LostRadioQA",lost,"test")
+        dead.rare={index=i,stage="return"}
+        dead.mode,dead.hp,dead.recover="down",0,w.time+1
+        w:step(1/30)
+        assert(not dead.rare)
+        w:dock(dead)
+        assert(lost.credits==100 and not lost.completed["rare:"..row.id])
+        counted+=1
+    end
+    print("PASS "..counted.." rotating radio events, distinct safe returns, expired courses, interrupted scans, death and one-time rewards")
+end
+
+-- Difficulty is a fictional gameplay contract: higher tiers hit harder,
+-- stationary starter pilots lose prolonged battles; heavy ships can endure.
+do
+    local tiers={}
+    for i,e in ipairs(A.enemies) do
+        if e.tier then
+            tiers[e.tier]=tiers[e.tier] or {}
+            tiers[e.tier][e.role]=e
+        end
+    end
+    for _,role in ipairs({"interceptor","raider","warden","ambusher"}) do
+        for tier=3,4 do
+            local before,after=tiers[tier-1] and tiers[tier-1][role],tiers[tier] and tiers[tier][role]
+            if before and after then assert(after.dmg>before.dmg and after.hitChance>before.hitChance and after.rate<before.rate) end
+        end
+    end
+    local function encounter(tier,ship,upgraded)
+        local w=World.new("nacre")
+        local zone,zoneId
+        for i,z in ipairs(A.patrols) do if z.optional and z.system==w.system.id and z.risk==tier then zone,zoneId=z,i break end end
+        local p=Profile.new()
+        p.ship=ship
+        p.owned[tostring(ship)]=true
+        if upgraded then for k in pairs(p.level) do p.level[k]=4 end end
+        local s=w:add(192,"ThreatQA",p,"test")
+        w:command(s,"launch")
+        s.grace=0
+        s.pos,s.vel=zone.pos+V(0,0,290),Vector3.zero
+        w.time=12
+        local group={}
+        for i,spec in ipairs(A.enemies) do
+            if spec.zone==zoneId then
+                local e=Combat.spawn(i,0)
+                e.pos=s.pos+V(#group*110-110,0,370)
+                w.enemies[i]=e
+                table.insert(group,e)
+            end
+        end
+        local before=s.hp+s.shield+s.armor
+        local elapsed=0
+        for i=1,20*30 do
+            elapsed=i/30
+            w.time=12+elapsed
+            for _,e in ipairs(group) do Combat.patrol(w,e,1/30) end
+            if s.mode=="down" then break end
+        end
+        return s,elapsed,before,group,w,zone
+    end
+    local weak3,time3=encounter(3,1,false)
+    local weak4,time4=encounter(4,1,false)
+    assert(weak3.mode=="down" and weak4.mode=="down" and time4<time3)
+    -- Compare same initial engagement, not a claim of PvE win probability.
+    local strong,elapsed,start=encounter(3,5,true)
+    assert(strong.mode=="space" and strong.hp+strong.shield+strong.armor<start and elapsed>=20)
+    local w=World.new("nacre")
+    local p=Profile.new()
+    local s=w:add(195,"WarnQA",p,"test")
+    w:command(s,"launch")
+    s.grace=0
+    local e
+    for i,spec in ipairs(A.enemies) do
+        if spec.tier==4 and spec.specialDamage and A.patrols[spec.zone].system=="nacre" then
+            e=Combat.spawn(i,0);w.enemies[i]=e;break
+        end
+    end
+    assert(e)
+    local zone=A.patrols[e.spec.zone]
+    s.pos,s.vel=zone.pos+V(0,0,320),Vector3.zero
+    e.pos=s.pos+V(0,0,300)
+    w.time=12
+    Combat.patrol(w,e,1/30)
+    assert(e.specialTarget==s.id and w:snapshot(s).rocketAlert>2)
+    local hp=s.hp+s.shield+s.armor
+    s.pos=w.system.byId.port.pos
+    w.time+=3
+    Combat.patrol(w,e,1/30)
+    assert(not e.specialUntil and not w:snapshot(s).rocketAlert and s.hp+s.shield+s.armor==hp)
+    -- The same abstract effect lands if a stationary pilot ignores the alert.
+    s.pos=zone.pos+V(0,0,320)
+    e.pos=s.pos+V(0,0,300)
+    w.time=e.specialAt
+    Combat.patrol(w,e,1/30)
+    assert(e.specialUntil and s.hp+s.shield+s.armor==hp)
+    w.time=e.specialUntil+.01
+    Combat.patrol(w,e,1/30)
+    assert(not e.specialUntil and s.hp+s.shield+s.armor==hp-e.spec.specialDamage)
+    print(("PASS pirate tiers: stationary starter P3 %.1fs P4 %.1fs; heavy P3 survived 20s; special alert, escape and damage"):format(time3,time4))
 end

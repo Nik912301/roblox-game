@@ -19,6 +19,12 @@ local skybox=Instance.new("Folder")
 skybox.Name="Stars"
 local space=skybox
 local sectors={}
+local nebulaClouds={}
+local nebulaPalettes={
+    nacre={rgb(61,131,196),rgb(158,82,196)},
+    thalas={rgb(43,134,148),rgb(93,169,123)},
+    rune={rgb(104,67,170),rgb(192,97,128)},
+}
 local anomaly
 local ground=Instance.new("Folder")
 ground.Name="Frost"
@@ -87,8 +93,11 @@ local function backdrop()
         local pos=V(math.cos(a),.34*math.cos(a)+rand(-.22,.24),math.sin(a))*26000
         local cloud=ball(space,pos,1,dark)
         cloud.Transparency=1
-        local color=rgb(61,131,196):Lerp(rgb(158,82,196),(math.cos(3*a)+1)*.5)
-        M.glow(cloud,rand(9600,17800),color,rand(.38,.72),"rbxasset://textures/particles/smoke_main.dds").Rotation=rand(-165,165)
+        local weight=(math.cos(3*a)+1)*.5
+        local color=nebulaPalettes.nacre[1]:Lerp(nebulaPalettes.nacre[2],weight)
+        local image=M.glow(cloud,rand(9600,17800),color,rand(.38,.72),"rbxasset://textures/particles/smoke_main.dds")
+        image.Rotation=rand(-165,165)
+        nebulaClouds[i]={image=image,weight=weight}
     end
     for i=1,225 do
         local v=V(rand(-1,1),rand(-1,1),rand(-1,1)).Unit*rand(21800,31500)
@@ -338,6 +347,12 @@ function Scene.setLocation(id,active)
     local sys=A.systems[id]
     space.Parent=nil
     space=sectors[id] or sector(sys)
+    -- Retint the existing far-away nebula once on a sector change, reusing
+    -- the same 52 billboards. No new geometry, textures, or per-frame work.
+    local palette=nebulaPalettes[id] or nebulaPalettes.nacre
+    for _,cloud in ipairs(nebulaClouds) do
+        cloud.image.ImageColor3=palette[1]:Lerp(palette[2],cloud.weight)
+    end
     skybox.Parent=workspace
     if active then skybox.Parent=nil end
     if active then space.Parent=nil else space.Parent=workspace end

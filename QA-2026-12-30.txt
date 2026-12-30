@@ -1,65 +1,11 @@
-PASS Luau compilation 38 files
-Survey PASS Atlas: 6 routes, speed, range, manual stop, 1 notice, gate hints, profiles v1/v2, no quest or credit awards
-PASS manual flight: 5 ships, 41-42% in 0.30s, same coast and top speed, reverse, brake, rest
-Commerce [TradeCheck] PASS first 100 -> 210, flight 67.4s
-[TradeCheck] PASS second 210 -> 380, flight 48.3s
-Expedition [Journey] PASS server: old profile, gate, interrupt, resume, reward once, speed, return
-Economy [Economy] PASS 21 loops, migration, capacity and discount
-[Economy] PASS provenance, mail, repairs
-[Economy] PASS distinct events, saved cooldown, one-time jobs, two endings
-Ward [Ward] PASS 23 states, both branches, +100 once
-[Ward] PASS route via 3 systems, full hold, 435 -> 510 -> 540 -> 565
-[Postal] PASS real C10 -> D1-D6, 565 -> 630, flight 91.5s simulated
-[Postal] PASS return to board, no additional payment
-[Ward] PASS sale provenance and rejoin at 2/3
-Postal PASS 16 combinations C06 x discount x shipment x treaty, 45 once; own +65/+67, sealed +45, C10 guard, invalid action, replay D1-D6, reload
-PASS reserve: fill, collection and smaller ship blocked; simulated Jade impact, dock recovery 4s, cargo preserved, D3 paid once
-PASS Storage mock: rejected write, lost replies, receipt lookup, stale revision, D2 exit, resume D3, +65 incl. margin
-PostalTrade PASS simulated ordinary cargo cycle: 3 cells out, 5 silk back, 100 -> 210, 57.7s, 114.5 credits/min incl. Lens, 83.2 trade only
-PASS simulated first hull upgrade 220 at 81.5s (second Thalas sale, 280 -> 60); no menu or loading time
-Frontier PASS 5 hulls, slot caps, forged actions, 3 special modules, saved cargo
-PASS distinct armor progression: zero light hulls, paid plating, caps, save
-PASS power: acceleration, regeneration, cost, cooldown and hull reset
-PASS safe lanes, 4/6 s warnings, two observers, inbound distance and cleanup
-PASS staggered waves, shared budget, cooldown after reload, distinct hunt and one payout
-PASS timed survey, abort, salvage, 60 cap, anomaly windows, logs, voucher and replay
-PASS 77 rocks and wreck fragments, protected lanes in 3 systems
-PASS seven optional pirate sectors, 18 slots, four roles, safe lanes, staggered groups, cap and cleanup
-Storage PASS chapter sale, rejection, readback, duplicate C06 choice and rejoin
-PASS salvage save rejection, lost reply and replay after rejoin
-PASS simulated UpdateAsync replay, failed writes, stale revision, session, readback and rejoin
-nacre PASS UI layout 45 scenarios 2565 views 23400 button bounds
-thalas PASS UI layout 45 scenarios 2295 views 18450 button bounds
-rune PASS UI layout 45 scenarios 2430 views 18855 button bounds
-[Perigee] Client online
-[Perigee] Client mode	space	nacre
-[Perigee] Client mode	dock	nacre
-Controls PASS input, toggle, mouse axes, no lift, map, object, chat, menu, focus, dock, NPC fade and outline
-Transit PASS ETA guards: port radius, stationary, transverse, reverse, charge, arrival, surface
-nacre belt 4570 m 12.4/11.6 s 470/583 m/s -100 energy
-nacre ice 7593 m 17.1/16.1 s 470/583 m/s -100 energy
-nacre lab 3915 m 12.0/11.4 s 470/583 m/s -100 energy
-nacre gas 10468 m 22.7/21.4 s 470/583 m/s -100 energy
-nacre gate 4446 m 12.4/11.7 s 470/583 m/s -100 energy
-thalas gate 4426 m 12.9/12.2 s 470/583 m/s -100 energy
-thalas garden 4350 m 11.9/11.2 s 470/583 m/s -100 energy
-thalas jade 6878 m 15.3/14.4 s 470/583 m/s -100 energy
-thalas arch 7119 m 17.5/16.5 s 470/583 m/s -100 energy
-rune gate 5164 m 14.8/14.0 s 470/583 m/s -100 energy
-rune amber 5765 m 13.3/12.5 s 470/583 m/s -100 energy
-rune echo 4994 m 14.3/13.5 s 470/583 m/s -100 energy
-PASS ETA on 485 snapshots: median 0.27 s, p90 0.63 s, worst 1.13 s
-PASS transit: clearances, 12 destinations, 5 ships, boost, brake, override
-Boost cargo PASS simulated ordinary cargo cycle: 3 cells out, 5 silk back, 100 -> 210, 54.8s, 120.4 credits/min incl. Lens, 87.5 trade only
-PASS simulated first hull upgrade 220 at 77.5s (second Thalas sale, 280 -> 60); no menu or loading time
-FlightQA [FlightQA] PASS claim before/after reload
-[FlightQA] PASS controls, hull, gate, rock, planet, recovery
-[FlightQA] PASS inbound NPC, two ships, civilian traffic
-[FlightQA] PASS sample navigation and surface collision
-[FlightQA] PASS all port departures and returns
-All routes ETA deviation: belt->lab 2.7
-PASS ETA on 228 routes, 4734 samples: median 0.30 s, p90 0.67 s, worst 2.73 s
-PASS 248 routes, no damaging impacts, longest 30.4 s
-PASS 100 round-trip legs: all hulls, with and without sail, no forced encounters
-
-Audio integration: 9 IDs verified in Creator Dashboard; same gameplay sources. Release build verification only; live Studio playback and permissions not tested.
+Frontier High Risk — QA, 2026-12-30
+Development batch: economy, 3 rotating rare radio events, visual changes, pirate difficulty.
+Programmatic tests in Luau/WebAssembly, not Roblox Studio. No live playback or online DataStore.
+First integrated pass: compilation 38 files; Survey, Commerce, Expedition, Economy, Ward, Postal, PostalTrade, Frontier, Storage, Controls, Transit and Routes passed. Layout mock lacked Vector3.Unit; mock fixed and new radio button tests added. Layout retest passed.
+After high-risk patch: compile, Frontier, layout, routes and Expedition passed.
+Frontier: no starting armor, caps, power, protected lanes, spawn gates, cooldowns, rare radio events, one-time reward and expiry. Stationary starter in an already active encounter without returning fire: P3 3.9 s, P4 3.4 s; upgraded heavy hull in P3 survived 20 s. Special-attack warning, escape and game damage tested; no claim about live player win rate.
+Layout: 135 cases across 3 systems; 7695 views, 67725 button bounds, including rare radio course, return and expired buttons.
+Routes: 248 routes no damaging impacts, 100 round-trip legs no forced encounters; 228 ETA routes, 4734 samples, median 0.30 s.
+Economy: 21 starter loops, all hulls/markets, freighter module and saved cargo; story first trade 100 to 210, 16 delivery combinations; rewards preserved.
+Audio: all nine existing Asset IDs unchanged; actual playback and permission in Studio remain unverified.
+Build: SHA-256 3fc5318bfec396bb2ffe5131a3a2bd36c4dfbb4c413f26b29db3ff2c270eb918, reproduced by build.py --release.

@@ -98,6 +98,10 @@ function Profile.read(data)
     end
     p.job=data.version==2 and (A.jobIndex[data.jobId] or 0) or uint(data.job,#A.jobs)
     if type(data.completed)=="table" then
+        for _,row in ipairs(A.rareEvents) do
+            local key="rare:"..row.id
+            if data.completed[key]==true then p.completed[key]=true end
+        end
         for i,job in ipairs(A.jobs) do
             if data.completed[job.id]==true then
                 p.completed[job.id]=true
@@ -115,6 +119,18 @@ function Profile.read(data)
         p.completed.return_log=true
     end
     return p
+end
+
+-- World calls this only after a stationary scan and a server-tracked return.
+-- Storage serializes the final receipt; a reconnect cannot pay it twice.
+function Profile.encounter(p,index,mode,pos)
+    local row=A.rareEvents[index]
+    if not A.rareDelivery(row,p,mode,pos) then return end
+    local key="rare:"..row.id
+    if p.completed[key] then return "Сигнал уже закрыт" end
+    p.completed[key]=true
+    p.credits+=row.reward
+    return row.delivered.."  /  +"..row.reward.." кр."
 end
 
 function Profile.rep(p,f,delta)

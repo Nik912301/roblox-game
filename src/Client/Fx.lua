@@ -71,7 +71,7 @@ function Fx.state(s,list)
         if not e.ship and s.mode=="space" and (e.pos-s.pos).Magnitude<850 then alarm=os.clock()+4 break end
     end
 end
-local started,gui,wash,lines=-10,nil,nil,{}
+local started,gui,wash,lines,rings=-10,nil,nil,{},{}
 function Fx.jump()
     started=os.clock()
     cue("Warp",.38,1.42,2)
@@ -89,7 +89,8 @@ function Fx.jump()
     wash.BackgroundTransparency=1
     wash.BorderSizePixel=0
     wash.Parent=gui
-    for i=1,52 do
+    -- Reuse a quieter set of streaks and two thin expanding rings.
+    for i=1,36 do
         local f=Instance.new("Frame")
         f.AnchorPoint=Vector2.new(.5,.5)
         f.BorderSizePixel=0
@@ -100,6 +101,23 @@ function Fx.jump()
         g.Parent=f
         f.Parent=gui
         lines[i]=f
+    end
+    for i=1,2 do
+        local frame=Instance.new("Frame")
+        frame.AnchorPoint=Vector2.new(.5,.5)
+        frame.Position=UDim2.fromScale(.5,.5)
+        frame.BackgroundTransparency=1
+        frame.BorderSizePixel=0
+        local corner=Instance.new("UICorner")
+        corner.CornerRadius=UDim.new(1,0)
+        corner.Parent=frame
+        local stroke=Instance.new("UIStroke")
+        stroke.Color=i==1 and Color3.fromRGB(176,220,238) or Color3.fromRGB(130,156,215)
+        stroke.Thickness=1.5
+        stroke.Transparency=1
+        stroke.Parent=frame
+        frame.Parent=gui
+        rings[i]={frame=frame,stroke=stroke}
     end
 end
 function Fx.frame(cam,s,dt,thrust,shift)
@@ -112,14 +130,22 @@ function Fx.frame(cam,s,dt,thrust,shift)
         if u<1 then
             local size=cam.ViewportSize
             local h=size.Y
-            wash.BackgroundTransparency=1-.56*power^6
+            -- No bright flash at the cut: a soft tint and radial motion sell
+            -- distance while preserving contrast in the cockpit.
+            wash.BackgroundTransparency=1-.18*power^4
+            for i,ring in ipairs(rings) do
+                local phase=math.clamp(u*1.35-(i-1)*.23,0,1)
+                local diameter=h*(.12+phase^1.8*2.15)
+                ring.frame.Size=UDim2.fromOffset(diameter,diameter)
+                ring.stroke.Transparency=1-.29*power*math.sin(math.pi*phase)^2
+            end
             for i,f in ipairs(lines) do
                 local a=math.rad(f.Rotation)
                 local z=(i*.618+u*.36+u*u*1.6)%1
                 local r=h*(.12+z*z*.99)
                 f.Position=UDim2.fromOffset(size.X*.5+math.cos(a)*r,h*.5+math.sin(a)*r)
                 f.Size=UDim2.fromOffset(h*(.015+.39*z*power),1+i%3)
-                f.BackgroundTransparency=1-.87*power*math.sin(math.pi*z)
+                f.BackgroundTransparency=1-.72*power*math.sin(math.pi*z)^2
             end
         end
     end

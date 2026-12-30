@@ -7,6 +7,10 @@ local Combat=require(script.Parent.Combat)
 local Chapter=require(game.ReplicatedStorage.Perigee.Chapter)
 local World={}
 World.__index=World
+local account,finishRare
+
+-- Kept on World rather than accepting a client-supplied timestamp.
+function World:rareNow() return os.time() end
 
 function World.new(id,network)
     local system=A.systems[id or A.active]
@@ -44,9 +48,11 @@ function World:effect(kind,a,b)
 end
 
 function World:dock(s)
+    if s.mode=="down" then s.rare=nil end
     local paid=Profile.repair(s)
     Flight.reset(s)
     self:note(s,paid>0 and ("Ремонт  −"..paid.." кр.  /  корабль готов") or "В доке  /  корабль готов")
+    if s.rare and s.rare.stage=="return" and not s.saving then finishRare(self,s) end
 end
 
 local function axis(n)
@@ -73,7 +79,7 @@ local function jump(w,s,gate)
     dest.players[s.id]=s
     s.world,s.p.system=dest,gate.to
     s.target,s.track,s.lock,s.drive=nil,false,0,nil
-    s.research=nil
+    s.research,s.rare,s.radioCheckAt=nil,nil,nil
     s.p.crossed=true
     s.nextJump=dest.time+3
     s.vel,s.dir=Vector3.zero,-arrival.pos.Unit
@@ -101,8 +107,9 @@ local function scanBeacon(w,s)
     end
 end
 
-local function account(s,cmd,arg)
+account=function(s,cmd,arg)
     if not s.port then
+        if cmd=="rare" then return Profile.encounter(s.p,arg,s.mode,s.pos) end
         if cmd=="find" then return Profile.find(s.p,arg,s.mode,s.pos,os.time()) end
         if cmd=="postal" then return Chapter.deliver(s.p,s.mode,s.pos,arg) end
         if cmd=="ward" then return Chapter.perform(s.p,s.mode,s.pos,arg) end
@@ -112,6 +119,42 @@ local function account(s,cmd,arg)
     local ok,result=pcall(s.port,cmd,arg)
     s.saving=nil
     return if ok then result else "Не удалось обработать заявку"
+end
+
+finishRare=function(w,s)
+    local encounter=s.rare
+    if not encounter or encounter.stage~="return" then return false end
+    local row=A.rareEvents[encounter.index]
+    if not A.rareDelivery(row,s.p,s.mode,s.pos) then return false end
+    if s.saving then return true end
+    local msg=account(s,"rare",row.index)
+    if s.p.completed["rare:"..row.id] then s.rare=nil end
+    if msg then w:note(s,msg) end
+    return true
+end
+
+local function validRareScan(w,s,row)
+    local open=A.rareOpen(s.p,w:rareNow())
+    return open==row and s.mode=="space" and not s.nav and s.vel.Magnitude<=A.surveySpeed
+        and (s.pos-row.pos).Magnitude<=row.radius and not A.protected(w.system,s.pos)
+end
+
+local function rareInteract(w,s)
+    if finishRare(w,s) then return true end
+    if s.rare and s.rare.stage=="return" then return false end
+    local row=A.rareOpen(s.p,w:rareNow())
+    if not row or (s.pos-row.pos).Magnitude>row.radius then return false end
+    if not validRareScan(w,s,row) then w:note(s,"X   остановитесь у радиосигнала") return true end
+    if not s.rare or s.rare.index~=row.index then
+        s.rare={index=row.index,stage="scan",started=w.time}
+        w:note(s,row.action.."  /  удерживайте позицию "..row.seconds.." с")
+        return true
+    end
+    if w.time-s.rare.started<row.seconds then return true end
+    s.rare.stage="return"
+    s.nav,s.track,s.input=row.retreat,false,{}
+    w:note(s,"Принято  /  курс к «"..w.system.byId[row.retreat].name.."»")
+    return true
 end
 
 local function scanning(w,s,row)
@@ -156,6 +199,7 @@ function World:interact(s)
         self:note(s,"Во льду записан голос наставницы  /  H на орбиту")
         return
     end
+    if rareInteract(self,s) then return end
     local row=A.surveyAt(self.system,s.pos)
     if row then research(self,s,row) return end
     local site=A.near(s.pos,self.system)
@@ -211,7 +255,7 @@ end
 function World:command(s,cmd,arg)
     if type(cmd)~="string" or s.mode=="down" or s.saving then return end
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg<1 or arg>128 then arg=0 end
-    if cmd=="find" then return end -- internal claim, never accept a remote index
+    if cmd=="find" or cmd=="rare" then return end -- internal claims, never accept a remote index
     if cmd=="power" then
         if s.mode~="space" or self.time<(s.switchAt or 0) then return end
         s.power=(s.power or 1)%#A.power+1
@@ -265,7 +309,9 @@ function World:command(s,cmd,arg)
         return
     end
     if s.mode=="dock" then
+        if cmd=="use" and finishRare(self,s) then return end
         if cmd=="launch" then
+            if s.rare and s.rare.stage=="scan" then s.rare=nil end
             Flight.launch(s)
             self:note(s,"G выбранный курс    /    M навигация    /    H домой")
         else
@@ -286,6 +332,7 @@ function World:command(s,cmd,arg)
         if site then
             local signal=A.signalById[site.id]
             if signal and not A.available(signal,os.time()) then self:note(s,"Аномалия пока закрыта") return end
+            if site.rare and A.rareOpen(s.p,self:rareNow())~=A.rareById[site.id] then self:note(s,"Радиосигнал недоступен") return end
             s.nav,s.track=site.id,false
             s.input={}
             self:note(s,"Автопилот  /  "..site.name.."  •  X отмена")
@@ -379,12 +426,34 @@ function World:step(dt)
     self.time+=dt
     for _,s in pairs(self.players) do
         if s.mode=="down" then
+            s.rare=nil
             if self.time>=s.recover then self:dock(s) end
         elseif s.mode~="dock" then
             s.rescuedOre=s.p.ore
+            local destination=s.nav and self.system.byId[s.nav]
+            if destination and destination.rare and A.rareOpen(s.p,self:rareNow())~=A.rareById[destination.id] then
+                s.nav=nil
+                self:note(s,"Радиосигнал погас  /  H безопасный порт")
+            end
+            if s.mode=="space" and self.time>=(s.radioCheckAt or 0) then
+                s.radioCheckAt=self.time+2
+                local now=self:rareNow()
+                local row=A.rareOpen(s.p,now)
+                if row and not s.rare and not s.research and A.protected(self.system,s.pos) then
+                    local key=row.id..":"..math.floor((now-row.offset)/900)
+                    if s.radioSeen~=key then
+                        s.radioSeen=key
+                        self:note(s,"РАДИО  /  "..row.name.."  •  курс в M")
+                    end
+                end
+            end
             local from=s.pos
             local result=Flight.step(s,dt,self.time,self.enemies)
             result=Collisions.move(self,s,from) or result
+            if s.rare and s.rare.stage=="scan" and not validRareScan(self,s,A.rareEvents[s.rare.index]) then
+                s.rare=nil
+                if s.mode=="space" then self:note(s,"Связь с радиосигналом прервана") end
+            end
             if s.research and not scanning(self,s,s.research) then
                 s.research=nil
                 if s.mode=="space" then self:note(s,"Исследование прервано") end
@@ -394,10 +463,13 @@ function World:step(dt)
             if result=="dock" then self:dock(s)
             elseif result=="arrival" then
                 local site=A.near(s.pos,self.system)
+                local rare=A.rareOpen(s.p,self:rareNow())
                 if site==A.byId.rift then
                     Combat.select(self,s)
                     self:note(s,s.target and "Цель захвачена  /  держите ЛКМ или B для огня" or
                         (self.enemies[1].cleared and self.enemies[2].cleared) and "Патруль уничтожен  /  H домой" or "Патруль на подходе  /  Z при сближении")
+                elseif rare and (s.pos-rare.pos).Magnitude<=rare.radius then
+                    self:note(s,"Радиосигнал  /  F исследовать  •  H уход")
                 elseif A.pirateAt(self.system,s.pos) then
                     self:note(s,"Пиратский сектор  /  Z захват цели  •  H уход")
                 else
@@ -413,6 +485,7 @@ function World:step(dt)
     Collisions.ships(self)
     for _,s in pairs(self.players) do
         if s.mode=="down" then
+            s.rare=nil
             Flight.loss(s)
         elseif s.mode=="space" and not s.nav and s.vel.Magnitude<=A.surveySpeed then
             local site=A.near(s.pos,self.system)
@@ -450,6 +523,27 @@ function World:snapshot(s)
     if s.mode=="space" then
         snap.zone,snap.danger,snap.risk,snap.etaRisk=A.warning(s.p,s.pos,s.vel,os.time())
         snap.safe=A.protected(self.system,s.pos)
+        if not snap.safe then
+            for _,e in ipairs(self.enemies) do
+                if e.hp>0 and e.specialTarget==s.id and e.specialUntil then
+                    local left=math.max(0,e.specialUntil-self.time)
+                    snap.rocketAlert=math.min(snap.rocketAlert or left,left)
+                end
+            end
+        end
+    end
+    if s.mode=="space" or s.mode=="dock" then
+        local event,left=A.rareOpen(s.p,self:rareNow())
+        local state=s.rare
+        if state and state.stage=="return" then
+            snap.rareEvent,snap.rareStage=state.index,"return"
+        elseif event then
+            snap.rareEvent,snap.rareSeconds=event.index,left
+            if state and state.index==event.index and state.stage=="scan" then
+                snap.rareStage="scan"
+                snap.rareProgress=math.clamp((self.time-state.started)/event.seconds,0,1)
+            end
+        end
     end
     snap.fit=A.loadout(s.p)
     snap.now=os.time()

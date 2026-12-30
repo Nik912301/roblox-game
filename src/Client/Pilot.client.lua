@@ -150,7 +150,11 @@ local function visibility(obj,dt)
     local alpha=math.clamp((2850-distance)/1050,0,1)*obj.fade
     alpha=alpha*alpha*(3-2*alpha)
     if obj.glow then
-        obj.glow.OutlineTransparency=1-.90*alpha*math.clamp((1700-distance)/1400,0,1)
+        -- Distant outlines emerge gradually, never through an occluding object.
+        -- The body still uses its existing visibility envelope and spawn fade.
+        local p=math.clamp((2050-distance)/1700,0,1)
+        local weight=.55*p+.45*p*p*(3-2*p)
+        obj.glow.OutlineTransparency=1-.92*alpha*weight
     end
     if obj.alpha==alpha then return end
     obj.alpha=alpha

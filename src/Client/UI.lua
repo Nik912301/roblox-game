@@ -174,7 +174,7 @@ local function market(body,p,stats)
         dockPage(snap)
     end,false,ice)
     label(body,265,0,142,21,"Трюм  "..A.cargo(p).."/"..stats.hold.." т",14,white,bold,right)
-    label(body,0,27,408,19,"Цены за 1 т в кредитах    /    "..(p.rep["Артель"]>=8 and "скидка Артели 5%" or "скидка при репутации 8"),13,steel)
+    label(body,0,27,408,19,"Цены за 1 т в кредитах    /    "..(p.ship==4 and ("льгота Баржи "..A.freightDiscount(p).."%") or "льготы закупки у Баржи"),13,steel)
     for i,good in ipairs(A.goods) do
         local y=58+(i-1)*65
         local buy,sell,abroad=A.prices(p,good.key,other.id)
@@ -536,13 +536,14 @@ drawMap=function()
             local x,y=project(pirates.pos)
             local d=math.max(32,2*pirates.r/metresPerPixel)
             local left,top=math.clamp(x-d/2,0,405-d),math.clamp(y-d/2,0,405-d)
-            box(chart,left,top,d,d,red,.82)
-            button(chart,math.clamp(x-16,0,373),math.clamp(y-12,0,381),32,24,"P"..pirates.risk,function() setCourse(pirates.site) end,false,red)
-            label(chart,math.clamp(x-48,0,309),math.clamp(y+13,0,386),96,19,pirates.name,12,red,bold,center)
+            local threatColor=pirates.risk==2 and amber or red
+            box(chart,left,top,d,d,threatColor,pirates.risk==4 and .62 or .82)
+            button(chart,math.clamp(x-16,0,373),math.clamp(y-12,0,381),32,24,"P"..pirates.risk,function() setCourse(pirates.site) end,false,threatColor)
+            label(chart,math.clamp(x-48,0,309),math.clamp(y+13,0,386),96,19,pirates.name,12,threatColor,bold,center)
         end
     end
     local rows={}
-    label(panel,26,489,406,20,"Ромб  •  вы   /   P  •  пираты, риск 2–4",14,amber)
+    label(panel,26,489,406,20,"Ромб • вы  /  P3–4: усиленный корабль",14,amber)
     for i,site in ipairs(system.sites) do
         local c=site.to and amber or (site.id=="rift" or site.id=="wreck") and red or ice
         local px,py=project(site.pos)
@@ -557,10 +558,22 @@ drawMap=function()
         button(panel,816,top+4,93,36,"Курс",go,i==selected)
         box(panel,451,top+51,458,1,edge)
     end
-    label(panel,450,500,451,17,"Автопилот   /   ручное управление отменяет маршрут",13,steel)
+    local rareId,rareStage=snap.rareEvent,snap.rareStage
+    local rareRow=A.rareEvents[rareId or 0]
+    local rareButton
+    if rareRow then
+        local dest=rareStage=="return" and system.byId[rareRow.retreat] or rareRow.site
+        rareButton=button(panel,450,496,451,24,"",function() setCourse(dest) end,false,amber)
+    else
+        label(panel,450,500,451,17,"Автопилот   /   ручное управление отменяет маршрут",13,steel)
+    end
     local ship=box(chart,0,0,10,10,amber)
     ship.Rotation=45
     refreshMap=function()
+        if rareId~=snap.rareEvent or rareStage~=snap.rareStage then drawMap() layoutPanels() return end
+        if rareButton then
+            rareButton.Text=rareStage=="return" and ("СДАТЬ  •  "..system.byId[rareRow.retreat].name) or (rareRow.name.."  •  курс  /  "..math.ceil((snap.rareSeconds or 0)/60).." мин")
+        end
         local x,y=project(snap.pos)
         ship.Position=off(x-5,y-5)
         book.Text="L   Атлас    "..progress()
@@ -1091,6 +1104,9 @@ function UI.update(s)
     hud.power.Text="V  "..power.name..((s.switchIn or 0)>0 and "  "..s.switchIn or "")
     hud.speed.Text=math.floor(s.speed).." м/с"..(not surface and stats.rockets>0 and "   R "..s.ammo or "")
     if s.nav and system.byId[s.nav] then selected=system.byId[s.nav].index end
+    local selectedSite=system.courses[selected]
+    local activeRare=A.rareEvents[s.rareEvent or 0]
+    if not s.nav and selectedSite and selectedSite.rare and (not activeRare or activeRare.id~=selectedSite.id or s.rareStage=="return") then selected=1 end
     local dest=s.nav and system.courses[selected] or courseChoice()
     local remaining,phase,eta,zoneHint=A.transit(s,stats)
     local distance=remaining or (dest.pos-s.pos).Magnitude
@@ -1131,6 +1147,19 @@ function UI.update(s)
             elseif s.research then hud.near.Text=s.research>=1 and "F   Забрать находку" or "Сканирование   "..math.floor(s.research*100).."%"
             else hud.near.Text=s.speed>A.surveySpeed and "X   Остановитесь у сигнала" or "F   Исследовать  •  "..A.duration(p,row).." с" end
         end
+        local rare=A.rareEvents[s.rareEvent or 0]
+        if rare then
+            local retreat=system.byId[rare.retreat]
+            if s.rareStage=="return" then
+                hud.job.Text="Радиосигнал принят   /   "..retreat.name.."  •  M карта"
+                if not phase then hud.near.Text=rare.retreat=="port" and "H   Сдать в порту" or ((s.pos-retreat.pos).Magnitude<=retreat.radius and "F   Передать сигнал" or "M   Курс к ретранслятору") end
+            elseif (s.pos-rare.pos).Magnitude<=1300 then
+                hud.job.Text=rare.name.."   /   "..math.ceil((s.rareSeconds or 0)/60).." мин  •  M карта"
+                if not phase and (s.pos-rare.pos).Magnitude<=rare.radius then
+                    hud.near.Text=s.rareProgress and (s.rareProgress>=1 and "F   Принять сигнал" or "Связь  "..math.floor(s.rareProgress*100).."%") or (s.speed>A.surveySpeed and "X   Остановитесь у сигнала" or "F   "..rare.action)
+                end
+            end
+        end
         if (s.switchIn or 0)>4 then hud.tips.Text="Щит / тяга / огонь     "..power.split end
     end
     if onAmber then
@@ -1147,6 +1176,11 @@ function UI.update(s)
     end
     if mouseMode then hud.extra.Text="Мышь   Поворот     C   Вернуть курсор     X   Тормоз" end
     if job and p.progress>=job.goal and not s.scan then hud.job.Text="Контракт выполнен   /   Заберите награду в порту" end
+    if s.mode=="space" and s.rocketAlert then
+        hud.job.Text="РАКЕТНАЯ ТРЕВОГА  •  "..math.ceil(s.rocketAlert).." с  /  H уход"
+    elseif s.mode=="space" and s.danger and (s.risk or 0)>=3 and p.ship==1 then
+        hud.tips.Text="Высокий риск  /  Стриж: нужны улучшения"
+    end
     if s.mode=="down" then hud.job.Text=system.byId.port.name.."   /   Возвращение через "..(s.recoverIn or 0).." с" end
     hud.aim.Visible=s.mode=="space" and s.target~=nil
 end
@@ -1219,7 +1253,12 @@ function UI.render(cam,contacts)
         blip("sample",pos,amber)
     elseif s.mode=="space" then
         local signal=system.courses[selected]
-        if signal and signal.index>100 then
+        local rare=A.rareEvents[s.rareEvent or 0]
+        if rare and s.rareStage~="return" and (not signal or signal.id~=rare.id) and (s.pos-rare.pos).Magnitude<1300 then
+            blip(rare.id,rare.pos,amber)
+            mark(rare.id,rare.pos,rare.name.."  "..lengthText((rare.pos-s.pos).Magnitude),amber,false,cam,w,h)
+        end
+        if signal and signal.index>100 and (not signal.rare or rare and rare.id==signal.id and s.rareStage~="return") then
             blip(signal.id,signal.pos,amber)
             mark(signal.id,signal.pos,signal.name.."  "..lengthText((signal.pos-s.pos).Magnitude),amber,true,cam,w,h)
         end
