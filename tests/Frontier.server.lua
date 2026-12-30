@@ -343,7 +343,7 @@ do
         end
     end
     for i,e in ipairs(A.enemies) do
-        if A.patrols[e.zone].optional then
+        if A.patrols[e.zone].optional and not e.boss then
             allSlots+=1
             roles[e.role]=true
             assert(e.cooldown==900 and e.variant and e.leader<=i and e.home.Magnitude<A.systems[A.patrols[e.zone].system].edge)
@@ -560,4 +560,104 @@ do
     Combat.patrol(w,e,1/30)
     assert(not e.specialUntil and s.hp+s.shield+s.armor==hp-e.spec.specialDamage)
     print(("PASS pirate tiers: stationary starter P3 %.1fs P4 %.1fs; heavy P3 survived 20s; special alert, escape and damage"):format(time3,time4))
+end
+
+-- Optional elite: an actual attack cycle and only one opt-in owner. No cash
+-- is awarded in combat; the persistent receipt is delivered at the port.
+do
+    local rules=A.bossChallenge
+    local w=World.new("rune")
+    local p=Profile.new()
+    p.system="rune"
+    local s=w:add(301,"EliteQA",p,"test")
+    w:command(s,"launch")
+    s.pos,s.vel=rules.pos,Vector3.zero
+    assert(not A.protected(w.system,s.pos) and not A.bossEligible(p))
+    w:command(s,"use")
+    assert(not w.bossOwner and w.enemies[rules.id].hp==0)
+    -- Explicit opt-in and ordinary clearance, not a forced encounter on a route.
+    p.ship,p.owned["5"]=5,true
+    for k in pairs(p.level) do p.level[k]=4 end
+    w:dock(s)
+    w:command(s,"launch")
+    s.pos,s.vel=rules.pos,Vector3.zero
+    w:command(s,"use")
+    assert(not w.bossOwner)
+    for i,e in ipairs(w.enemies) do
+        if e.spec.zone==rules.zone and not e.spec.boss then e.hp,e.engaged,e.cleared=0,true,true end
+    end
+    local credits=p.credits
+    w:command(s,"use")
+    assert(w.bossOwner==s)
+    tick(w,1)
+    local e=w.enemies[rules.id]
+    assert(e.hp==rules.hp and e.inbound and (s.pos-e.pos).Magnitude>=3050)
+    local n=0
+    for _,actor in ipairs(w.enemies) do if actor.hp>0 and A.patrols[actor.spec.zone].optional then n+=1 end end
+    assert(n<=A.optionalEncounterCap)
+    -- Synthetic settled encounter: the player reads the telegraph, avoids
+    -- the area effect, then spends the short weak window inside its radius.
+    e.pos,e.vel,e.inbound=rules.pos,Vector3.zero,false
+    e.bossCycleAt=w.time
+    local function shot(pilot)
+        pilot.pos,pilot.dir,pilot.vel=e.pos-V(0,0,250),Vector3.zAxis,Vector3.zero
+        pilot.input={fire=true,time=w.time}
+        pilot.fire=0
+        Combat.fire(w,pilot)
+    end
+    Combat.patrol(w,e,1/30)
+    shot(s)
+    assert(e.hp==rules.hp and e.bossPhase=="shield")
+    local stranger=w:add(302,"Observer",Profile.new(),"test")
+    stranger.mode="space"
+    -- Staying close during the announced pulse does damage, but an upgraded
+    -- hull is not defeated instantly. The next cycles demonstrate avoidance.
+    w.time=e.bossCycleAt+6.01
+    s.pos=e.pos+V(0,0,250)
+    Combat.patrol(w,e,1/30)
+    local hp=s.hp+s.shield+s.armor
+    w.time=e.bossCycleAt+9.01
+    Combat.patrol(w,e,1/30)
+    assert(s.mode=="space" and s.hp+s.shield+s.armor==hp-rules.pulseDamage)
+    for cycle=1,6 do
+        local t=e.bossCycleAt+cycle*13
+        w.time=t+6.01
+        s.pos=e.pos+V(0,0,560)
+        Combat.patrol(w,e,1/30)
+        assert(e.bossPhase=="recover" and w:snapshot(s).eliteTimer>2)
+        local hp=s.hp+s.shield+s.armor
+        w.time=t+9.01
+        Combat.patrol(w,e,1/30)
+        assert(e.bossPhase=="weak" and s.hp+s.shield+s.armor==hp)
+        local previous=e.hp
+        shot(stranger)
+        assert(e.hp==previous)
+        s.energy=100
+        for i=1,16 do
+            w.time=t+9.01+i*.21
+            shot(s)
+            if e.hp<=0 then break end
+        end
+        if e.hp<=0 then break end
+    end
+    assert(e.hp==0 and s.mode=="space" and p.completed[rules.receipt] and p.credits==credits and not w.bossOwner)
+    assert(Profile.read(p).completed[rules.receipt])
+    s.pos,s.vel=rules.pos,Vector3.zero
+    w:command(s,"use")
+    assert(not w.bossOwner)
+    -- Retreat, death and a lost session cannot generate a victory receipt.
+    for _,reason in ipairs({"leave","down","disconnect"}) do
+        local q=Profile.new();q.system="rune";q.ship=5;q.owned["5"]=true
+        local test=World.new("rune")
+        local pilot=test:add(400,"RetreatQA",q,"test")
+        pilot.mode,pilot.pos,pilot.vel="space",rules.pos,Vector3.zero
+        test.bossOwner=pilot
+        local actor=Combat.spawn(rules.id,0)
+        actor.previous=actor.pos -- actual inbound assigns this before a live slot
+        test.enemies[rules.id]=actor
+        if reason=="leave" then pilot.pos=Vector3.zero elseif reason=="down" then pilot.mode,pilot.hp,pilot.recover="down",0,100 else test.players[pilot.id]=nil end
+        tick(test,1)
+        assert(not test.bossOwner and not q.completed[rules.receipt] and q.credits==100 and actor.leaving)
+    end
+    print("PASS elite P4: explicit clearance, starter gate, capped inbound, shield/telegraph/weak, observer immunity, skilled synthetic victory, abort and no combat payout")
 end

@@ -225,23 +225,32 @@ Atlas.factionContracts={
     {id="spectrumAtlas",faction="Спектр",rep=1,port="nacre",title="Карта двух миров",objective="В Гавань: атлас Инеи и Киновари",hint="исследуйте Линзу",kind="atlas",goal=2,reward=35},
     {id="watchRescue",faction="Дозор",rep=1,port="nacre",title="После сигнала SOS",objective="В Гавань: завершённая эвакуация",hint="победа над пиратом",kind="record",receipt="rareRescue",goal=1,reward=25},
     {id="ashCopy",faction="Пепел",rep=-2,port="thalas",title="Серая копия",objective="Прилив: журнал • Пепел +2, Дозор −2",hint="не атакуйте Пепел",kind="record",receipt="rareCourier",goal=1,reward=35,conflict="Дозор"},
+    -- Medium-tier freight and exploration pay once, not as a repeatable loop.
+    {id="artelDeepFreight",faction="Артель",rep=8,port="rune",title="Караван Кромки",objective="В Ковчег: 16 т биошёлка из Таласа",hint="после Поставки каравану",prior="faction:artelSupply",kind="cargo",goods="silk",origin="thalas",goal=16,reward=680,margin=true},
+    {id="spectrumDeepAtlas",faction="Спектр",rep=3,port="rune",title="Атлас Кромки",objective="В Ковчег: четыре отметки Таласа и Руны",hint="после Карты двух миров",prior="faction:spectrumAtlas",kind="atlas",regions={"thalas","rune"},goal=4,reward=90},
+    {id="eliteRune",faction="Дозор",rep=3,port="rune",title="Знак защитника",objective="В Ковчег: победа над элитой Логова",hint="после сигнала SOS",prior="faction:watchRescue",kind="boss",receipt="boss:runeDen",goal=1,reward=0,trophy="Знак защитника Кромки"},
 }
 function Atlas.factionKey(row) return "faction:"..row.id end
 function Atlas.factionProgress(p,row)
     if row.kind=="cargo" then
+        local key,origin=row.goods or "cells",row.origin or "nacre"
         local n=0
-        for _,lot in ipairs(p.lots.cells) do
-            if lot.origin=="nacre" then n+=lot.count end
+        for _,lot in ipairs(p.lots[key] or {}) do
+            if lot.origin==origin then n+=lot.count end
         end
-        return math.min(n,p.cells,row.goal)
+        return math.min(n,p[key] or 0,row.goal)
     elseif row.kind=="atlas" then
-        local n=Atlas.surveyProgress(p,"nacre")
+        local n=0
+        for _,region in ipairs(row.regions or {"nacre"}) do n+=Atlas.surveyProgress(p,region) end
         return math.min(n,row.goal)
+    elseif row.kind=="boss" then
+        return p.completed[row.receipt] and 1 or 0
     end
     return p.completed["rare:"..row.receipt] and 1 or 0
 end
 function Atlas.factionState(p,row)
     if p.completed[Atlas.factionKey(row)] then return "done" end
+    if row.prior and not p.completed[row.prior] then return "prereq" end
     if p.rep[row.faction]<row.rep then return "rep" end
     if Atlas.factionProgress(p,row)<row.goal then return "goal" end
     if p.system~=row.port then return "port" end
@@ -327,6 +336,23 @@ for i,spec in ipairs(Atlas.enemies) do
     spec.variant=spec.variant or ({1,1,2,3,3})[i]
 end
 Atlas.optionalEncounterCap=6
+-- A voluntary, isolated P4 challenge. The boss occupies one ordinary NPC
+-- capacity slot. Numbers below describe game phases and abstract area damage.
+Atlas.bossChallenge={system="rune",zone=11,receipt="boss:runeDen",name="Арбитр Пепла",hp=1300,
+    shieldTime=6,recoverTime=3,weakTime=4,pulseRadius=520,weakRadius=380,pulseDamage=120,minimumDefense=250}
+local elite=Atlas.bossChallenge
+elite.id=#Atlas.enemies+1
+elite.pos=Atlas.patrols[elite.zone].pos+V(0,0,640)
+elite.site={id="eliteRune",index=128,pos=elite.pos,radius=180,stop=120,tag="ЭЛИТА P4",name=elite.name,boss=true}
+Atlas.enemies[elite.id]={name=elite.name,zone=elite.zone,hull=5,variant=5,boss=true,home=elite.pos,
+    speed=90,hp=elite.hp,shield=0,armor=0,dmg=0,reward=0}
+function Atlas.bossEligible(p)
+    local stats=Atlas.stats(p)
+    return p.ship~=1 and stats.hp+stats.armor+stats.shield>=elite.minimumDefense
+end
+function Atlas.bossAt(p,mode,pos)
+    return p.system==elite.system and mode=="space" and (pos-elite.pos).Magnitude<=elite.site.radius
+end
 Atlas.special={
     [3]={name="Сканер",price=320,info="Быстрее исследует сигналы",
         rare={name="Спектральный контур",price=480,faction="Спектр",rep=3,unlock="faction:spectrumAtlas",
@@ -396,6 +422,8 @@ for i,zone in ipairs(Atlas.patrols) do
         sys.byId[site.id]=site
     end
 end
+Atlas.systems[Atlas.bossChallenge.system].courses[Atlas.bossChallenge.site.index]=Atlas.bossChallenge.site
+Atlas.systems[Atlas.bossChallenge.system].byId[Atlas.bossChallenge.site.id]=Atlas.bossChallenge.site
 function Atlas.pirateAt(sys,pos)
     for _,zone in ipairs(Atlas.patrols) do
         if zone.optional and zone.system==sys.id and (pos-zone.pos).Magnitude<=zone.r then return zone end

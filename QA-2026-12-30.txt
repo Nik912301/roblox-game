@@ -1,4 +1,4 @@
-Frontier Relics — final programmatic QA (no Roblox Studio or live DataStore).
+Frontier Elite — final programmatic QA (no Roblox Studio or live DataStore).
 PASS Luau compilation 38 files
 Survey PASS Atlas: 6 routes, speed, range, manual stop, 1 notice, gate hints, profiles v1/v2, no quest or credit awards
 PASS manual flight: 5 ships, 41-42% in 0.30s, same coast and top speed, reverse, brake, rest
@@ -31,14 +31,16 @@ PASS 77 rocks and wreck fragments, protected lanes in 3 systems
 PASS seven optional pirate sectors, 18 slots, four roles, safe lanes, staggered groups, cap and cleanup
 PASS 3 rotating radio events, distinct safe returns, expired courses, interrupted scans, death and one-time rewards
 PASS pirate tiers: stationary starter P3 3.9s P4 3.4s; heavy P3 survived 20s; special alert, escape and damage
+PASS elite P4: explicit clearance, starter gate, capped inbound, shield/telegraph/weak, observer immunity, skilled synthetic victory, abort and no combat payout
 Storage PASS packed market quote C05, stale quote, rejection, readback, duplicate C06 choice and rejoin
 PASS salvage save rejection, lost reply and replay after rejoin
 PASS 4 faction commissions, reputation gates, cargo provenance, wrong port, conflict, failed write, rejoin and replay
+PASS 3 advanced contracts: actual freight lot basis, distant atlas, verified boss, zero-credit trophy, retry and stale replay
 PASS linked 3-system archive trail, protected sites, scan interruption, forged claim, old save, failed write and replay
 PASS simulated UpdateAsync replay, failed writes, stale revision, session, readback and rejoin
-nacre PASS UI layout 45 scenarios 2847 views 29570 button bounds
-thalas PASS UI layout 45 scenarios 2667 views 24395 button bounds
-rune PASS UI layout 45 scenarios 2712 views 23407 button bounds
+nacre PASS UI layout 45 scenarios 2850 views 29745 button bounds
+thalas PASS UI layout 45 scenarios 2670 views 24660 button bounds
+rune PASS UI layout 45 scenarios 2720 views 24006 button bounds
 [Perigee] Client online
 [Perigee] Client mode	space	nacre
 [Perigee] Client mode	dock	nacre
@@ -71,4 +73,4 @@ PASS 248 routes, no damaging impacts, longest 30.4 s
 PASS 100 round-trip legs: all hulls, with and without sail, no forced encounters
 
 Verified all nine audio IDs unchanged; actual Studio playback untested.
-Release SHA-256 457052d8e966686c79acb841c52314d6d9e7656eb64c67a6a7ffddb883288f40
+Release SHA-256 bf251f4bd582c30ac3eec155e902c8e7df27c1a7c8490394eace4f08917dc8cc

@@ -23,6 +23,7 @@ local UI={}
 local Fx=require(script.Parent:WaitForChild("Fx"))
 local root,scale,dock,flight,overlay,send,menu,hud,notices
 local page=1
+local advancedFactions=false
 local system
 local following=false
 local selected=2
@@ -272,6 +273,7 @@ dockPage=function(s)
         local section=i==7 and 8 or i -- journal remains page 7 via J
         button(panel,22+(i-1)*59,78,56,34,name,function()
             page=section
+            if section==8 then advancedFactions=false end
             dockPage(snap)
         end,page==section)
     end
@@ -369,25 +371,33 @@ dockPage=function(s)
         journal(body,p)
     elseif page==8 then
         local opened=0
-        for i,row in ipairs(A.factionContracts) do
+        for i=advancedFactions and 5 or 1,advancedFactions and #A.factionContracts or 4 do
+            local row=A.factionContracts[i]
             local state=A.factionState(p,row)
             if state=="done" then continue end
             local y=opened*73
             opened+=1
             local count=A.factionProgress(p,row)
-            local color=state=="ready" and ice or state=="rep" and red or amber
+            local color=state=="ready" and ice or (state=="rep" or state=="prereq") and red or amber
             label(body,0,y,294,23,row.faction.."  /  "..row.title,16,color,bold)
             label(body,0,y+23,408,20,row.objective,13,white)
             label(body,0,y+44,408,19,"Реп. "..p.rep[row.faction].."/"..row.rep.."  •  "..row.hint.."  •  "..count.."/"..row.goal,13,steel)
-            local title=state=="ready" and "+"..row.reward.." кр." or state=="rep" and "Закрыто" or state=="port" and "В другой порт" or "Выполните"
+            local title=state=="ready" and (row.trophy and "Забрать знак" or "+"..row.reward.." кр.") or (state=="rep" or state=="prereq") and "Закрыто" or state=="port" and "В другой порт" or "Выполните"
             button(body,300,y,108,32,title,function()
                 if state=="ready" then send("faction",i) end
             end,state=="ready",color)
             line(body,y+66,408)
         end
-        if opened==0 then label(body,0,0,408,27,"Все поручения фракций закрыты",18,ice,bold) end
+        if opened==0 then label(body,0,0,408,27,"Поручения в разделе закрыты",18,ice,bold) end
+        if advancedFactions and p.completed["faction:eliteRune"] then
+            label(body,0,246,408,35,"★ Знак защитника Кромки   /   получен",16,amber,bold)
+        end
         local _,done=A.archiveNext(p)
-        button(body,0,291,408,25,"Архив маршрутов  •  "..done.."/3",function() page=9 dockPage(snap) end,false,ice)
+        button(body,0,291,206,25,"Архив маршрутов  •  "..done.."/3",function() page=9 dockPage(snap) end,false,ice)
+        button(body,211,291,197,25,advancedFactions and "← Основные поручения" or "Дальние поручения →",function()
+            advancedFactions=not advancedFactions
+            dockPage(snap)
+        end,false,ice)
     elseif page==9 then
         local nextRow,done=A.archiveNext(p)
         label(body,0,0,408,26,"Забытые маршруты   /   "..done.." из 3",18,ice,bold)
@@ -594,6 +604,12 @@ drawMap=function()
     label(panel,28,16,337,38,system.name.."    /    Карта системы",23,white,bold)
     if system.id=="nacre" then
         button(panel,371,18,175,32,"Сигналы  1–4",function() signalsOpen=true drawMap() layoutPanels() end,false,amber)
+    elseif system.id==A.bossChallenge.system then
+        local done=snap.p.completed[A.bossChallenge.receipt]
+        local ready=A.bossEligible(snap.p)
+        button(panel,371,18,175,32,done and "Элита закрыта" or ready and "P4: отряд → Арбитр" or "Элита: защита 250+",function()
+            if ready and not done then setCourse(A.bossChallenge.site) end
+        end,false,ready and red or steel)
     end
     local book=button(panel,562,18,212,32,"",function() switchPage(system.id) end,false,ice)
     local chart=box(panel,24,78,405,405,shade)
@@ -1277,7 +1293,15 @@ function UI.update(s)
     end
     if mouseMode then hud.extra.Text="Мышь   Поворот     C   Вернуть курсор     X   Тормоз" end
     if job and p.progress>=job.goal and not s.scan then hud.job.Text="Контракт выполнен   /   Заберите награду в порту" end
-    if s.mode=="space" and s.rocketAlert then
+    if s.mode=="space" and s.elitePhase then
+        local phase=s.elitePhase
+        local left=math.ceil(s.eliteTimer or 0)
+        hud.job.Text=phase=="inbound" and "АРБИТР  /  на подходе  •  H уход" or phase=="shield" and ("ЩИТ  •  "..left.." с  /  ждите") or phase=="recover" and ("РАЗРЯД  •  "..left.." с  /  дальше 520 м") or ("УЯЗВИМОСТЬ  •  "..left.." с  /  ближе 380 м")
+        hud.tips.Text="Арбитр  /  щит → разряд → уязвимость"
+    elseif s.mode=="space" and A.bossAt(p,s.mode,s.pos) then
+        hud.job.Text=p.completed[A.bossChallenge.receipt] and "Арбитр повержен  /  Ковчег" or "P4  •  добровольное испытание Арбитра"
+        hud.near.Text=not A.bossEligible(p) and "Допуск: не Стриж • защита 250+" or "F   после зачистки отряда P4"
+    elseif s.mode=="space" and s.rocketAlert then
         hud.job.Text="РАКЕТНАЯ ТРЕВОГА  •  "..math.ceil(s.rocketAlert).." с  /  H уход"
     elseif s.mode=="space" and s.danger and (s.risk or 0)>=3 and p.ship==1 then
         hud.tips.Text="Высокий риск  /  Стриж: нужны улучшения"

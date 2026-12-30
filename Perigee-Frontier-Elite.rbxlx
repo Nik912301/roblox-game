@@ -30444,13 +30444,22 @@ local function fittings(key,id)
     l.rare=math.floor(n/100000)==2
     return l
 end
+-- The existing red hostile outline never changes; this extra in-world
+-- silhouette cue reflects the authoritative elite phase without flashing.
+local bossVisual={
+    shield={color=Color3.fromRGB(119,193,241),opacity=.14},
+    weak={color=Color3.fromRGB(232,181,101),opacity=.64},
+    recover={color=Color3.fromRGB(178,144,230),opacity=.38},
+}
 local function vessel(id,hostile,courier,caravan,variant,fit)
     local model=courier and Civil.place(caravan and "Caravan" or "Courier",workspace,CFrame.identity,caravan and 1.1 or 1.35) or M.ship(workspace,id,hostile,fittings(fit,id),variant)
     local obj={model=model,id=id,parts={},lights={},trails={},fade=0}
+    if hostile and variant==5 then obj.bossLights={} end
     for _,v in ipairs(model:GetDescendants()) do
         if v:IsA("BasePart") then
             v.LocalTransparencyModifier=1
             table.insert(obj.parts,v)
+            if obj.bossLights and v.Name=="BossPhase" then table.insert(obj.bossLights,v) end
         elseif v:IsA("ImageLabel") then
             obj.lights[v]=v.ImageTransparency
             v.ImageTransparency=1
@@ -30483,6 +30492,14 @@ local function visibility(obj,dt)
         local weight=.55*p+.45*p*p*(3-2*p)
         obj.glow.OutlineTransparency=1-.92*alpha*weight
     end
+    if obj.bossLights then
+        local style=bossVisual[obj.bossPhase] or bossVisual.shield
+        local blend=1-math.exp(-math.clamp(dt,0,.2)*5)
+        for _,p in ipairs(obj.bossLights) do
+            p.Color=p.Color:Lerp(style.color,blend)
+            p.Transparency+=(style.opacity-p.Transparency)*blend
+        end
+    end
     if obj.alpha==alpha then return end
     obj.alpha=alpha
     for _,v in ipairs(obj.parts) do v.LocalTransparencyModifier=1-alpha end
@@ -30502,6 +30519,7 @@ local function sync(list)
             obj=vessel(id,not e.ship,e.courier,e.id=="cargo2",variant,e.fit)
             obj.fit,obj.variant=e.fit,variant
         end
+        if obj.bossLights then obj.bossPhase=e.bossPhase end
         obj.goal=CFrame.lookAt(e.pos,e.pos+e.dir)
         obj.pose=obj.pose or obj.goal
         current[e.id]=obj
@@ -31134,6 +31152,7 @@ local UI={}
 local Fx=require(script.Parent:WaitForChild("Fx"))
 local root,scale,dock,flight,overlay,send,menu,hud,notices
 local page=1
+local advancedFactions=false
 local system
 local following=false
 local selected=2
@@ -31383,6 +31402,7 @@ dockPage=function(s)
         local section=i==7 and 8 or i -- journal remains page 7 via J
         button(panel,22+(i-1)*59,78,56,34,name,function()
             page=section
+            if section==8 then advancedFactions=false end
             dockPage(snap)
         end,page==section)
     end
@@ -31480,25 +31500,33 @@ dockPage=function(s)
         journal(body,p)
     elseif page==8 then
         local opened=0
-        for i,row in ipairs(A.factionContracts) do
+        for i=advancedFactions and 5 or 1,advancedFactions and #A.factionContracts or 4 do
+            local row=A.factionContracts[i]
             local state=A.factionState(p,row)
             if state=="done" then continue end
             local y=opened*73
             opened+=1
             local count=A.factionProgress(p,row)
-            local color=state=="ready" and ice or state=="rep" and red or amber
+            local color=state=="ready" and ice or (state=="rep" or state=="prereq") and red or amber
             label(body,0,y,294,23,row.faction.."  /  "..row.title,16,color,bold)
             label(body,0,y+23,408,20,row.objective,13,white)
             label(body,0,y+44,408,19,"Реп. "..p.rep[row.faction].."/"..row.rep.."  •  "..row.hint.."  •  "..count.."/"..row.goal,13,steel)
-            local title=state=="ready" and "+"..row.reward.." кр." or state=="rep" and "Закрыто" or state=="port" and "В другой порт" or "Выполните"
+            local title=state=="ready" and (row.trophy and "Забрать знак" or "+"..row.reward.." кр.") or (state=="rep" or state=="prereq") and "Закрыто" or state=="port" and "В другой порт" or "Выполните"
             button(body,300,y,108,32,title,function()
                 if state=="ready" then send("faction",i) end
             end,state=="ready",color)
             line(body,y+66,408)
         end
-        if opened==0 then label(body,0,0,408,27,"Все поручения фракций закрыты",18,ice,bold) end
+        if opened==0 then label(body,0,0,408,27,"Поручения в разделе закрыты",18,ice,bold) end
+        if advancedFactions and p.completed["faction:eliteRune"] then
+            label(body,0,246,408,35,"★ Знак защитника Кромки   /   получен",16,amber,bold)
+        end
         local _,done=A.archiveNext(p)
-        button(body,0,291,408,25,"Архив маршрутов  •  "..done.."/3",function() page=9 dockPage(snap) end,false,ice)
+        button(body,0,291,206,25,"Архив маршрутов  •  "..done.."/3",function() page=9 dockPage(snap) end,false,ice)
+        button(body,211,291,197,25,advancedFactions and "← Основные поручения" or "Дальние поручения →",function()
+            advancedFactions=not advancedFactions
+            dockPage(snap)
+        end,false,ice)
     elseif page==9 then
         local nextRow,done=A.archiveNext(p)
         label(body,0,0,408,26,"Забытые маршруты   /   "..done.." из 3",18,ice,bold)
@@ -31705,6 +31733,12 @@ drawMap=function()
     label(panel,28,16,337,38,system.name.."    /    Карта системы",23,white,bold)
     if system.id=="nacre" then
         button(panel,371,18,175,32,"Сигналы  1–4",function() signalsOpen=true drawMap() layoutPanels() end,false,amber)
+    elseif system.id==A.bossChallenge.system then
+        local done=snap.p.completed[A.bossChallenge.receipt]
+        local ready=A.bossEligible(snap.p)
+        button(panel,371,18,175,32,done and "Элита закрыта" or ready and "P4: отряд → Арбитр" or "Элита: защита 250+",function()
+            if ready and not done then setCourse(A.bossChallenge.site) end
+        end,false,ready and red or steel)
     end
     local book=button(panel,562,18,212,32,"",function() switchPage(system.id) end,false,ice)
     local chart=box(panel,24,78,405,405,shade)
@@ -32388,7 +32422,15 @@ function UI.update(s)
     end
     if mouseMode then hud.extra.Text="Мышь   Поворот     C   Вернуть курсор     X   Тормоз" end
     if job and p.progress&gt;=job.goal and not s.scan then hud.job.Text="Контракт выполнен   /   Заберите награду в порту" end
-    if s.mode=="space" and s.rocketAlert then
+    if s.mode=="space" and s.elitePhase then
+        local phase=s.elitePhase
+        local left=math.ceil(s.eliteTimer or 0)
+        hud.job.Text=phase=="inbound" and "АРБИТР  /  на подходе  •  H уход" or phase=="shield" and ("ЩИТ  •  "..left.." с  /  ждите") or phase=="recover" and ("РАЗРЯД  •  "..left.." с  /  дальше 520 м") or ("УЯЗВИМОСТЬ  •  "..left.." с  /  ближе 380 м")
+        hud.tips.Text="Арбитр  /  щит → разряд → уязвимость"
+    elseif s.mode=="space" and A.bossAt(p,s.mode,s.pos) then
+        hud.job.Text=p.completed[A.bossChallenge.receipt] and "Арбитр повержен  /  Ковчег" or "P4  •  добровольное испытание Арбитра"
+        hud.near.Text=not A.bossEligible(p) and "Допуск: не Стриж • защита 250+" or "F   после зачистки отряда P4"
+    elseif s.mode=="space" and s.rocketAlert then
         hud.job.Text="РАКЕТНАЯ ТРЕВОГА  •  "..math.ceil(s.rocketAlert).." с  /  H уход"
     elseif s.mode=="space" and s.danger and (s.risk or 0)&gt;=3 and p.ship==1 then
         hud.tips.Text="Высокий риск  /  Стриж: нужны улучшения"
@@ -32617,6 +32659,23 @@ function D.ship(m,id,l,e)
         panel(m,pivot*C(.32,0,0),V(.18,1.08,1.08),rgb(184,139,255),neon,"disc")
         for _,sign in ipairs({-1,1}) do
             panel(m,C(sign*.78,1.63,-3.44)*R(0,0,-sign*.42),V(.16,1.38,.68),silver)
+        end
+    end
+    if e==5 then
+        -- The elite is a fictional six-segment hollow halo around the ordinary
+        -- hull, not a larger collision body. All 14 adornments are inert.
+        local phaseIce=rgb(119,193,241)
+        for i=0,5 do
+            local cf=C(0,0,-.55)*R(0,0,i*math.pi/3)*C(0,7.7,0)
+            local shell=panel(m,cf,V(6.25,.78,2.05),ink,Enum.Material.Metal)
+            shell.Name="EliteHalo"
+            local signal=panel(m,cf*C(0,.42,0),V(5.3,.16,1.52),phaseIce,neon)
+            signal.Name="BossPhase"
+            signal.Transparency=.14
+        end
+        for _,side in ipairs({-1,1}) do
+            local facet=panel(m,C(side*5.7,1.55,-.4)*R(0,.2*side,.5*side),V(1.7,2.8,3.8),silver,nil,"fin")
+            facet.Name="EliteHalo"
         end
     end
     local shield=math.min(4,l.shield or 0)
@@ -33654,23 +33713,32 @@ Atlas.factionContracts={
     {id="spectrumAtlas",faction="Спектр",rep=1,port="nacre",title="Карта двух миров",objective="В Гавань: атлас Инеи и Киновари",hint="исследуйте Линзу",kind="atlas",goal=2,reward=35},
     {id="watchRescue",faction="Дозор",rep=1,port="nacre",title="После сигнала SOS",objective="В Гавань: завершённая эвакуация",hint="победа над пиратом",kind="record",receipt="rareRescue",goal=1,reward=25},
     {id="ashCopy",faction="Пепел",rep=-2,port="thalas",title="Серая копия",objective="Прилив: журнал • Пепел +2, Дозор −2",hint="не атакуйте Пепел",kind="record",receipt="rareCourier",goal=1,reward=35,conflict="Дозор"},
+    -- Medium-tier freight and exploration pay once, not as a repeatable loop.
+    {id="artelDeepFreight",faction="Артель",rep=8,port="rune",title="Караван Кромки",objective="В Ковчег: 16 т биошёлка из Таласа",hint="после Поставки каравану",prior="faction:artelSupply",kind="cargo",goods="silk",origin="thalas",goal=16,reward=680,margin=true},
+    {id="spectrumDeepAtlas",faction="Спектр",rep=3,port="rune",title="Атлас Кромки",objective="В Ковчег: четыре отметки Таласа и Руны",hint="после Карты двух миров",prior="faction:spectrumAtlas",kind="atlas",regions={"thalas","rune"},goal=4,reward=90},
+    {id="eliteRune",faction="Дозор",rep=3,port="rune",title="Знак защитника",objective="В Ковчег: победа над элитой Логова",hint="после сигнала SOS",prior="faction:watchRescue",kind="boss",receipt="boss:runeDen",goal=1,reward=0,trophy="Знак защитника Кромки"},
 }
 function Atlas.factionKey(row) return "faction:"..row.id end
 function Atlas.factionProgress(p,row)
     if row.kind=="cargo" then
+        local key,origin=row.goods or "cells",row.origin or "nacre"
         local n=0
-        for _,lot in ipairs(p.lots.cells) do
-            if lot.origin=="nacre" then n+=lot.count end
+        for _,lot in ipairs(p.lots[key] or {}) do
+            if lot.origin==origin then n+=lot.count end
         end
-        return math.min(n,p.cells,row.goal)
+        return math.min(n,p[key] or 0,row.goal)
     elseif row.kind=="atlas" then
-        local n=Atlas.surveyProgress(p,"nacre")
+        local n=0
+        for _,region in ipairs(row.regions or {"nacre"}) do n+=Atlas.surveyProgress(p,region) end
         return math.min(n,row.goal)
+    elseif row.kind=="boss" then
+        return p.completed[row.receipt] and 1 or 0
     end
     return p.completed["rare:"..row.receipt] and 1 or 0
 end
 function Atlas.factionState(p,row)
     if p.completed[Atlas.factionKey(row)] then return "done" end
+    if row.prior and not p.completed[row.prior] then return "prereq" end
     if p.rep[row.faction]&lt;row.rep then return "rep" end
     if Atlas.factionProgress(p,row)&lt;row.goal then return "goal" end
     if p.system~=row.port then return "port" end
@@ -33756,6 +33824,23 @@ for i,spec in ipairs(Atlas.enemies) do
     spec.variant=spec.variant or ({1,1,2,3,3})[i]
 end
 Atlas.optionalEncounterCap=6
+-- A voluntary, isolated P4 challenge. The boss occupies one ordinary NPC
+-- capacity slot. Numbers below describe game phases and abstract area damage.
+Atlas.bossChallenge={system="rune",zone=11,receipt="boss:runeDen",name="Арбитр Пепла",hp=1300,
+    shieldTime=6,recoverTime=3,weakTime=4,pulseRadius=520,weakRadius=380,pulseDamage=120,minimumDefense=250}
+local elite=Atlas.bossChallenge
+elite.id=#Atlas.enemies+1
+elite.pos=Atlas.patrols[elite.zone].pos+V(0,0,640)
+elite.site={id="eliteRune",index=128,pos=elite.pos,radius=180,stop=120,tag="ЭЛИТА P4",name=elite.name,boss=true}
+Atlas.enemies[elite.id]={name=elite.name,zone=elite.zone,hull=5,variant=5,boss=true,home=elite.pos,
+    speed=90,hp=elite.hp,shield=0,armor=0,dmg=0,reward=0}
+function Atlas.bossEligible(p)
+    local stats=Atlas.stats(p)
+    return p.ship~=1 and stats.hp+stats.armor+stats.shield&gt;=elite.minimumDefense
+end
+function Atlas.bossAt(p,mode,pos)
+    return p.system==elite.system and mode=="space" and (pos-elite.pos).Magnitude&lt;=elite.site.radius
+end
 Atlas.special={
     [3]={name="Сканер",price=320,info="Быстрее исследует сигналы",
         rare={name="Спектральный контур",price=480,faction="Спектр",rep=3,unlock="faction:spectrumAtlas",
@@ -33825,6 +33910,8 @@ for i,zone in ipairs(Atlas.patrols) do
         sys.byId[site.id]=site
     end
 end
+Atlas.systems[Atlas.bossChallenge.system].courses[Atlas.bossChallenge.site.index]=Atlas.bossChallenge.site
+Atlas.systems[Atlas.bossChallenge.system].byId[Atlas.bossChallenge.site.id]=Atlas.bossChallenge.site
 function Atlas.pirateAt(sys,pos)
     for _,zone in ipairs(Atlas.patrols) do
         if zone.optional and zone.system==sys.id and (pos-zone.pos).Magnitude&lt;=zone.r then return zone end
@@ -34421,7 +34508,7 @@ end
 function Combat.spawn(id,t)
     local spec=A.enemies[id]
     return {id=id,spec=spec,pos=spec.home,dir=Vector3.zAxis,vel=Vector3.zero,
-        ready=t+A.warningTime,shield=spec.shield,hp=spec.hp,armor=spec.armor,fire=t+2,hit=t-5,attackers={},specialAt=t+9,state="Патруль"}
+        ready=t+A.warningTime,shield=spec.shield,hp=spec.hp,armor=spec.armor,fire=t+2,hit=t-5,attackers={},specialAt=t+9,state="Патруль",bossPhase=spec.boss and "shield" or nil}
 end
 
 local function hurt(o,amount,t)
@@ -34436,6 +34523,30 @@ end
 
 local function damage(w,s,e,amount)
     if e.hp&lt;=0 then return end
+    if e.spec.boss then
+        local rules=A.bossChallenge
+        local zone=A.patrols[rules.zone]
+        if w.bossOwner~=s or w.players[s.id]~=s or s.mode~="space" or s.hp&lt;=0
+            or A.protected(w.system,s.pos) or (s.pos-zone.pos).Magnitude&gt;zone.r or not A.bossEligible(s.p) then return end
+        if e.bossPhase~="weak" or Combat.elitePhase(e,w.time)~="weak" or (s.pos-e.pos).Magnitude&gt;rules.weakRadius then
+            if w.time&gt;=(s.bossHintAt or 0) then
+                s.bossHintAt=w.time+2
+                w:note(s,e.bossPhase~="weak" and "Защитный контур замкнут  /  ждите уязвимости" or "Уязвимость только до 380 м")
+            end
+            return
+        end
+        hurt(e,amount,w.time)
+        if e.hp&gt;0 then return end
+        e.cleared,e.defeatedAt,e.respawn=true,w.time,w.time+45
+        w:effect("boom",e.pos,e.pos)
+        s.p.completed[rules.receipt]=true
+        w.bossOwner=nil
+        for _,pilot in pairs(w.players) do
+            if pilot.target==e.id then pilot.target,pilot.track,pilot.lock=nil,false,0 end
+        end
+        w:note(s,"АРБИТР ПОВЕРЖЕН  /  знак Дозора в Ковчеге")
+        return
+    end
     hurt(e,amount,w.time)
     e.attackers[s]=w.time
     if e.hp&gt;0 then return end
@@ -34587,9 +34698,59 @@ local function specialAttack(w,e,target,zone,dist)
     return false
 end
 
+function Combat.elitePhase(e,t)
+    if not e.bossCycleAt then return "shield",0,0 end
+    local rules=A.bossChallenge
+    local period=rules.shieldTime+rules.recoverTime+rules.weakTime
+    local elapsed=math.max(0,t-e.bossCycleAt)
+    local cycle=math.floor(elapsed/period)
+    local phase=elapsed%period
+    if phase&lt;rules.shieldTime then return "shield",rules.shieldTime-phase,cycle end
+    if phase&lt;rules.shieldTime+rules.recoverTime then return "recover",rules.shieldTime+rules.recoverTime-phase,cycle end
+    return "weak",period-phase,cycle
+end
+local function elitePatrol(w,e,dt)
+    local rules,t=A.bossChallenge,w.time
+    local owner=w.bossOwner
+    local zone=A.patrols[rules.zone]
+    if not owner or w.players[owner.id]~=owner or owner.mode~="space" or owner.hp&lt;=0
+        or A.protected(w.system,owner.pos) or (owner.pos-zone.pos).Magnitude&gt;zone.r then return end
+    local delta=e.spec.home-e.pos
+    if e.inbound and delta.Magnitude&gt;90 then
+        e.state,e.bossPhase="Подход Арбитра","shield"
+        e.vel=e.vel:Lerp(unit(delta)*math.min(490,delta.Magnitude*1.6),dt*3)
+        e.pos+=e.vel*dt
+        e.dir=unit(e.vel)
+        return
+    end
+    e.inbound=false
+    if not e.bossCycleAt then e.bossCycleAt=t end
+    local phase,left,cycle=Combat.elitePhase(e,t)
+    if phase~=e.bossPhase and phase=="recover" then
+        w:note(owner,"РАЗРЯД ЧЕРЕЗ 3 С  /  отойдите дальше 520 м")
+    elseif phase~=e.bossPhase and phase=="weak" then
+        w:note(owner,"КОНТУР ОТКРЫТ  /  сблизьтесь до 380 м")
+    end
+    e.bossPhase=phase
+    e.state=phase=="shield" and "Защитный контур" or phase=="recover" and "Разряд  •  отход" or "Уязвимость  •  сближение"
+    if phase=="weak" and e.bossPulseCycle~=cycle then
+        e.bossPulseCycle=cycle
+        if (owner.pos-e.pos).Magnitude&lt;=rules.pulseRadius then
+            w:effect("impact",owner.pos,owner.pos)
+            damagePilot(w,owner,rules.pulseDamage)
+        end
+    end
+    -- Keep the fictional core near its arena anchor. The player reads the
+    -- state and changes distance between two clearly marked game radii.
+    e.vel=e.vel:Lerp(unit(delta)*math.min(e.spec.speed,delta.Magnitude*1.6),dt*3)
+    e.pos+=e.vel*dt
+    e.dir=unit(e.vel)
+end
+
 function Combat.patrol(w,e,dt)
     local t=w.time
     if e.hp&lt;=0 then return end
+    if e.spec.boss then elitePatrol(w,e,dt) return end
     local spec=e.spec
     local zone=A.patrols[spec.zone]
     local target,dist=nil,spec.detect or 920
@@ -35092,7 +35253,10 @@ function Profile.read(data)
             local key="rare:"..row.id
             if data.completed[key]==true then p.completed[key]=true end
         end
+        -- Boss victories originate in the authoritative encounter server.
+        -- Keep the receipt on reload even before its dock trophy is claimed.
         for _,row in ipairs(A.factionContracts) do
+            if row.kind=="boss" and data.completed[row.receipt]==true then p.completed[row.receipt]=true end
             local key=A.factionKey(row)
             if data.completed[key]==true then p.completed[key]=true end
         end
@@ -35205,22 +35369,27 @@ function Profile.factionClaim(p,index)
     if not row then return end
     local state=A.factionState(p,row)
     if state=="done" then return "Поручение уже закрыто" end
+    if state=="prereq" then return "Откроется "..row.hint end
     if state=="rep" then return "Нужна репутация "..row.faction.." ≥ "..row.rep.."  /  "..row.hint end
     if state=="goal" then return "Ещё не выполнено  /  "..row.objective end
     if state=="port" then return "Сдайте в порту «"..A.systems[row.port].byId.port.name.."»" end
     if state~="ready" then return end
+    local spent=0
     if row.kind=="cargo" then
+        local key,origin=row.goods or "cells",row.origin or "nacre"
         local needed=row.goal
         local keep={}
-        -- Build the remainder before modifying the authoritative profile.
-        for _,lot in ipairs(p.lots.cells) do
-            local used=lot.origin=="nacre" and math.min(needed,lot.count) or 0
+        -- Build the remainder and the actual cost basis before modifying the
+        -- authoritative profile. Other origins and unconsumed lots stay put.
+        for _,lot in ipairs(p.lots[key] or {}) do
+            local used=lot.origin==origin and math.min(needed,lot.count) or 0
             needed-=used
+            spent+=used*lot.cost
             if lot.count&gt;used then table.insert(keep,{origin=lot.origin,cost=lot.cost,count=lot.count-used}) end
         end
-        if needed&gt;0 or p.cells&lt;row.goal then return "Нет подходящих батарей" end
-        p.cells-=row.goal
-        p.lots.cells=keep
+        if needed&gt;0 or (p[key] or 0)&lt;row.goal then return key=="cells" and "Нет подходящих батарей" or "Нет подходящей партии биошёлка" end
+        p[key]-=row.goal
+        p.lots[key]=keep
         p.legacyHold=nil
         if A.cargo(p)&gt;A.stats(p).hold then p.legacyHold=A.cargo(p) end
     end
@@ -35228,7 +35397,9 @@ function Profile.factionClaim(p,index)
     p.credits+=row.reward
     Profile.rep(p,row.faction,2)
     if row.conflict then Profile.rep(p,row.conflict,-2) end
-    return row.title.."  /  +"..row.reward.." кр.  •  "..row.faction.." +2"..(row.conflict and "  •  Дозор −2" or "")
+    local reward=row.trophy or ("+"..row.reward.." кр.")
+    if row.margin then reward..="  •  маржа груза "..(row.reward-spent).." кр." end
+    return row.title.."  /  "..reward.."  •  "..row.faction.." +2"..(row.conflict and "  •  Дозор −2" or "")
 end
 
 function Profile.port(p,action,index,now)
@@ -35524,6 +35695,10 @@ function Storage.port(player,p,cmd,index,mode,pos)
     if cmd=="find" then
         if not message or not candidate.survey.found[A.signals[index].id] or
             (p.survey.window==candidate.survey.window and p.survey.found[A.signals[index].id]) then return message end
+    elseif cmd=="faction" then
+        -- A trophy can award reputation without credits. Its new completed
+        -- receipt, not a balance increase, is the authoritative transaction.
+        if not message or not candidate.completed[claim] or p.completed[claim] then return message end
     elseif candidate.credits&lt;=p.credits and candidate.chapter2.rev==p.chapter2.rev and candidate.postal.step==p.postal.step then return message end
     lease.busy=true
     local ok,saved=pcall(commit,lease,candidate,false,claim)
@@ -35790,6 +35965,30 @@ local function research(w,s,row)
     if msg then w:note(s,msg) end
 end
 
+local function eliteInteract(w,s)
+    local rules=A.bossChallenge
+    if not A.bossAt(s.p,s.mode,s.pos) then return false end
+    if s.p.completed[rules.receipt] then w:note(s,"Испытание уже пройдено  /  Ковчег") return true end
+    if not A.bossEligible(s.p) then w:note(s,"Допуск: усиленный корпус, защита от 250; Стриж исключён") return true end
+    if s.nav or s.vel.Magnitude&gt;A.surveySpeed or A.protected(w.system,s.pos) then w:note(s,"X   остановитесь у метки Арбитра") return true end
+    if w.bossOwner then w:note(s,w.bossOwner==s and "Испытание уже идёт" or "Испытание занято другим пилотом") return true end
+    local elite=w.enemies[rules.id]
+    if elite.hp&gt;0 or w.time&lt;(elite.respawn or 0) then w:note(s,"Арбитр ещё не готов  /  дождитесь ухода") return true end
+    local active=0
+    for _,other in ipairs(w.enemies) do
+        if other.hp&gt;0 and A.patrols[other.spec.zone].optional then active+=1 end
+        if other.spec.zone==rules.zone and not other.spec.boss and (not other.engaged or other.hp&gt;0) then
+            w:note(s,"Сначала зачистите обычный отряд P4")
+            return true
+        end
+    end
+    if active&gt;=A.optionalEncounterCap then w:note(s,"Сектор занят  /  освободите место для Арбитра") return true end
+    w.bossOwner=s
+    elite.engaged=false
+    w:note(s,"Арбитр на подходе  /  щит, разряд, уязвимость")
+    return true
+end
+
 function World:interact(s)
     local p=s.p
     if s.mode=="surface" then
@@ -35804,6 +36003,7 @@ function World:interact(s)
         self:note(s,"Во льду записан голос наставницы  /  H на орбиту")
         return
     end
+    if eliteInteract(self,s) then return end
     if archiveInteract(self,s) then return end
     if rareInteract(self,s) then return end
     local row=A.surveyAt(self.system,s.pos)
@@ -35950,6 +36150,7 @@ function World:command(s,cmd,arg)
             if signal and not A.available(signal,os.time()) then self:note(s,"Аномалия пока закрыта") return end
             if site.rare and A.rareOpen(s.p,self:rareNow())~=A.rareById[site.id] then self:note(s,"Радиосигнал недоступен") return end
             if site.archive and A.archiveNext(s.p)~=A.archiveById[site.id] then self:note(s,"Сначала предыдущая архивная запись") return end
+            if site.boss and (not A.bossEligible(s.p) or s.p.completed[A.bossChallenge.receipt]) then self:note(s,"Элита: допуск от 250 защиты; одно прохождение") return end
             s.nav,s.track=site.id,false
             s.input={}
             self:note(s,"Автопилот  /  "..site.name.."  •  X отмена")
@@ -35966,6 +36167,22 @@ end
 local function patrolSlot(w,i,e,dt)
     local zone=A.patrols[e.spec.zone]
     if zone.system~=w.system.id then return end
+    local challenger
+    if e.spec.boss then
+        challenger=w.bossOwner
+        if challenger and (w.players[challenger.id]~=challenger or challenger.mode~="space" or challenger.hp&lt;=0
+            or A.protected(w.system,challenger.pos) or (challenger.pos-zone.pos).Magnitude&gt;zone.r) then
+            w.bossOwner=nil
+            if w.players[challenger.id]==challenger and challenger.mode=="space" then w:note(challenger,"Испытание отменено  /  Арбитр уходит") end
+            challenger=nil
+            e.respawn=w.time+45
+        end
+        if e.crashed then challenger=nil w.bossOwner=nil e.crashed=nil e.respawn=w.time+45 end
+        if not challenger then
+            if e.hp&lt;=0 then e.engaged=false return end
+            e.leaving=true
+        end
+    end
     local trigger,seen=false,false
     for _,s in pairs(w.players) do
         if s.mode~="space" then continue end
@@ -35974,7 +36191,16 @@ local function patrolSlot(w,i,e,dt)
         if d&lt;=range and not A.protected(w.system,s.pos) then trigger=true end
         if d&lt;zone.r+2450 or (e.hp&gt;0 and (s.pos-e.pos).Magnitude&lt;3200) then seen=true end
     end
-    if i==2 then
+    if e.spec.boss then
+        trigger=challenger~=nil
+        if e.hp&lt;=0 and trigger then
+            local active=0
+            for _,other in ipairs(w.enemies) do
+                if other.hp&gt;0 and A.patrols[other.spec.zone].optional then active+=1 end
+            end
+            trigger=active&lt;A.optionalEncounterCap
+        end
+    elseif i==2 then
         local first=w.enemies[1]
         trigger=trigger and first.cleared and w.time&gt;=(first.defeatedAt or 0)+8
     elseif i==5 then
@@ -36089,6 +36315,8 @@ function World:step(dt)
                     Combat.select(self,s)
                     self:note(s,s.target and "Цель захвачена  /  держите ЛКМ или B для огня" or
                         (self.enemies[1].cleared and self.enemies[2].cleared) and "Патруль уничтожен  /  H домой" or "Патруль на подходе  /  Z при сближении")
+                elseif A.bossAt(s.p,s.mode,s.pos) then
+                    self:note(s,"Арбитр P4  /  F добровольное испытание  •  H уход")
                 elseif A.archiveAt(s.p,s.mode,s.pos) then
                     self:note(s,"Архивная метка  /  F расшифровать")
                 elseif rare and (s.pos-rare.pos).Magnitude&lt;=rare.radius then
@@ -36128,7 +36356,7 @@ function World:contacts()
     end
     for i,e in ipairs(self.enemies) do
         if e.hp&gt;0 then
-            table.insert(list,{id=i,name=e.spec.name,hull=e.spec.hull,variant=e.spec.variant,pos=e.pos,dir=e.dir,hp=e.hp,armor=e.armor,shield=e.shield,state=e.state})
+            table.insert(list,{id=i,name=e.spec.name,hull=e.spec.hull,variant=e.spec.variant,boss=e.spec.boss,bossPhase=e.bossPhase,pos=e.pos,dir=e.dir,hp=e.hp,armor=e.armor,shield=e.shield,state=e.state})
         end
     end
     for id,s in pairs(self.players) do
@@ -36146,6 +36374,12 @@ function World:snapshot(s)
     if s.mode=="space" then
         snap.zone,snap.danger,snap.risk,snap.etaRisk=A.warning(s.p,s.pos,s.vel,os.time())
         snap.safe=A.protected(self.system,s.pos)
+        if self.bossOwner==s then
+            local elite=self.enemies[A.bossChallenge.id]
+            snap.elitePhase,snap.eliteTimer=Combat.elitePhase(elite,self.time)
+            if elite.hp&lt;=0 or elite.inbound then snap.elitePhase="inbound" end
+            snap.eliteDistance=(s.pos-elite.pos).Magnitude
+        end
         if not snap.safe then
             for _,e in ipairs(self.enemies) do
                 if e.hp&gt;0 and e.specialTarget==s.id and e.specialUntil then

@@ -207,6 +207,30 @@ local function research(w,s,row)
     if msg then w:note(s,msg) end
 end
 
+local function eliteInteract(w,s)
+    local rules=A.bossChallenge
+    if not A.bossAt(s.p,s.mode,s.pos) then return false end
+    if s.p.completed[rules.receipt] then w:note(s,"Испытание уже пройдено  /  Ковчег") return true end
+    if not A.bossEligible(s.p) then w:note(s,"Допуск: усиленный корпус, защита от 250; Стриж исключён") return true end
+    if s.nav or s.vel.Magnitude>A.surveySpeed or A.protected(w.system,s.pos) then w:note(s,"X   остановитесь у метки Арбитра") return true end
+    if w.bossOwner then w:note(s,w.bossOwner==s and "Испытание уже идёт" or "Испытание занято другим пилотом") return true end
+    local elite=w.enemies[rules.id]
+    if elite.hp>0 or w.time<(elite.respawn or 0) then w:note(s,"Арбитр ещё не готов  /  дождитесь ухода") return true end
+    local active=0
+    for _,other in ipairs(w.enemies) do
+        if other.hp>0 and A.patrols[other.spec.zone].optional then active+=1 end
+        if other.spec.zone==rules.zone and not other.spec.boss and (not other.engaged or other.hp>0) then
+            w:note(s,"Сначала зачистите обычный отряд P4")
+            return true
+        end
+    end
+    if active>=A.optionalEncounterCap then w:note(s,"Сектор занят  /  освободите место для Арбитра") return true end
+    w.bossOwner=s
+    elite.engaged=false
+    w:note(s,"Арбитр на подходе  /  щит, разряд, уязвимость")
+    return true
+end
+
 function World:interact(s)
     local p=s.p
     if s.mode=="surface" then
@@ -221,6 +245,7 @@ function World:interact(s)
         self:note(s,"Во льду записан голос наставницы  /  H на орбиту")
         return
     end
+    if eliteInteract(self,s) then return end
     if archiveInteract(self,s) then return end
     if rareInteract(self,s) then return end
     local row=A.surveyAt(self.system,s.pos)
@@ -367,6 +392,7 @@ function World:command(s,cmd,arg)
             if signal and not A.available(signal,os.time()) then self:note(s,"Аномалия пока закрыта") return end
             if site.rare and A.rareOpen(s.p,self:rareNow())~=A.rareById[site.id] then self:note(s,"Радиосигнал недоступен") return end
             if site.archive and A.archiveNext(s.p)~=A.archiveById[site.id] then self:note(s,"Сначала предыдущая архивная запись") return end
+            if site.boss and (not A.bossEligible(s.p) or s.p.completed[A.bossChallenge.receipt]) then self:note(s,"Элита: допуск от 250 защиты; одно прохождение") return end
             s.nav,s.track=site.id,false
             s.input={}
             self:note(s,"Автопилот  /  "..site.name.."  •  X отмена")
@@ -383,6 +409,22 @@ end
 local function patrolSlot(w,i,e,dt)
     local zone=A.patrols[e.spec.zone]
     if zone.system~=w.system.id then return end
+    local challenger
+    if e.spec.boss then
+        challenger=w.bossOwner
+        if challenger and (w.players[challenger.id]~=challenger or challenger.mode~="space" or challenger.hp<=0
+            or A.protected(w.system,challenger.pos) or (challenger.pos-zone.pos).Magnitude>zone.r) then
+            w.bossOwner=nil
+            if w.players[challenger.id]==challenger and challenger.mode=="space" then w:note(challenger,"Испытание отменено  /  Арбитр уходит") end
+            challenger=nil
+            e.respawn=w.time+45
+        end
+        if e.crashed then challenger=nil w.bossOwner=nil e.crashed=nil e.respawn=w.time+45 end
+        if not challenger then
+            if e.hp<=0 then e.engaged=false return end
+            e.leaving=true
+        end
+    end
     local trigger,seen=false,false
     for _,s in pairs(w.players) do
         if s.mode~="space" then continue end
@@ -391,7 +433,16 @@ local function patrolSlot(w,i,e,dt)
         if d<=range and not A.protected(w.system,s.pos) then trigger=true end
         if d<zone.r+2450 or (e.hp>0 and (s.pos-e.pos).Magnitude<3200) then seen=true end
     end
-    if i==2 then
+    if e.spec.boss then
+        trigger=challenger~=nil
+        if e.hp<=0 and trigger then
+            local active=0
+            for _,other in ipairs(w.enemies) do
+                if other.hp>0 and A.patrols[other.spec.zone].optional then active+=1 end
+            end
+            trigger=active<A.optionalEncounterCap
+        end
+    elseif i==2 then
         local first=w.enemies[1]
         trigger=trigger and first.cleared and w.time>=(first.defeatedAt or 0)+8
     elseif i==5 then
@@ -506,6 +557,8 @@ function World:step(dt)
                     Combat.select(self,s)
                     self:note(s,s.target and "Цель захвачена  /  держите ЛКМ или B для огня" or
                         (self.enemies[1].cleared and self.enemies[2].cleared) and "Патруль уничтожен  /  H домой" or "Патруль на подходе  /  Z при сближении")
+                elseif A.bossAt(s.p,s.mode,s.pos) then
+                    self:note(s,"Арбитр P4  /  F добровольное испытание  •  H уход")
                 elseif A.archiveAt(s.p,s.mode,s.pos) then
                     self:note(s,"Архивная метка  /  F расшифровать")
                 elseif rare and (s.pos-rare.pos).Magnitude<=rare.radius then
@@ -545,7 +598,7 @@ function World:contacts()
     end
     for i,e in ipairs(self.enemies) do
         if e.hp>0 then
-            table.insert(list,{id=i,name=e.spec.name,hull=e.spec.hull,variant=e.spec.variant,pos=e.pos,dir=e.dir,hp=e.hp,armor=e.armor,shield=e.shield,state=e.state})
+            table.insert(list,{id=i,name=e.spec.name,hull=e.spec.hull,variant=e.spec.variant,boss=e.spec.boss,bossPhase=e.bossPhase,pos=e.pos,dir=e.dir,hp=e.hp,armor=e.armor,shield=e.shield,state=e.state})
         end
     end
     for id,s in pairs(self.players) do
@@ -563,6 +616,12 @@ function World:snapshot(s)
     if s.mode=="space" then
         snap.zone,snap.danger,snap.risk,snap.etaRisk=A.warning(s.p,s.pos,s.vel,os.time())
         snap.safe=A.protected(self.system,s.pos)
+        if self.bossOwner==s then
+            local elite=self.enemies[A.bossChallenge.id]
+            snap.elitePhase,snap.eliteTimer=Combat.elitePhase(elite,self.time)
+            if elite.hp<=0 or elite.inbound then snap.elitePhase="inbound" end
+            snap.eliteDistance=(s.pos-elite.pos).Magnitude
+        end
         if not snap.safe then
             for _,e in ipairs(self.enemies) do
                 if e.hp>0 and e.specialTarget==s.id and e.specialUntil then

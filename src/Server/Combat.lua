@@ -10,7 +10,7 @@ end
 function Combat.spawn(id,t)
     local spec=A.enemies[id]
     return {id=id,spec=spec,pos=spec.home,dir=Vector3.zAxis,vel=Vector3.zero,
-        ready=t+A.warningTime,shield=spec.shield,hp=spec.hp,armor=spec.armor,fire=t+2,hit=t-5,attackers={},specialAt=t+9,state="Патруль"}
+        ready=t+A.warningTime,shield=spec.shield,hp=spec.hp,armor=spec.armor,fire=t+2,hit=t-5,attackers={},specialAt=t+9,state="Патруль",bossPhase=spec.boss and "shield" or nil}
 end
 
 local function hurt(o,amount,t)
@@ -25,6 +25,30 @@ end
 
 local function damage(w,s,e,amount)
     if e.hp<=0 then return end
+    if e.spec.boss then
+        local rules=A.bossChallenge
+        local zone=A.patrols[rules.zone]
+        if w.bossOwner~=s or w.players[s.id]~=s or s.mode~="space" or s.hp<=0
+            or A.protected(w.system,s.pos) or (s.pos-zone.pos).Magnitude>zone.r or not A.bossEligible(s.p) then return end
+        if e.bossPhase~="weak" or Combat.elitePhase(e,w.time)~="weak" or (s.pos-e.pos).Magnitude>rules.weakRadius then
+            if w.time>=(s.bossHintAt or 0) then
+                s.bossHintAt=w.time+2
+                w:note(s,e.bossPhase~="weak" and "Защитный контур замкнут  /  ждите уязвимости" or "Уязвимость только до 380 м")
+            end
+            return
+        end
+        hurt(e,amount,w.time)
+        if e.hp>0 then return end
+        e.cleared,e.defeatedAt,e.respawn=true,w.time,w.time+45
+        w:effect("boom",e.pos,e.pos)
+        s.p.completed[rules.receipt]=true
+        w.bossOwner=nil
+        for _,pilot in pairs(w.players) do
+            if pilot.target==e.id then pilot.target,pilot.track,pilot.lock=nil,false,0 end
+        end
+        w:note(s,"АРБИТР ПОВЕРЖЕН  /  знак Дозора в Ковчеге")
+        return
+    end
     hurt(e,amount,w.time)
     e.attackers[s]=w.time
     if e.hp>0 then return end
@@ -176,9 +200,59 @@ local function specialAttack(w,e,target,zone,dist)
     return false
 end
 
+function Combat.elitePhase(e,t)
+    if not e.bossCycleAt then return "shield",0,0 end
+    local rules=A.bossChallenge
+    local period=rules.shieldTime+rules.recoverTime+rules.weakTime
+    local elapsed=math.max(0,t-e.bossCycleAt)
+    local cycle=math.floor(elapsed/period)
+    local phase=elapsed%period
+    if phase<rules.shieldTime then return "shield",rules.shieldTime-phase,cycle end
+    if phase<rules.shieldTime+rules.recoverTime then return "recover",rules.shieldTime+rules.recoverTime-phase,cycle end
+    return "weak",period-phase,cycle
+end
+local function elitePatrol(w,e,dt)
+    local rules,t=A.bossChallenge,w.time
+    local owner=w.bossOwner
+    local zone=A.patrols[rules.zone]
+    if not owner or w.players[owner.id]~=owner or owner.mode~="space" or owner.hp<=0
+        or A.protected(w.system,owner.pos) or (owner.pos-zone.pos).Magnitude>zone.r then return end
+    local delta=e.spec.home-e.pos
+    if e.inbound and delta.Magnitude>90 then
+        e.state,e.bossPhase="Подход Арбитра","shield"
+        e.vel=e.vel:Lerp(unit(delta)*math.min(490,delta.Magnitude*1.6),dt*3)
+        e.pos+=e.vel*dt
+        e.dir=unit(e.vel)
+        return
+    end
+    e.inbound=false
+    if not e.bossCycleAt then e.bossCycleAt=t end
+    local phase,left,cycle=Combat.elitePhase(e,t)
+    if phase~=e.bossPhase and phase=="recover" then
+        w:note(owner,"РАЗРЯД ЧЕРЕЗ 3 С  /  отойдите дальше 520 м")
+    elseif phase~=e.bossPhase and phase=="weak" then
+        w:note(owner,"КОНТУР ОТКРЫТ  /  сблизьтесь до 380 м")
+    end
+    e.bossPhase=phase
+    e.state=phase=="shield" and "Защитный контур" or phase=="recover" and "Разряд  •  отход" or "Уязвимость  •  сближение"
+    if phase=="weak" and e.bossPulseCycle~=cycle then
+        e.bossPulseCycle=cycle
+        if (owner.pos-e.pos).Magnitude<=rules.pulseRadius then
+            w:effect("impact",owner.pos,owner.pos)
+            damagePilot(w,owner,rules.pulseDamage)
+        end
+    end
+    -- Keep the fictional core near its arena anchor. The player reads the
+    -- state and changes distance between two clearly marked game radii.
+    e.vel=e.vel:Lerp(unit(delta)*math.min(e.spec.speed,delta.Magnitude*1.6),dt*3)
+    e.pos+=e.vel*dt
+    e.dir=unit(e.vel)
+end
+
 function Combat.patrol(w,e,dt)
     local t=w.time
     if e.hp<=0 then return end
+    if e.spec.boss then elitePatrol(w,e,dt) return end
     local spec=e.spec
     local zone=A.patrols[spec.zone]
     local target,dist=nil,spec.detect or 920

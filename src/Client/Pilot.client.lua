@@ -118,13 +118,22 @@ local function fittings(key,id)
     l.rare=math.floor(n/100000)==2
     return l
 end
+-- The existing red hostile outline never changes; this extra in-world
+-- silhouette cue reflects the authoritative elite phase without flashing.
+local bossVisual={
+    shield={color=Color3.fromRGB(119,193,241),opacity=.14},
+    weak={color=Color3.fromRGB(232,181,101),opacity=.64},
+    recover={color=Color3.fromRGB(178,144,230),opacity=.38},
+}
 local function vessel(id,hostile,courier,caravan,variant,fit)
     local model=courier and Civil.place(caravan and "Caravan" or "Courier",workspace,CFrame.identity,caravan and 1.1 or 1.35) or M.ship(workspace,id,hostile,fittings(fit,id),variant)
     local obj={model=model,id=id,parts={},lights={},trails={},fade=0}
+    if hostile and variant==5 then obj.bossLights={} end
     for _,v in ipairs(model:GetDescendants()) do
         if v:IsA("BasePart") then
             v.LocalTransparencyModifier=1
             table.insert(obj.parts,v)
+            if obj.bossLights and v.Name=="BossPhase" then table.insert(obj.bossLights,v) end
         elseif v:IsA("ImageLabel") then
             obj.lights[v]=v.ImageTransparency
             v.ImageTransparency=1
@@ -157,6 +166,14 @@ local function visibility(obj,dt)
         local weight=.55*p+.45*p*p*(3-2*p)
         obj.glow.OutlineTransparency=1-.92*alpha*weight
     end
+    if obj.bossLights then
+        local style=bossVisual[obj.bossPhase] or bossVisual.shield
+        local blend=1-math.exp(-math.clamp(dt,0,.2)*5)
+        for _,p in ipairs(obj.bossLights) do
+            p.Color=p.Color:Lerp(style.color,blend)
+            p.Transparency+=(style.opacity-p.Transparency)*blend
+        end
+    end
     if obj.alpha==alpha then return end
     obj.alpha=alpha
     for _,v in ipairs(obj.parts) do v.LocalTransparencyModifier=1-alpha end
@@ -176,6 +193,7 @@ local function sync(list)
             obj=vessel(id,not e.ship,e.courier,e.id=="cargo2",variant,e.fit)
             obj.fit,obj.variant=e.fit,variant
         end
+        if obj.bossLights then obj.bossPhase=e.bossPhase end
         obj.goal=CFrame.lookAt(e.pos,e.pos+e.dir)
         obj.pose=obj.pose or obj.goal
         current[e.id]=obj

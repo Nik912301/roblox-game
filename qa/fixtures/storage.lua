@@ -95,7 +95,7 @@ assert(again.credits==287 and again.survey.found.beltOuter)
 print("PASS salvage save rejection, lost reply and replay after rejoin")
 do
     local A=modules.Atlas
-    assert(#A.factionContracts==4)
+    assert(#A.factionContracts==7)
     local test=Profile.new()
     local board=A.factionContracts
     assert(A.factionState(test,board[1])=="rep" and A.factionProgress(test,board[1])==0)
@@ -155,12 +155,63 @@ do
     assert(again.credits==cash+185 and again.rep["Пепел"]==0 and again.rep["Дозор"]==1)
     assert(Storage.save(player,again,true))
     again=Storage.load(player)
-    for i,row in ipairs(board) do
-        assert(again.completed[A.factionKey(row)])
+    for i=1,4 do
+        assert(again.completed[A.factionKey(board[i])])
         Storage.port(player,again,"faction",i,"dock",Vector3.zero)
     end
     assert(again.credits==cash+185 and again.cells==1)
     print("PASS 4 faction commissions, reputation gates, cargo provenance, wrong port, conflict, failed write, rejoin and replay")
+    local fresh=Profile.new()
+    fresh.rep["Артель"]=100
+    assert(A.factionState(fresh,board[5])=="prereq" and A.factionState(fresh,board[7])=="prereq")
+    again.ship,again.owned["4"]=4,true
+    again.rep["Артель"]=8
+    again.system="nacre"
+    Profile.loadCargo(again,"silk",3,44) -- Not eligible freight.
+    again.system="thalas"
+    Profile.loadCargo(again,"silk",10,26)
+    assert(A.factionProgress(again,board[5])==10)
+    Profile.loadCargo(again,"silk",9,29)
+    assert(A.factionProgress(again,board[5])==16 and A.factionState(again,board[5])=="port")
+    again.system="rune"
+    assert(A.factionState(again,board[5])=="ready")
+    local before=again.credits
+    assert(Storage.save(player,again,false))
+    locked=true Storage.port(player,again,"faction",5,"dock",Vector3.zero) locked=false
+    assert(again.credits==before and again.silk==22 and not again.completed[A.factionKey(board[5])])
+    lost=true
+    local paid=Storage.port(player,again,"faction",5,"dock",Vector3.zero)
+    lost=false
+    assert(string.find(paid,"246 кр.",1,true)) -- 680 - (10*26+6*29)
+    assert(again.credits==before+680 and again.silk==6 and again.rep["Артель"]==10)
+    assert(#again.lots.silk==2 and again.lots.silk[1].origin=="nacre" and again.lots.silk[1].count==3 and again.lots.silk[2].origin=="thalas" and again.lots.silk[2].count==3)
+    again.visits.garden,again.visits.jade,again.visits.amber=true,true,true
+    assert(A.factionProgress(again,board[6])==3 and A.factionState(again,board[6])=="goal")
+    again.visits.echo=true
+    Storage.port(player,again,"faction",6,"dock",Vector3.zero)
+    assert(again.credits==before+770 and again.rep["Спектр"]==5 and again.completed[A.factionKey(board[6])])
+    again.rep["Дозор"]=3
+    Storage.port(player,again,"faction",7,"dock",Vector3.zero)
+    assert(not again.completed[A.factionKey(board[7])] and again.rep["Дозор"]==3,"No trophy for just visiting or initiating the boss")
+    again.completed["boss:runeDen"]=true
+    assert(Storage.save(player,again,true))
+    again=Storage.load(player)
+    assert(again.completed["boss:runeDen"] and not again.completed[A.factionKey(board[7])])
+    local stale=Profile.read(again)
+    locked=true Storage.port(player,again,"faction",7,"dock",Vector3.zero) locked=false
+    assert(again.rep["Дозор"]==3 and not again.completed[A.factionKey(board[7])])
+    lost=true Storage.port(player,again,"faction",7,"dock",Vector3.zero) lost=false
+    assert(again.rep["Дозор"]==5 and again.credits==before+770 and again.completed[A.factionKey(board[7])])
+    Storage.port(player,stale,"faction",7,"dock",Vector3.zero)
+    assert(stale.rep["Дозор"]==3 and not stale.completed[A.factionKey(board[7])])
+    assert(Storage.save(player,again,true))
+    again=Storage.load(player)
+    for i=5,7 do
+        assert(again.completed[A.factionKey(board[i])])
+        Storage.port(player,again,"faction",i,"dock",Vector3.zero)
+    end
+    assert(again.credits==before+770 and again.silk==6 and again.rep["Дозор"]==5)
+    print("PASS 3 advanced contracts: actual freight lot basis, distant atlas, verified boss, zero-credit trophy, retry and stale replay")
 end
 do
     local A=modules.Atlas

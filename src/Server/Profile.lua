@@ -109,7 +109,10 @@ function Profile.read(data)
             local key="rare:"..row.id
             if data.completed[key]==true then p.completed[key]=true end
         end
+        -- Boss victories originate in the authoritative encounter server.
+        -- Keep the receipt on reload even before its dock trophy is claimed.
         for _,row in ipairs(A.factionContracts) do
+            if row.kind=="boss" and data.completed[row.receipt]==true then p.completed[row.receipt]=true end
             local key=A.factionKey(row)
             if data.completed[key]==true then p.completed[key]=true end
         end
@@ -222,22 +225,27 @@ function Profile.factionClaim(p,index)
     if not row then return end
     local state=A.factionState(p,row)
     if state=="done" then return "Поручение уже закрыто" end
+    if state=="prereq" then return "Откроется "..row.hint end
     if state=="rep" then return "Нужна репутация "..row.faction.." ≥ "..row.rep.."  /  "..row.hint end
     if state=="goal" then return "Ещё не выполнено  /  "..row.objective end
     if state=="port" then return "Сдайте в порту «"..A.systems[row.port].byId.port.name.."»" end
     if state~="ready" then return end
+    local spent=0
     if row.kind=="cargo" then
+        local key,origin=row.goods or "cells",row.origin or "nacre"
         local needed=row.goal
         local keep={}
-        -- Build the remainder before modifying the authoritative profile.
-        for _,lot in ipairs(p.lots.cells) do
-            local used=lot.origin=="nacre" and math.min(needed,lot.count) or 0
+        -- Build the remainder and the actual cost basis before modifying the
+        -- authoritative profile. Other origins and unconsumed lots stay put.
+        for _,lot in ipairs(p.lots[key] or {}) do
+            local used=lot.origin==origin and math.min(needed,lot.count) or 0
             needed-=used
+            spent+=used*lot.cost
             if lot.count>used then table.insert(keep,{origin=lot.origin,cost=lot.cost,count=lot.count-used}) end
         end
-        if needed>0 or p.cells<row.goal then return "Нет подходящих батарей" end
-        p.cells-=row.goal
-        p.lots.cells=keep
+        if needed>0 or (p[key] or 0)<row.goal then return key=="cells" and "Нет подходящих батарей" or "Нет подходящей партии биошёлка" end
+        p[key]-=row.goal
+        p.lots[key]=keep
         p.legacyHold=nil
         if A.cargo(p)>A.stats(p).hold then p.legacyHold=A.cargo(p) end
     end
@@ -245,7 +253,9 @@ function Profile.factionClaim(p,index)
     p.credits+=row.reward
     Profile.rep(p,row.faction,2)
     if row.conflict then Profile.rep(p,row.conflict,-2) end
-    return row.title.."  /  +"..row.reward.." кр.  •  "..row.faction.." +2"..(row.conflict and "  •  Дозор −2" or "")
+    local reward=row.trophy or ("+"..row.reward.." кр.")
+    if row.margin then reward..="  •  маржа груза "..(row.reward-spent).." кр." end
+    return row.title.."  /  "..reward.."  •  "..row.faction.." +2"..(row.conflict and "  •  Дозор −2" or "")
 end
 
 function Profile.port(p,action,index,now)

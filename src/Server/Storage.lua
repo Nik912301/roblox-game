@@ -140,6 +140,10 @@ function Storage.port(player,p,cmd,index,mode,pos)
     if cmd=="find" then
         if not message or not candidate.survey.found[A.signals[index].id] or
             (p.survey.window==candidate.survey.window and p.survey.found[A.signals[index].id]) then return message end
+    elseif cmd=="faction" then
+        -- A trophy can award reputation without credits. Its new completed
+        -- receipt, not a balance increase, is the authoritative transaction.
+        if not message or not candidate.completed[claim] or p.completed[claim] then return message end
     elseif candidate.credits<=p.credits and candidate.chapter2.rev==p.chapter2.rev and candidate.postal.step==p.postal.step then return message end
     lease.busy=true
     local ok,saved=pcall(commit,lease,candidate,false,claim)

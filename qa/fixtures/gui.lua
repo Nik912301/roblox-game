@@ -196,6 +196,30 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
         s.seq+=1 UI.update(s)
         buttons=verify()
         if cases==1 then
+            assert(buttons["Дальние поручения →"])()
+            local advanced=verify()
+            issued,index=nil,nil
+            assert(advanced["Закрыто"])()
+            assert(not issued,"Advanced prerequisite gate sent action")
+            if profile.system=="rune" then
+                profile.completed["faction:watchRescue"]=true
+                profile.completed["boss:runeDen"]=true
+                profile.rep["Дозор"]=3
+                s.seq+=1 UI.update(s)
+                local trophy=assert(verify()["Забрать знак"])
+                trophy()
+                assert(issued=="faction" and index==7)
+                profile.completed["faction:eliteRune"]=true
+                s.seq+=1 UI.update(s)
+                assert(not verify()["Забрать знак"])
+                profile.completed["faction:watchRescue"]=nil
+                profile.completed["boss:runeDen"]=nil
+                profile.completed["faction:eliteRune"]=nil
+                profile.rep["Дозор"]=0
+                s.seq+=1 UI.update(s)
+            end
+            assert(verify()["← Основные поручения"])()
+            buttons=verify()
             assert(buttons["Архив маршрутов  •  0/3"])()
             local archives=verify()
             issued,index=nil,nil
@@ -327,6 +351,30 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
                 end
         assert(b["M   Карта"])()
         UI.update(s)
+        if cases==1 and profile.system=="rune" then
+            local lockedBoss=assert(verify()["Элита: защита 250+"])
+            issued,index=nil,nil
+            lockedBoss()
+            assert(not issued,"starter should not take elite course")
+            UI.toggleMap()
+            profile.ship=5 profile.owned["5"]=true
+            s.seq+=1 UI.update(s)
+            UI.toggleMap()
+            assert(verify()["P4: отряд → Арбитр"])()
+            assert(issued=="nav" and index==128,"wrong elite course")
+            if UI.isMap() then UI.toggleMap() end
+            profile.completed[A.bossChallenge.receipt]=true
+            s.seq+=1 UI.update(s)
+            UI.toggleMap()
+            issued,index=nil,nil
+            assert(verify()["Элита закрыта"])()
+            assert(not issued,"completed elite allowed navigation")
+            UI.toggleMap()
+            profile.completed[A.bossChallenge.receipt]=nil
+            profile.ship=1 profile.owned["5"]=nil
+            s.seq+=1 UI.update(s)
+            UI.toggleMap()
+        end
         -- Rare-event map is optional; a course is sent only after clicking.
         local rare=A.rareBySystem[profile.system]
         s.rareEvent,s.rareStage,s.rareSeconds=rare.index,"open",180

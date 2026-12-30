@@ -74,6 +74,23 @@ function D.ship(m,id,l,e)
             panel(m,C(sign*.78,1.63,-3.44)*R(0,0,-sign*.42),V(.16,1.38,.68),silver)
         end
     end
+    if e==5 then
+        -- The elite is a fictional six-segment hollow halo around the ordinary
+        -- hull, not a larger collision body. All 14 adornments are inert.
+        local phaseIce=rgb(119,193,241)
+        for i=0,5 do
+            local cf=C(0,0,-.55)*R(0,0,i*math.pi/3)*C(0,7.7,0)
+            local shell=panel(m,cf,V(6.25,.78,2.05),ink,Enum.Material.Metal)
+            shell.Name="EliteHalo"
+            local signal=panel(m,cf*C(0,.42,0),V(5.3,.16,1.52),phaseIce,neon)
+            signal.Name="BossPhase"
+            signal.Transparency=.14
+        end
+        for _,side in ipairs({-1,1}) do
+            local facet=panel(m,C(side*5.7,1.55,-.4)*R(0,.2*side,.5*side),V(1.7,2.8,3.8),silver,nil,"fin")
+            facet.Name="EliteHalo"
+        end
+    end
     local shield=math.min(4,l.shield or 0)
     if shield>0 then
         local axis=C(0,1.84,3.14)*R(0,0,math.pi/2)
