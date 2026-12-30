@@ -80,6 +80,12 @@ function Collisions.traffic(w)
         local a=w.time*rate+(i-1)*math.pi
         -- Leave the centreline clear for traffic entering the system.
         local pos=route*(.54+.35*math.cos(a))+side*(245+175*math.sin(a))
+        -- The new civilian districts approach the return gate from both sides.
+        -- Keep their charted routes clear by separating the two orbital lanes
+        -- above/below the district flight plane; retain the physical hulls.
+        if A.settlement and A.settlement.enabled and w.system.id==A.settlement.system then
+            pos+=Vector3.yAxis*(i==1 and 900 or -900)
+        end
         local tangent=side*(175*math.cos(a))-route*(.35*math.sin(a))
         local b=w.haulers[i] or {id="cargo"..i,cargo=true,mode="space",name="Артель 0"..i}
         b.previous,b.pos,b.dir,b.vel=b.pos or pos,pos,tangent.Unit,tangent*rate

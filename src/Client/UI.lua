@@ -86,6 +86,25 @@ local guideRegion,refreshMap
 local neutralTracking=false
 local archive,chosen
 local snap
+local stationChoice,lastStationPending
+local function settlementEnabled(s)
+    return A.settlement and A.settlement.enabled and s and s.station~=nil
+end
+local function inOutlands(s)
+    return settlementEnabled(s) and s.p.system==A.settlement.system
+end
+local function arenaEnabled(s)
+    return inOutlands(s) and A.settlement.arena.enabled
+end
+local stationReasons={
+    missing_lab="Изучите Линзу",missing_jade="Изучите Нефрит",missing_expedition="Завершите экспедицию",
+    missing_c03="Завершите C03",project_required="Сначала завершите проект",insufficient_credits="Недостаточно средств",
+    not_next_level="Недоступный этап",invalid_progress="Проверьте состояние станции",complete="Все этапы завершены",
+    invalid_credits="Баланс недоступен",not_current_project="Другой этап проекта",already_complete="Проект завершён",no_project="Нет проекта",
+}
+local function stationReason(key)
+    return stationReasons[key] or "Действие пока недоступно"
+end
 local menuScale,mapPanel,mapScale
 local object,mouseMode,lastNav
 -- Local, non-interactive civilian radio on two charted protected legs.
@@ -297,6 +316,7 @@ end
 
 local compare
 local function route(p)
+    if inOutlands(snap) then return system.byId.port end
     if page==6 and system.id=="thalas" and compare=="rune" then
         return p.seen.jade and system.byId.arch or system.byId.jade
     end
@@ -411,6 +431,79 @@ local function journal(body,p)
     label(body,0,266,410,22,p.sail and "Экспедиция завершена" or "J    Следующая точка      F    Действие      H    Взлёт",14,steel)
 end
 
+local function drawSettlementDock(body,s,stats)
+    local q=s.station
+    if page==13 then
+        label(body,0,8,408,32,"ДОБРОВОЛЬНЫЙ ПОЛИГОН",21,amber,bold)
+        label(body,0,54,408,30,"На полигоне другие игроки могут атаковать.",15,white)
+        label(body,0,91,408,30,"Порт и районы защищены; станция не теряется.",15,steel)
+        label(body,0,128,408,30,"Выход из PvP в порту или у входа на полигон.",15,steel)
+        if arenaEnabled(s) and s.stationArenaCanJoin then
+            button(body,0,179,408,38,"Согласен: войти в PvP",function()
+                if arenaEnabled(snap) and snap.mode=="dock" and snap.stationArenaCanJoin then send("settlementArena",1) end
+                page=12 dockPage(snap)
+            end,false,amber)
+        end
+        button(body,0,244,408,38,"Назад к станции",function() page=12 dockPage(snap) end,false,ice)
+        return
+    end
+    local district=q.district and A.settlement.districtById[q.district]
+    label(body,0,0,408,25,"Личная станция  •  "..tostring(q.level or "?").."/3",22,white,bold)
+    label(body,0,28,408,22,district and district.name or "Выберите постоянный район участка",15,ice)
+    label(body,0,53,408,20,q.nextLevel and (q.nextTitle.."  •  "..q.nextPrice.." кр.") or "Станция завершена",15,amber,bold)
+    if q.nextLevel==1 then
+        for i,row in ipairs(A.settlement.districts) do
+            button(body,0,77+(i-1)*26,408,24,row.name,function()
+                stationChoice=i dockPage(snap)
+            end,stationChoice==i,ice)
+        end
+    elseif q.projectId then
+        label(body,0,79,408,22,q.projectTitle,16,ice,bold)
+        label(body,0,105,408,28,q.projectObjective,14,steel)
+        label(body,0,137,408,20,q.canProject and "Вылет → L Проект → курс района" or stationReason(q.projectReason),14,steel)
+    else
+        label(body,0,92,408,31,q.nextBenefit or "Личная станция готова",15,steel)
+        if q.supplierBlueprint then label(body,0,129,408,22,"Чертёж поставщика открыт",14,ice) end
+    end
+    if s.stationPending then
+        label(body,0,164,408,34,"Подтверждение сохранения • подождите",15,amber)
+    elseif q.nextLevel and q.canPurchase and (q.nextLevel~=1 or stationChoice) then
+        local tier,choice=q.nextLevel,stationChoice
+        button(body,0,164,408,34,"Купить этап "..tier.."  •  "..q.nextPrice.." кр.",function()
+            local current=snap.station
+            if inOutlands(snap) and snap.mode=="dock" and not snap.stationPending and current.canPurchase and current.nextLevel==tier then
+                if tier==1 and choice and stationChoice==choice and not current.district then send("settlementBuy",choice)
+                elseif tier==2 or tier==3 then send("settlementStage",tier) end
+            end
+        end,true,amber)
+    elseif q.nextLevel then
+        label(body,0,164,408,34,q.canPurchase and "Выберите район перед покупкой" or stationReason(q.purchaseReason),15,amber)
+    end
+    if q.remaining and q.recommendedReserve then
+        label(body,0,203,408,22,"После покупки "..q.remaining.." кр.  •  резерв "..q.recommendedReserve.." кр.",13,q.lowReserve and amber or steel)
+    end
+    local repair=A.repairQuote(stats,s.hp,s.armor,s.p.credits)
+    if repair.paid>0 then
+        button(body,0,231,408,33,"Ремонт  "..repair.paid.."/"..repair.total.." кр.",function()
+            if inOutlands(snap) and snap.mode=="dock" then
+                local quote=A.repairQuote(A.stats(snap.p),snap.hp,snap.armor,snap.p.credits)
+                if quote.paid>0 then send("repair",quote.paid) end
+            end
+        end,false,amber)
+    else
+        label(body,0,231,408,33,repair.total==0 and "Корабль исправен" or "Ремонт: недостаточно средств",15,steel)
+    end
+    if arenaEnabled(s) and s.stationArenaCanJoin then
+        button(body,0,274,408,33,"Полигон PvP: условия входа",function() page=13 dockPage(snap) end,false,amber)
+    elseif arenaEnabled(s) and s.stationArenaCanLeave then
+        button(body,0,274,408,33,"Выйти из режима PvP",function()
+            if arenaEnabled(snap) and snap.mode=="dock" and snap.stationArenaCanLeave then send("settlementArena",2) end
+        end,false,ice)
+    else
+        label(body,0,274,408,33,"Выход: вылет → M → Обратный шлюз → F",14,ice)
+    end
+end
+
 dockPage=function(s)
     for _,child in ipairs(menu:GetChildren()) do
         if child~=menuScale then child:Destroy() end
@@ -422,6 +515,10 @@ dockPage=function(s)
     label(panel,24,12,320,19,"П Е Р И Г Е Й     /     "..system.name,14,ice,bold)
     label(panel,24,32,260,26,"Порт «"..system.byId.port.name.."»",22,white,bold)
     label(panel,265,14,165,36,p.credits.." кр.",20,amber,bold,right)
+    if inOutlands(s) then
+        if page~=13 then page=12 end
+        label(panel,23,80,408,34,"ЛИЧНАЯ СТАНЦИЯ  /  БЕЗОПАСНЫЙ ПОРТ",17,ice,bold)
+    else
     for i,name in ipairs({"База","Модули","Верфь","Задания","Трюм","Рынок","Фракции"}) do
         local section=i==7 and 8 or i -- journal remains page 7 via J
         button(panel,22+(i-1)*59,78,56,34,name,function()
@@ -437,9 +534,12 @@ dockPage=function(s)
     if A.speedRelayReady(p) or p.completed[A.speedRelay.receipt] then
         button(panel,179,114,148,18,"Реле Арки",function() page=7 dockPage(snap) end,page==7,ice)
     end
+    end
     local body=box(panel,23,133,410,315,ink,1)
     local job=A.jobs[p.job]
-    if page==1 then
+    if inOutlands(s) then
+        drawSettlementDock(body,s,stats)
+    elseif page==1 then
         label(body,0,0,400,21,"ДОК  07     /     "..string.upper(stats.kind),13,steel,bold)
         label(body,0,24,300,48,stats.name,38,white,bold)
         label(body,215,23,194,44,stats.speed.." м/с",21,ice,mono,right)
@@ -666,7 +766,7 @@ dockPage=function(s)
 end
 
 function UI.expedition()
-    if not snap or mapOpen then return end
+    if not snap or mapOpen or inOutlands(snap) then return end
     if snap.p.ending and Chapter.delivery(snap.p) then UI.ward() return end
     if snap.mode=="dock" and page~=7 then
         page=7
@@ -708,6 +808,60 @@ local function switchPage(region)
     guideRegion=region
     drawMap()
     layoutPanels()
+end
+
+local function openSettlementConfirmation(kind)
+    if not settlementEnabled(snap) or snap.mode~="space" or wardOpen then return end
+    if not mapOpen then UI.toggleMap() end
+    if mapOpen then switchPage(kind) end
+end
+local function drawSettlementConfirm(panel,kind)
+    local entry=kind=="settlementEntry"
+    local function ready(s)
+        return settlementEnabled(s) and s.mode=="space" and
+            (entry and s.stationPortal and s.stationEnterReady or not entry and arenaEnabled(s) and s.stationArenaCanJoin)
+    end
+    local wasReady=ready(snap)
+    label(panel,28,16,735,38,entry and "ДАЛЬНИЙ ШЛЮЗ  /  УСЛОВИЯ ВХОДА" or "ПОЛИГОН  /  ДОБРОВОЛЬНЫЙ PvP",23,white,bold)
+    label(panel,28,100,879,36,entry and "Внешние Верфи: личная станция, проекты и защищённый порт." or "Другие игроки могут атаковать на полигоне.",21,amber,bold)
+    label(panel,28,170,879,36,A.settlement.arena.enabled and "PvP только на отдельном полигоне после вашего согласия." or "Полигон PvP отключён.",19,ice)
+    label(panel,28,218,879,36,"Станция не теряется; порт и гражданские районы защищены.",19,white)
+    label(panel,28,266,879,36,"Обратно: курс к Обратному шлюзу, остановитесь, F.",19,steel)
+    label(panel,28,312,879,30,"Выйти из PvP можно в порту или у входа на полигон.",17,steel)
+    if wasReady then
+        button(panel,28,407,422,56,entry and "Подтвердить вход на Верфи" or "Согласен: войти в PvP",function()
+            if ready(snap) then send(entry and "settlementEnter" or "settlementArena",1) UI.toggleMap() end
+        end,true,amber)
+    else
+        label(panel,28,407,422,56,entry and (snap.station.eligible and "Остановитесь у шлюза (X)" or stationReason(snap.station.gateReason)) or "Остановитесь в защищённой зоне",17,amber)
+    end
+    button(panel,470,407,422,56,"Отмена / обратно",UI.toggleMap,false,ice)
+    refreshMap=function()
+        if ready(snap)~=wasReady then drawMap() layoutPanels() end
+    end
+end
+local function drawSettlementGuide(panel)
+    local q=snap.station
+    local project=q.projectId and A.settlement.projects[q.projectId]
+    label(panel,28,16,740,38,"ВНЕШНИЕ ВЕРФИ  /  ЛИЧНЫЕ ПРОЕКТЫ",23,white,bold)
+    button(panel,562,62,212,36,"Назад к карте",function() switchPage(nil) end)
+    label(panel,28,111,879,32,"Личная станция  •  "..tostring(q.level or "?").."/3",23,ice,bold)
+    label(panel,28,157,879,30,q.projectTitle or (q.level==0 and "Купите участок в порту" or "Нет активного проекта"),19,white)
+    if snap.stationPending then
+        label(panel,28,196,879,30,"Подтверждение сохранения • подождите",17,amber)
+    elseif q.canProject and project then
+        label(panel,28,196,879,30,q.projectObjective,16,steel)
+        label(panel,28,232,879,30,"У метки проекта остановитесь (X), затем F.",17,ice)
+        button(panel,28,276,425,42,"Курс к "..system.byId[project.site].name,function() setCourse(system.byId[project.site]) end,true)
+    end
+    label(panel,28,344,879,30,"Обратный шлюз: безопасный выход, остановитесь и нажмите F.",17,steel)
+    button(panel,28,389,425,45,"Курс: Обратный шлюз",function() setCourse(system.byId.gate) end,false,ice)
+    button(panel,467,389,425,45,"Курс: Порт",function() setCourse(system.byId.port) end,false,ice)
+    local pending=snap.stationPending
+    refreshMap=function()
+        local v=snap.station
+        if not v or v.level~=q.level or v.projectId~=q.projectId or v.canProject~=q.canProject or pending~=snap.stationPending then drawMap() layoutPanels() end
+    end
 end
 
 local function drawGuide(panel)
@@ -896,7 +1050,7 @@ drawMap=function()
     mapScale=Instance.new("UIScale",panel)
     button(panel,793,18,116,32,"Закрыть  M",function() UI.toggleMap() end)
     if guideRegion then
-        if guideRegion=="archive" then drawArchive(panel) elseif guideRegion=="fieldNotes" then drawFieldNotes(panel) elseif guideRegion=="neutralNotes" then drawNeutralNotes(panel) elseif guideRegion=="jobs" then drawJobs(panel) elseif guideRegion=="help" then drawHelp(panel) else drawGuide(panel) end
+        if guideRegion=="settlementEntry" or guideRegion=="settlementArena" then drawSettlementConfirm(panel,guideRegion) elseif guideRegion=="outlands" and inOutlands(snap) then drawSettlementGuide(panel) elseif guideRegion=="archive" then drawArchive(panel) elseif guideRegion=="fieldNotes" then drawFieldNotes(panel) elseif guideRegion=="neutralNotes" then drawNeutralNotes(panel) elseif guideRegion=="jobs" then drawJobs(panel) elseif guideRegion=="help" then drawHelp(panel) else drawGuide(panel) end
         refreshMap()
         return
     end
@@ -943,7 +1097,7 @@ drawMap=function()
         end,false,ready and red or steel)
     end
     local book=button(panel,562,18,123,32,"",function() switchPage(system.id) end,false,ice)
-    button(panel,690,18,84,32,"Задачи",function() switchPage("jobs") end,false,ice)
+    if not inOutlands(snap) then button(panel,690,18,84,32,"Задачи",function() switchPage("jobs") end,false,ice) end
     local shared=label(panel,24,54,405,20,"",13,blue,bold)
     local chart=box(panel,24,78,405,405,shade)
     for i=1,8 do
@@ -989,17 +1143,21 @@ drawMap=function()
     for i,site in ipairs(system.sites) do
         local c=site.to and amber or (site.id=="rift" or site.id=="wreck") and red or ice
         local px,py=project(site.pos)
+        if site.id=="settlementGate" then py=math.min(py,372) end
         local function go() setCourse(site) end
         button(chart,px-13,py-13,27,27,tostring(i),go,false,c)
         label(chart,math.clamp(px-47,0,310),py+13,94,19,site.name,13,c,bold,center)
-        local top=62+(i-1)*54
+        local rowStep=#system.sites>8 and 48 or 54
+        local top=62+(i-1)*rowStep
         rows[i]=label(panel,451,top,357,25,"",16,c,bold)
         local unlocked=site.to and snap.p.seen.lab and (not site.key or snap.p.seen[site.key])
         local desc=unlocked and ("Открыт переход  →  "..A.systems[site.to].name) or site.desc
         if site.to=="rune" then desc=unlocked and "Открыто: Руна  •  P3/P4 PvP" or "Нужен Нефрит  •  Руна: P3/P4 PvP" end
+        if site.id=="settlementGate" and settlementEnabled(snap) then desc=snap.stationAvailable and "Вход только после подтверждения" or stationReason(snap.station.gateReason) end
+        if inOutlands(snap) and site.id=="gate" then desc="Безопасный обратный переход • F" end
         label(panel,451,top+24,360,20,desc,13,steel)
         button(panel,816,top+4,93,36,"Курс",go,i==selected)
-        box(panel,451,top+51,458,1,edge)
+        box(panel,451,top+rowStep-3,458,1,edge)
     end
     local rareId,rareStage=snap.rareEvent,snap.rareStage
     local rareRow=A.rareEvents[rareId or 0]
@@ -1019,7 +1177,7 @@ drawMap=function()
         end
         local x,y=project(snap.pos)
         ship.Position=off(x-5,y-5)
-        book.Text="L   Атлас    "..progress()
+        book.Text=inOutlands(snap) and "L   Проект" or "L   Атлас    "..progress()
         local waypoint=system.byId[snap.waypointSite]
         shared.Text=waypoint and (snap.waypointSeconds or 0)>0 and ("Метка системы: "..waypoint.name.."  •  "..snap.waypointSeconds.." с") or ""
         for i,site in ipairs(system.sites) do
@@ -1246,6 +1404,7 @@ local function drawWard()
 end
 
 function UI.ward()
+    if inOutlands(snap) then return end
     if not snap or snap.mode=="down" or (mapOpen and not wardOpen) then return end
     wardOpen=not wardOpen
     mapOpen=wardOpen
@@ -1324,7 +1483,8 @@ local function displayObject()
             hud.objectTag.Text..="    •    G   Курс"
         end
     end
-    hud.objectUse.Text=distance<=object.radius and (object.id=="port" and "Стыковка" or "Взаимодействовать") or "Проложить курс"
+    hud.objectUse.Text=distance<=object.radius and (object.id=="settlementGate" and settlementEnabled(snap) and "Условия входа" or object.id=="port" and "Стыковка" or "Взаимодействовать") or "Проложить курс"
+    if inOutlands(snap) and object.id=="port" then hud.objectTag.Text="ЛИЧНАЯ СТАНЦИЯ" end
 end
 -- A chart marker may be distant. Reject off-screen and hidden sites before cycling.
 local function projected(cam,site)
@@ -1424,7 +1584,7 @@ local function useObject()
         return
     end
     if (snap.pos-object.pos).Magnitude<=object.radius then
-        send("use")
+        if object.id=="settlementGate" and settlementEnabled(snap) then openSettlementConfirmation("settlementEntry") else send("use") end
     elseif object.beacon then send("expedition")
     elseif object.sample then send("sample")
     elseif object.index then UI.go() end
@@ -1473,7 +1633,11 @@ function UI.build(action,toggleSteering)
     hud.course=label(nav,17,48,291,22,"",16,ice,bold)
     hud.near=label(nav,17,75,290,23,"",15,amber,bold)
     hud.action=button(nav,16,107,135,32,"M   Карта",function()
-        if snap.mode=="surface" then send("use") else UI.toggleMap() end
+        if snap.mode=="surface" then send("use")
+        elseif settlementEnabled(snap) and snap.stationPortal then openSettlementConfirmation("settlementEntry")
+        elseif arenaEnabled(snap) and snap.stationArenaCanJoin then openSettlementConfirmation("settlementArena")
+        elseif arenaEnabled(snap) and snap.stationArenaCanLeave then send("settlementArena",2)
+        else UI.toggleMap() end
     end)
     hud.returnToPort=button(nav,161,107,135,32,"H   Возврат",function() send("home") end)
     local radar=anchor(box(flight,0,0,148,148,ink,.24),1,0,-26,68)
@@ -1625,7 +1789,8 @@ function UI.update(s)
             window.HorizontalAlignment=dock.Visible and Enum.HorizontalAlignment.Right or Enum.HorizontalAlignment.Left
         end
         if dock.Visible then
-            page=A.destination(p,"dock")=="port" and 7 or 1
+            page=inOutlands(s) and 12 or (A.destination(p,"dock")=="port" and 7 or 1)
+            stationChoice=nil
             following=false
         end
         if s.mode=="space" and lastMode=="dock" then selected=route(p).index end
@@ -1639,9 +1804,12 @@ function UI.update(s)
         if s.mode=="dock" then dockPage(s) end
         if wardOpen then drawWard() end
         lastSeq=s.seq
+    elseif s.mode=="dock" and inOutlands(s) and lastStationPending~=s.stationPending then
+        dockPage(s)
     elseif s.mode=="dock" and page==6 and lastMarketQuote~=A.marketQuote(p,1,s.now) then
         dockPage(s)
     end
+    lastStationPending=s.stationPending
     if mapOpen and refreshMap then refreshMap() end
     layoutPanels()
     notices.Visible=not mapOpen and toastUntil~=nil and toastUntil>os.clock()
@@ -1829,6 +1997,25 @@ function UI.update(s)
     elseif s.mode=="space" and s.danger and (s.risk or 0)>=3 and p.ship==1 then
         hud.tips.Text="Высокий риск  /  Стриж: нужны улучшения"
     end
+    if s.mode=="space" and settlementEnabled(s) then
+        if s.stationPortal then
+            hud.action.Text="Шлюз / вход"
+            hud.near.Text=s.station.eligible and "Остановитесь (X) • Шлюз" or stationReason(s.station.gateReason)
+        elseif inOutlands(s) then
+            local q=s.station
+            local project=q.canProject and q.projectId and A.settlement.projects[q.projectId]
+            hud.returnToPort.Text="H   Порт"
+            if site and site.id=="gate" then hud.near.Text="F   Обратно: "..A.systems[system.byId.gate.to].name end
+            if not s.nav and project and (s.pos-project.pos).Magnitude<=project.radius then
+                hud.job.Text=q.projectTitle
+                hud.near.Text=s.stationPending and "Сохранение • подождите" or s.speed>A.surveySpeed and "X   Остановитесь у проекта"
+                    or s.stationProject==q.projectId and s.stationProgress~=nil and (s.stationProgress>=1 and "F   Завершить проект" or "Работа  "..math.floor(s.stationProgress*100).."%")
+                    or "F   Начать проект"
+            end
+            if arenaEnabled(s) and s.stationArenaCanJoin then hud.action.Text="PvP / вход"
+            elseif arenaEnabled(s) and s.stationArenaCanLeave then hud.action.Text="PvP / выход" end
+        end
+    end
     if s.mode=="down" then hud.job.Text=system.byId.port.name.."   /   Возвращение через "..(s.recoverIn or 0).." с" end
     hud.aim.Visible=s.mode=="space" and (s.target~=nil or s.pvpTarget~=nil)
     if s.mode=="space" and s.pvp then hud.extra.Text="P  Игрок PvP  •  Z  NPC  •  H  Уход" end
@@ -1956,6 +2143,15 @@ function UI.render(cam,contacts)
         mark("sample",pos,"Образец  "..math.floor((pos-s.pos).Magnitude).." м",amber,true,cam,w,h)
         blip("sample",pos,amber)
     elseif s.mode=="space" then
+        if inOutlands(s) and not s.nav then
+            local q=s.station
+            local project=q.canProject and q.projectId and A.settlement.projects[q.projectId]
+            if project then
+                local id="stationProject:"..q.projectId
+                blip(id,project.pos,ice)
+                mark(id,project.pos,q.projectTitle.."  "..lengthText((project.pos-s.pos).Magnitude),ice,true,cam,w,h)
+            end
+        end
         local note=A.neutralNext(s.p)
         if note and note.system==system.id and not s.nav then
             local dist=(note.pos-s.pos).Magnitude

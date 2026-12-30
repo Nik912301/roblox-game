@@ -10,8 +10,8 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'assets'
-PLACE = ROOT / 'Perigee-Frontier-First-Flight.rbxlx'
-RELEASE_SHA256 = '92b773a49f59ad4e5dafe3ae6514f29e45ddb751996ea00b5c2b832efce9e651'
+PLACE = ROOT / 'Perigee-Frontier-Settlements.rbxlx'
+RELEASE_SHA256 = '870eeab32775cd68b7739e1b7404172f69c7d27b352386f94467b603a7315104'
 
 
 def require(valid, message):
@@ -101,7 +101,9 @@ def assemble():
     scripts = {name(item): item for item in doc.iter('Item')
                if item.get('class') in ('Script', 'ModuleScript', 'LocalScript')}
     files = list((ROOT / 'src').rglob('*.lua'))
-    require(len(scripts) == len(files) == 18, 'Expected 18 script slots')
+    require(len(scripts) == len(files) == 19, 'Expected 19 script slots')
+    shared, = [p for p in doc.iter('Item') if scripts['Atlas'] in list(p)]
+    require(scripts['SettlementRules'] in list(shared), 'SettlementRules must be replicated with Atlas')
     parent, = [p for p in doc.iter('Item') if scripts['Pilot'] in list(p)]
     require(all(scripts[key] in list(parent) for key in ['Fx', 'Detail']), 'Client dependencies')
     remaining = set(scripts)
@@ -123,7 +125,7 @@ def assemble():
     require(None not in ids and len(ids) == len(set(ids)), 'Invalid XML referents')
     require(doc.findtext(".//Item[@class='Workspace']/Properties/bool[@name='StreamingEnabled']") == 'false',
             'Unexpected streaming settings')
-    print(f'PASS 18 scripts, C01-C10 + D1-D6, 18 models ({parts} parts), 9 local WAVs')
+    print(f'PASS 19 scripts, C01-C10 + D1-D6, 18 models ({parts} parts), 9 local WAVs')
     return ET.tostring(doc, encoding='utf-8', short_empty_elements=False)
 
 

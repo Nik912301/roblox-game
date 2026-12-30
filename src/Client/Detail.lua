@@ -357,4 +357,78 @@ function D.pirateBase(parent,cf,name,risk)
     model.Parent=parent
     return model
 end
+-- Preview/local geometry only. The disabled settlement chart registers no
+-- new sectors, and callers must pair these district silhouettes with the
+-- authoritative 90m station obstacle before showing them during flight.
+local districtHue={logistics=rgb(255,185,91),research=rgb(143,216,231),engineering=rgb(159,222,160)}
+function D.settlementDistrict(parent,cf,key)
+    local hue=districtHue[key]
+    if not hue then return nil end
+    local model=Instance.new("Model")
+    model.Name="SettlementDistrict_"..key
+    local steel=rgb(96,119,141)
+    panel(model,cf,V(70,24,46),ink,Enum.Material.Metal)
+    for _,side in ipairs({-1,1}) do
+        panel(model,cf*C(side*33,8,0)*R(0,0,side*.26),V(16,23,43),silver,Enum.Material.DiamondPlate,"fin")
+        panel(model,cf*C(side*34,17,-20),V(10,2,12),hue,neon).Transparency=.18
+    end
+    if key=="logistics" then
+        -- Broad paired containers and short loading-frame arches.
+        for _,side in ipairs({-1,1}) do
+            for z=-1,1 do
+                local pod=cf*C(side*43,0,z*23)
+                panel(model,pod,V(23,20,19),steel,Enum.Material.CorrodedMetal)
+                panel(model,pod*C(0,5,-10),V(19,2,.8),hue,neon)
+            end
+        end
+        panel(model,cf*C(0,19,0),V(52,11,11),silver,Enum.Material.Metal)
+    elseif key=="research" then
+        -- A raised sensor barrel and three sloping observer vanes.
+        local face=cf*C(0,31,0)*R(0,0,math.pi/2)
+        panel(model,face,V(13,40,40),steel,Enum.Material.Metal,"disc")
+        panel(model,face*C(7,0,0),V(3,30,30),hue,neon,"disc").Transparency=.24
+        for i=0,2 do
+            local wing=cf*R(0,2*math.pi*i/3,0)*C(0,12,40)*R(-.38,0,0)
+            panel(model,wing,V(23,4,36),steel,Enum.Material.Glass,"fin").Transparency=.21
+            panel(model,wing*C(0,2.1,0),V(18,.7,25),hue,neon).Transparency=.30
+        end
+    elseif key=="engineering" then
+        -- Two identifiable dock gantries, deliberately not turrets or weapons.
+        for _,side in ipairs({-1,1}) do
+            panel(model,cf*C(side*43,20,0),V(12,48,29),steel,Enum.Material.DiamondPlate)
+            panel(model,cf*C(side*30,40,0),V(35,12,29),silver,Enum.Material.Metal,"fin")
+            panel(model,cf*C(side*43,28,-15),V(8,21,1),hue,neon).Transparency=.22
+        end
+        panel(model,cf*C(0,46,0),V(58,8,15),ink,Enum.Material.Metal)
+    end
+    panel(model,cf*C(0,5,-24),V(28,4,2),hue,neon)
+    model.WorldPivot=cf
+    model.Parent=parent
+    return model
+end
+function D.settlementStation(parent,cf,tier,key)
+    local hue=districtHue[key]
+    if not hue or tier~=1 and tier~=2 and tier~=3 then return nil end
+    local model=Instance.new("Model")
+    model.Name="PersonalStation_"..key.."_"..tier
+    -- Local terminal preview: physical plot ownership is never inferred from parts.
+    panel(model,cf,V(40,25,48),ink,Enum.Material.Metal)
+    for _,side in ipairs({-1,1}) do
+        panel(model,cf*C(side*24,3,0),V(9,17,51),silver,Enum.Material.DiamondPlate,"fin")
+        panel(model,cf*C(side*24,12,-8),V(2,2,29),hue,neon)
+        if tier>=2 then
+            panel(model,cf*C(side*37,-2,7),V(23,22,32),rgb(102,122,142),Enum.Material.Metal)
+            panel(model,cf*C(side*37,9,-3),V(18,2,9),hue,neon).Transparency=.13
+        end
+    end
+    if tier>=3 then
+        panel(model,cf*C(0,21,0),V(34,19,31),silver,Enum.Material.DiamondPlate)
+        panel(model,cf*C(0,38,0)*R(0,0,math.pi/2),V(5,31,31),hue,Enum.Material.Metal,"disc")
+        panel(model,cf*C(0,42,0)*R(0,0,math.pi/2),V(2,23,23),hue,neon,"disc").Transparency=.22
+    end
+    panel(model,cf*C(0,3,-25),V(24,5,1.5),hue,neon)
+    model.WorldPivot=cf
+    model.Parent=parent
+    return model
+end
 return D

@@ -13,10 +13,11 @@ local leases={}
 local function update(key,transform)
     for n=1,3 do
         local ok,result=pcall(function() return store:UpdateAsync(key,transform) end)
-        if ok then return result end
+        if ok then return result,false end
         warn("[Perigee] DataStore attempt",n)
         task.wait(n)
     end
+    return nil,true -- transport failure, unlike a successful transform cancellation
 end
 function Storage.load(player)
     if not store then return Profile.new(),"session" end
@@ -43,9 +44,10 @@ end
 local function write(lease,tx)
     local expected,nextProfile,receipt=tx.expected,tx.profile,tx.receipt
     local release,claim=tx.release,tx.claim
-    local record=update(lease.key,function(old)
+    local proposed=false
+    local record,transportFailed=update(lease.key,function(old)
         if not old then return nil end
-        if old.receipt==receipt then return old end
+        if old.receipt==receipt then proposed=true return old end
         if old.owner~=lease.owner or old.data.rev~=expected then return nil end
         local before=old.data.postal or {step=0}
         local after=nextProfile.postal
@@ -73,6 +75,11 @@ local function write(lease,tx)
             if not nextProfile.completed[id] then return nil end
         end
         if old.data.sail and not nextProfile.sail then return nil end
+        -- A purchased district is immutable; only the same profile key may own its personal plot.
+        if Profile.settlementDistrict(old.data.settlementDistrict) and old.data.settlementDistrict~=nextProfile.settlementDistrict then return nil end
+        if claim and string.sub(claim,1,11)=="settlement:" and
+            (not nextProfile.completed[claim] or not Profile.settlementDistrict(nextProfile.settlementDistrict)) then return nil end
+        proposed=true
         return {owner=release and "" or lease.owner,expires=release and 0 or os.time()+180,
             receipt=receipt,data=nextProfile}
     end)
@@ -80,13 +87,13 @@ local function write(lease,tx)
         local ok,latest=pcall(function() return store:GetAsync(lease.key) end)
         if ok then record=latest end
     end
-    return record
+    return record,transportFailed or proposed
 end
 
 local function commit(lease,p,release,claim)
     local tx={expected=p.rev,profile=Profile.read(p),receipt=Http:GenerateGUID(false),release=release,claim=claim}
     tx.profile.rev=tx.expected+1
-    local record=write(lease,tx)
+    local record,ambiguous=write(lease,tx)
     if record and record.receipt==tx.receipt then
         p.rev=tx.profile.rev
         return true
@@ -99,7 +106,7 @@ local function commit(lease,p,release,claim)
         (record.owner==lease.owner and record.data.rev==tx.expected)) then
         lease.pendingSave=tx
     end
-    return false,tx,record
+    return false,tx,record,ambiguous
 end
 
 local function reconcileSave(lease,p)
@@ -206,8 +213,14 @@ function Storage.port(player,p,cmd,index,mode,pos)
         if Storage.resolveClaim(player,p) then return "Сохранение восстановлено. Повторите действие." end
         return "Награда не подтверждена. Повторите позднее или войдите заново."
     end
+    local stationAction=cmd=="settlementBuy" or cmd=="settlementStage" or cmd=="settlementProject"
+    if A.settlement and p.system==A.settlement.system and not stationAction then return end
+    if stationAction and (not Profile.settlementAccess(p) or (cmd=="settlementProject" and mode~="space" or cmd~="settlementProject" and mode~="dock")) then return end
+    local Rules=stationAction and require(game.ReplicatedStorage.Perigee.SettlementRules)
+    local stationTarget=cmd=="settlementBuy" and 1 or index
     local pricedAt=os.time() -- one authoritative market quote for claim and execution
     local function apply(profile)
+        if cmd=="settlementProject" then return Profile.settlementProject(profile,index,mode,pos) end
         if cmd=="archive" then return Profile.archiveClaim(profile,index,mode,pos) end
         if cmd=="rare" then return Profile.encounter(profile,index,mode,pos) end
         if cmd=="find" then return Profile.find(profile,index,mode,pos,os.time()) end
@@ -216,7 +229,11 @@ function Storage.port(player,p,cmd,index,mode,pos)
         return Profile.port(profile,cmd,index,pricedAt)
     end
     local claim
-    if cmd=="archive" then
+    if stationAction then
+        local row=cmd=="settlementProject" and Rules.projects[index] or cmd~="settlementProject" and Rules.levels[stationTarget]
+        if not row then return end
+        claim=row.receipt
+    elseif cmd=="archive" then
         local row=A.archiveTrail[index]
         if not row or A.archiveAt(p,mode,pos)~=row then return end
         claim=A.archiveKey(row)
@@ -259,7 +276,12 @@ function Storage.port(player,p,cmd,index,mode,pos)
     local before=Profile.read(p)
     local candidate=Profile.read(p)
     local message=apply(candidate)
-    if cmd=="find" then
+    if stationAction then
+        -- Paid claims decrease credits; ordinary reward predicates would skip their durable commit.
+        if not message or not candidate.completed[claim] or p.completed[claim] then return message end
+        local price=cmd=="settlementProject" and 0 or Rules.levels[stationTarget].price
+        if p.credits-candidate.credits~=price or not Profile.settlementDistrict(candidate.settlementDistrict) then return "Заявка поселения отклонена" end
+    elseif cmd=="find" then
         if not message or not candidate.survey.found[A.signals[index].id] or
             (p.survey.window==candidate.survey.window and p.survey.found[A.signals[index].id]) then return message end
     elseif cmd=="faction" then
@@ -268,9 +290,13 @@ function Storage.port(player,p,cmd,index,mode,pos)
         if not message or not candidate.completed[claim] or p.completed[claim] then return message end
     elseif candidate.credits<=p.credits and candidate.chapter2.rev==p.chapter2.rev and candidate.postal.step==p.postal.step then return message end
     lease.busy=true
-    local ok,saved,tx,record=pcall(commit,lease,candidate,false,claim)
+    local ok,saved,tx,record,ambiguous=pcall(commit,lease,candidate,false,claim)
     if ok and saved then
-        if cmd=="archive" then
+        if cmd=="settlementProject" then
+            -- Project may finish in space. Preserve other live progression while the write yielded.
+            p.rev=candidate.rev
+            p.completed[claim]=true
+        elseif cmd=="archive" then
             local row=A.archiveTrail[index]
             p.rev=candidate.rev
             p.completed[A.archiveKey(row)]=true
@@ -301,11 +327,13 @@ function Storage.port(player,p,cmd,index,mode,pos)
             for k,v in pairs(candidate) do p[k]=v end
         end
     else
-        if ok and tx and not record then
-            -- Do not rerun apply() or invent a new receipt on retry.
+        local uncertain=if stationAction then ambiguous and (not record or record.owner==lease.owner and record.data.rev==tx.expected) else not record
+        if ok and tx and uncertain then
+            -- A previous-revision read can be stale after a paid commit. Retain the immutable station receipt;
+            -- a retry of the same candidate is safe even if no write happened. Never invent another debit.
             lease.pendingClaim={tx=tx,before=before}
         end
-        message="Выплата не подтверждена. Проверьте журнал после входа."
+        message=stationAction and "Заявка поселения не подтверждена. Не повторяйте до восстановления." or "Выплата не подтверждена. Проверьте журнал после входа."
     end
     lease.busy=false
     return message

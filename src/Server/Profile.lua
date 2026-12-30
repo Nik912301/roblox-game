@@ -1,6 +1,15 @@
 local A = require(game.ReplicatedStorage.Perigee.Atlas)
 local Chapter=require(game.ReplicatedStorage.Perigee.Chapter)
 local Profile = {}
+local function stationRules() return require(game.ReplicatedStorage.Perigee.SettlementRules) end
+function Profile.settlementAccess(p)
+    return A.settlement and A.settlement.enabled and p.system==A.settlement.system and A.settlementAccess(p) and stationRules().eligible(p)
+end
+function Profile.settlementDistrict(id)
+    return A.settlement and type(id)=="string" and A.settlement.districtById[id] or nil
+end
+local stationMarket={buy=true,fill=true,sellGoods=true,sell=true,mail=true,job=true,cancel=true,faction=true,record=true,report=true,ship=true,upgrade=true,special=true,specialRare=true}
+
 
 function Profile.new()
     local p={version=2,rev=0,jobId="ore",distinct={},lots={cells={},silk={}},crossed=false,mail=false,mailAt=0,collectAt=0,
@@ -83,16 +92,18 @@ function Profile.read(data)
             end
         end
     end
-    if p.seen.lab and A.systems[data.system] and (data.system~="rune" or p.seen.jade) then p.system=data.system end
+    local stationSystem=A.settlement and A.settlement.system
+    if data.system~=stationSystem and p.seen.lab and A.systems[data.system] and (data.system~="rune" or p.seen.jade) then p.system=data.system end
     p.beacons=uint(data.beacons,#A.beacons)
     p.seen.echo=p.seen.echo and p.beacons==#A.beacons
     p.sail=data.sail==true
     if p.sail then
         p.seen.lab,p.seen.jade,p.seen.echo,p.beacons=true,true,true,#A.beacons
-        if A.systems[data.system] then p.system=data.system end
+        if data.system~=stationSystem and A.systems[data.system] then p.system=data.system end
     end
     Chapter.restore(p,data.chapter2)
     Chapter.restorePost(p,data.postal)
+    if stationSystem and data.system==stationSystem and A.systems[stationSystem] and A.settlementAccess(p) and stationRules().eligible(p) then p.system=stationSystem end
     p.relic=data.relic==true
     local oldHold=({12,8,22,50,18})[p.ship]+p.level.hold*6
     -- V2 saves may predate smaller per-hull caps. Grandfather only
@@ -118,6 +129,14 @@ function Profile.read(data)
     end
     p.job=data.version==2 and (A.jobIndex[data.jobId] or 0) or uint(data.job,#A.jobs)
     if type(data.completed)=="table" then
+        -- Whitelist only bounded, permanent settlement receipts, even with the feature disabled.
+        -- Preserve an invalid order for fail-closed Rules.level; never silently grant or re-buy a tier.
+        for _,id in ipairs({"settlement:level:1","settlement:level:2","settlement:level:3","settlement:project:survey","settlement:project:terminal"}) do
+            local value=data.completed[id]
+            assert(value==nil or type(value)=="boolean","Invalid settlement receipt")
+            if value==true then p.completed[id]=true end
+        end
+        if p.completed["settlement:level:1"] and Profile.settlementDistrict(data.settlementDistrict) then p.settlementDistrict=data.settlementDistrict end
         local c=A.chronicle
         if p.chapter2.done.C10 and data.completed[c.accepted]==true then
             p.completed[c.accepted]=true
@@ -309,8 +328,34 @@ function Profile.factionClaim(p,index)
     return row.title.."  /  "..reward.."  •  "..row.faction.." +2"..(row.conflict and "  •  Дозор −2" or "")
 end
 
+-- Trusted World proves stationary position and elapsed project timer before this internal claim.
+function Profile.settlementProject(p,index,mode,pos)
+    if not Profile.settlementAccess(p) or mode~="space" or not pos or not Profile.settlementDistrict(p.settlementDistrict) then return end
+    local Rules=stationRules()
+    local row=Rules.projects[index]
+    local point=row and A.settlement.projects[row.id]
+    if not row or not point or not Rules.canProject(p,row.id) or (pos-point.pos).Magnitude>point.radius or not A.protected(A.systems[p.system],pos) then return end
+    p.completed[row.receipt]=true
+    return row.title.."  /  подтверждено"
+end
 function Profile.port(p,action,index,now)
-    if action=="faction" then
+    if action=="settlementBuy" or action=="settlementStage" then
+        if not Profile.settlementAccess(p) then return end
+        local Rules=stationRules()
+        local buying=action=="settlementBuy"
+        local target=buying and 1 or index
+        local district=buying and A.settlement.districts[index] or Profile.settlementDistrict(p.settlementDistrict)
+        if not district or (buying and p.settlementDistrict~=nil) or (not buying and target<2) then return "Участок или этап недоступен" end
+        local ready,why=Rules.canPurchase(p,target)
+        if not ready then return why=="insufficient_credits" and "Не хватает кредитов" or why=="project_required" and "Сначала завершите проект" or "Этап уже закрыт или недоступен" end
+        local row=Rules.levels[target]
+        p.credits-=row.price
+        if buying then p.settlementDistrict=district.id end
+        p.completed[row.receipt]=true
+        return row.title.."  /  −"..row.price.." кр."
+    elseif A.settlement and p.system==A.settlement.system and stationMarket[action] then
+        return "В поселении нет обычного рынка или верфи"
+    elseif action=="faction" then
         return Profile.factionClaim(p,index)
     elseif action=="mail" then
         if p.system=="rune" and not p.mail then

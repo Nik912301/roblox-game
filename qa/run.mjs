@@ -12,7 +12,7 @@ const root=dirname(here)
 if(process.argv[2]!=='--suite'){
     const suites=process.argv.includes('--offline-flight')?['server','frontier','storage','transit','routes']:['server','frontier','storage','layout','controls']
     if(process.argv.includes('--extended')&&!suites.includes('routes')) suites.push('transit','routes')
-    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Frontier-First-Flight.rbxlx'))
+    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Frontier-Settlements.rbxlx'))
     const failures=[]
     for(const name of suites){
         try {
@@ -91,8 +91,8 @@ async function check(){
         return run('Controls',math+insert(fixture('controls.lua'),'--PILOT--',read('src/Client/Pilot.client.lua')))
     }
     let modules=''
-    for(const name of ['Atlas','Chapter','DebrisField','Profile','Obstacles','Collisions','Flight','Combat','World']){
-        const dir=['Atlas','Chapter','DebrisField'].includes(name)?'Shared':'Server'
+    for(const name of ['SettlementRules','Atlas','Chapter','DebrisField','Profile','Obstacles','Collisions','Flight','Combat','World']){
+        const dir=['SettlementRules','Atlas','Chapter','DebrisField'].includes(name)?'Shared':'Server'
         modules+='modules.'+name+'=(function()\n'+read('src/'+dir+'/'+name+'.lua')+'\nend)()\n'
     }
     async function server(name,body){

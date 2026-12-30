@@ -8,10 +8,12 @@ local function rand(a,b)
     return a+(b-a)*seed/2147483647
 end
 local field={nacre={},rune={},thalas={}}
+if A.settlement.enabled then field[A.settlement.system]={} end
 local function pocket(id,center,count,span,kind,cluster)
     local system=A.systems[id]
     local row={}
-    for _,site in ipairs(system.sites) do table.insert(row,site) end
+    -- The remote portal has its own verified clear corridor; do not reseed old fields.
+    for _,site in ipairs(system.sites) do if not site.settlement then table.insert(row,site) end end
     if id=="nacre" then
         table.insert(row,A.byId.beltOuter)
         table.insert(row,A.byId.gasOuter)

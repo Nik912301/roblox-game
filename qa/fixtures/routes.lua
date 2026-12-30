@@ -1,5 +1,6 @@
 local A,World,Profile=modules.Atlas,modules.World,modules.Profile
 local count,bad,longest=0,0,0
+local legacyRoutes,gateRoutes,settlementRoutes=0,0,0
 local impacts={}
 local errors,covered={},0
 local outliers={}
@@ -14,6 +15,21 @@ for id,system in pairs(A.systems) do
                 local p=Profile.new()
                 p.system=id
                 if fast then p.ship=2 p.level.speed=4 p.sail=true end
+                -- Only the new Nacre gate legs require a pilot who can actually
+                -- reach the expansion. Retain the original hull/boost settings
+                -- and 1300-step limit for every leg, including legacy routes.
+                local newGateLeg=a.settlement or b.settlement
+                if newGateLeg then
+                    p.sail=true
+                    p.seen.lab,p.seen.jade=true,true
+                    p.chapter2.done.C03=true
+                    assert(A.settlementAccess(p),"new gate test must use eligible pilot")
+                    gateRoutes+=1
+                elseif A.settlement and id==A.settlement.system then
+                    settlementRoutes+=1
+                else
+                    legacyRoutes+=1
+                end
                 local net=World.new(id)
                 local s=net:add(21,"qa",p,"test")
                 net:command(s,"launch")
@@ -64,7 +80,12 @@ for id,system in pairs(A.systems) do
 end
 assert(#impacts==0,table.concat(impacts,"\n"))
 assert(bad==0,("%d of %d routes failed"):format(bad,count))
-assert(count==248)
+assert(legacyRoutes==248,"legacy route matrix changed")
+local enabled=A.settlement and A.settlement.enabled
+local expectedGate=enabled and 48 or 0
+local expectedSettlement=enabled and (A.settlement.arena.enabled and 120 or 80) or 0
+assert(gateRoutes==expectedGate and settlementRoutes==expectedSettlement,"new route matrix changed")
+assert(count==248+expectedGate+expectedSettlement)
 table.sort(errors)
 assert(covered>=220 and errors[math.ceil(#errors*.9)]<2,"ETA coverage or accuracy regressed")
 for route,worst in pairs(outliers) do print(("ETA deviation: %s %.1f"):format(route,worst)) end

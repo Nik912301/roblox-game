@@ -309,10 +309,25 @@ do
 end
 do
     local total=0
+    for _,id in ipairs({"nacre","thalas","rune"}) do
+        assert(A.systems[id] and field[id] and #field[id]>0,"missing legacy field "..id)
+    end
+    if A.settlement.enabled then
+        local id=A.settlement.system
+        assert(A.systems[id] and type(field[id])=="table" and next(field[id])==nil,
+            "settlement sector must have an explicit empty debris field")
+    else
+        assert(field[A.settlement.system]==nil)
+    end
     for id,group in pairs(field) do
+        if id==A.settlement.system then
+            assert(A.settlement.enabled and next(group)==nil)
+            continue
+        end
         assert(#group>0)
         total+=#group
         local sites=A.systems[id].sites
+        local gateMargins={}
         for _,rock in ipairs(group) do
             for i,a in ipairs(sites) do
                 for j=1,i-1 do
@@ -320,12 +335,33 @@ do
                     local d=rock.pos-a.pos
                     local axis=b.pos-a.pos
                     local t=math.clamp(d:Dot(axis)/axis:Dot(axis),0,1)
-                    assert((d-axis*t).Magnitude>350+rock.size*.7)
+                    if a.settlement or b.settlement then
+                        -- DebrisField preserves the old seed. Report the new chord separately.
+                        local other=a.settlement and b or a
+                        assert(id=="nacre" and (a.settlement and a or b).id=="settlementGate")
+                        local margin=(d-axis*t).Magnitude-rock.size*.7
+                        gateMargins[other.id]=math.min(gateMargins[other.id] or math.huge,margin)
+                    else
+                        assert((d-axis*t).Magnitude>350+rock.size*.7)
+                    end
                 end
             end
         end
+        if id=="nacre" and A.settlement.enabled then
+            local checked=0
+            for _,site in ipairs(sites) do
+                if site.settlement then continue end
+                local margin=assert(gateMargins[site.id])
+                print(("Nacre settlementGate <-> %s minimum debris margin %.6f"):format(site.id,margin))
+                assert(margin>0,"new gate chord crosses debris at "..site.id)
+                checked+=1
+            end
+            assert(checked==8)
+        else
+            assert(next(gateMargins)==nil)
+        end
     end
-    print(("PASS %d rocks and wreck fragments, protected lanes in 3 systems"):format(total))
+    print(("PASS %d rocks and wreck fragments, protected legacy lanes in 3 systems"):format(total))
 end
 
 -- Pirate groups are additional to story contacts, never a new mandatory quest.

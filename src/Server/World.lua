@@ -50,6 +50,7 @@ end
 function World:dock(s)
     s.speedRelay=nil
     s.archiveScan=nil
+    s.stationArenaOptIn,s.stationScan=nil,nil
     if s.mode=="down" then s.rare=nil end
     Flight.reset(s)
     local q=A.repairQuote(s.stats,s.hp,s.armor,s.p.credits)
@@ -82,7 +83,11 @@ function World:input(s,u)
 end
 
 local function jump(w,s,gate)
-    if not s.p.seen.lab then w:note(s,"Сначала изучите Линзу  /  M → Линза → F") return end
+    local cfg=A.settlement
+    local entry=cfg and cfg.enabled and w.system.id=="nacre" and gate==cfg.entry
+    local exit=cfg and w.system.id==cfg.system and gate.id==cfg.returnGate
+    if entry and not A.settlementAccess(s.p) then return end
+    if not exit and not s.p.seen.lab then w:note(s,"Сначала изучите Линзу  /  M → Линза → F") return end
     if gate.key and not s.p.seen[gate.key] then
         w:note(s,"Нужны координаты Кромки  /  J к Нефриту → F")
         return
@@ -101,6 +106,7 @@ local function jump(w,s,gate)
     s.salvagePending=nil
     s.p.crossed=true
     s.nextJump=dest.time+3
+    if entry or exit then s.stationArenaOptIn,s.stationScan=nil,nil; s.grace=dest.time+6 end
     s.vel,s.dir=Vector3.zero,-arrival.pos.Unit
     s.pos=arrival.pos+s.dir*arrival.stop
     s.nav,s.bank,s.input=nil,0,{}
@@ -128,6 +134,7 @@ end
 
 account=function(s,cmd,arg)
     if not s.port then
+        if cmd=="settlementProject" then return Profile.settlementProject(s.p,arg,s.mode,s.pos) end
         if cmd=="archive" then return Profile.archiveClaim(s.p,arg,s.mode,s.pos) end
         if cmd=="rare" then return Profile.encounter(s.p,arg,s.mode,s.pos) end
         if cmd=="find" then return Profile.find(s.p,arg,s.mode,s.pos,os.time()) end
@@ -357,6 +364,53 @@ local function civilContact(w,s)
     return contact
 end
 
+local function stationEnterReady(w,s)
+    local cfg=A.settlement
+    return cfg and cfg.enabled and w.system.id=="nacre" and w.system.byId[cfg.entry.id]==cfg.entry
+        and s.world==w and w.players[s.id]==s and s.p.system==w.system.id and s.mode=="space" and s.hp>0
+        and not s.nav and s.vel.Magnitude<=A.surveySpeed and (s.pos-cfg.entry.pos).Magnitude<=cfg.entry.radius
+        and A.settlementAccess(s.p) and w.time>=s.nextJump
+end
+local function stationArenaReady(w,s)
+    local cfg=A.settlement
+    return cfg and cfg.enabled and cfg.arena.enabled and w.system.id==cfg.system and Profile.settlementAccess(s.p)
+        and s.world==w and w.players[s.id]==s and s.hp>0 and (s.mode=="dock" or (s.mode=="space" and not s.nav
+            and s.vel.Magnitude<=A.surveySpeed and (s.pos-cfg.arena.staging).Magnitude<=cfg.arena.stagingR and A.protected(w.system,s.pos)))
+end
+local function stationProject(w,s)
+    if not Profile.settlementAccess(s.p) or not Profile.settlementDistrict(s.p.settlementDistrict) or s.world~=w or w.players[s.id]~=s or s.hp<=0 or s.mode~="space" then return end
+    local Rules=require(game.ReplicatedStorage.Perigee.SettlementRules)
+    local row,ready=Rules.project(s.p)
+    local point=row and A.settlement.projects[row.id]
+    if ready and point and (s.pos-point.pos).Magnitude<=point.radius and A.protected(w.system,s.pos) then
+        return row,not s.nav and s.vel.Magnitude<=A.surveySpeed
+    end
+end
+local function stationInteract(w,s)
+    local cfg=A.settlement
+    if not cfg or not cfg.enabled or w.system.id~=cfg.system then return false end
+    local row,ready=stationProject(w,s)
+    if row then
+        if not ready then s.stationScan=nil; w:note(s,"X   остановитесь у отметки проекта") return true end
+        if row.seconds>0 and (not s.stationScan or s.stationScan.id~=row.id) then
+            s.stationScan={id=row.id,started=w.time}
+            w:note(s,row.title.."  /  удерживайте позицию "..row.seconds.." с")
+            return true
+        end
+        if row.seconds>0 and w.time-s.stationScan.started<row.seconds then return true end
+        s.stationScan=nil
+        local msg=account(s,"settlementProject",row.level)
+        if msg and w.players[s.id]==s and s.world==w then w:note(s,msg) end
+        return true
+    end
+    local site=A.near(s.pos,w.system)
+    if site==w.system.byId.port then w:dock(s)
+    elseif site and site.id==cfg.returnGate then jump(w,s,site)
+    elseif site and site.arena then w:note(s,"Арена PvP  /  явное подтверждение участия")
+    elseif site then w:note(s,site.name.."  /  личный участок через терминал узла")
+    else w:note(s,"Нет активного проекта рядом  /  M карта") end
+    return true
+end
 function World:interact(s)
     local p=s.p
     if s.mode=="surface" then
@@ -371,6 +425,7 @@ function World:interact(s)
         self:note(s,"Во льду записан голос наставницы  /  H на орбиту")
         return
     end
+    if stationInteract(self,s) then return end
     if eliteInteract(self,s) then return end
     if archiveInteract(self,s) then return end
     if rareInteract(self,s) then return end
@@ -391,6 +446,8 @@ function World:interact(s)
     end
     local id=site.id
     if id=="port" then self:dock(s)
+    elseif A.settlement and site==A.settlement.entry then
+        self:note(s,stationEnterReady(self,s) and "Дальний шлюз  /  подтвердите переход в интерфейсе" or "Дальний шлюз  /  остановитесь и завершите допуск")
     elseif site.to then jump(self,s,site)
     elseif id=="amber" then
         Flight.land(s)
@@ -440,7 +497,29 @@ function World:command(s,cmd,arg)
     -- module purchases and all other commands retain the original limit.
     local limit=cmd=="repair" and 10000 or cmd=="sellGoods" and A.saleArgumentMax or (cmd=="buy" or cmd=="fill") and A.marketArgumentMax or 128
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg<1 or arg>limit then arg=0 end
-    if cmd=="find" or cmd=="rare" or cmd=="archive" then return end -- internal claims, never accept a remote index
+    if cmd=="find" or cmd=="rare" or cmd=="archive" or cmd=="settlementProject" then return end -- internal claims, never accept a remote index
+    if cmd=="settlementEnter" then
+        if arg==1 and stationEnterReady(self,s) then jump(self,s,A.settlement.entry) end
+        return
+    elseif cmd=="settlementArena" then
+        if (arg==1 or arg==2) and stationArenaReady(self,s) then
+            s.stationArenaOptIn=arg==1 and true or nil
+            s.pvpTarget=nil
+            self:note(s,arg==1 and "Участие в арене подтверждено" or "Участие в арене прекращено")
+        end
+        return
+    elseif cmd=="settlementBuy" or cmd=="settlementStage" then
+        if s.mode~="dock" or s.hp<=0 or s.world~=self or self.players[s.id]~=s or not Profile.settlementAccess(s.p) then return end
+        local msg=account(s,cmd,arg)
+        if msg and self.players[s.id]==s and s.world==self and s.mode=="dock" then self:note(s,msg) end
+        return
+    end
+    -- Keep the new harbour out of the legacy three-market/quest assumptions.
+    if A.settlement and self.system.id==A.settlement.system then
+        if s.mode=="dock" then
+            if cmd~="launch" and cmd~="repair" then return end
+        elseif cmd~="use" and cmd~="home" and cmd~="nav" and cmd~="pvp" and cmd~="power" and cmd~="target" and cmd~="track" and cmd~="rocket" then return end
+    end
     if cmd=="faction" and s.mode~="dock" then return end
     if cmd=="waypoint" then
         local site=self.system.sites[arg]
@@ -724,6 +803,10 @@ end
 function World:step(dt)
     self.time+=dt
     for _,s in pairs(self.players) do
+        if s.stationScan then
+            local row,ready=stationProject(self,s)
+            if not row or not ready or row.id~=s.stationScan.id then s.stationScan=nil end
+        end
         if s.neutralScan and not validNeutralScan(self,s,A.neutralAt(s.p,s.mode,s.pos)) then s.neutralScan=nil end
         salvageConfirmed(self,s)
         if s.speedRelay and not speedRelayActive(self,s) then
@@ -733,6 +816,7 @@ function World:step(dt)
         if s.mode~="space" then s.pvpTarget=nil end
         if s.mode=="down" then
             s.rare,s.archiveScan,s.neutralScan=nil,nil,nil
+            s.stationArenaOptIn,s.stationScan=nil,nil
             if self.time>=s.recover then self:dock(s) end
         elseif s.mode~="dock" then
             s.rescuedOre=s.p.ore
@@ -860,7 +944,8 @@ function World:contacts()
     for id,s in pairs(self.players) do
         if s.mode=="space" or s.mode=="surface" then
             table.insert(list,{id="p"..id,name=s.name,pos=s.pos,dir=s.dir,ship=s.p.ship,fit=A.loadout(s.p),mode=s.mode,
-                pvp=s.mode=="space" and A.pvpSector(self.system,s.pos)~=nil,state="Игрок",
+                pvp=s.mode=="space" and A.pvpSector(self.system,s.pos)~=nil and
+                    (not A.settlement or self.system.id~=A.settlement.system or s.stationArenaOptIn==true),state="Игрок",
                 hp=s.hp,armor=s.armor,shield=s.shield})
         end
     end
@@ -926,6 +1011,35 @@ function World:snapshot(s)
     end
     if speedRelayActive(self,s) then
         snap.speedRelayLeft=math.max(0,A.speedRelay.seconds-(self.time-s.speedRelay.started))
+    end
+    local cfg=A.settlement
+    if cfg and cfg.enabled then
+        local Rules=require(game.ReplicatedStorage.Perigee.SettlementRules)
+        snap.station=Rules.snapshot(s.p)
+        snap.station.district=s.p.settlementDistrict
+        if snap.station.level and snap.station.level>0 and not Profile.settlementDistrict(s.p.settlementDistrict) then
+            snap.station.valid,snap.station.canPurchase,snap.station.canProject=false,false,false
+            snap.station.purchaseReason,snap.station.projectReason="invalid_progress","invalid_progress"
+        end
+        local pending=s.saving==true or s.claimPending and s.claimPending()
+        snap.stationPending=pending==true
+        if pending then
+            snap.station.canPurchase,snap.station.canProject=false,false
+            snap.station.purchaseReason,snap.station.projectReason="pending","pending"
+        end
+        snap.stationAvailable=A.settlementAccess(s.p)==true
+        snap.stationPortal=self.system.id=="nacre" and s.mode=="space" and (s.pos-cfg.entry.pos).Magnitude<=cfg.entry.radius
+        snap.stationEnterReady=not snap.stationPending and stationEnterReady(self,s)==true
+        snap.stationArenaOptIn=s.stationArenaOptIn==true
+        snap.stationArenaCanJoin=not snap.stationPending and stationArenaReady(self,s)==true and not snap.stationArenaOptIn
+        snap.stationArenaCanLeave=not snap.stationPending and stationArenaReady(self,s)==true and snap.stationArenaOptIn
+        if s.stationScan then
+            local row,ready=stationProject(self,s)
+            if row and ready and row.id==s.stationScan.id and row.seconds>0 then
+                snap.stationProject=row.id
+                snap.stationProgress=math.clamp((self.time-s.stationScan.started)/row.seconds,0,1)
+            end
+        end
     end
     snap.fit=A.loadout(s.p)
     snap.now=os.time()

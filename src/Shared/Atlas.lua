@@ -78,6 +78,68 @@ for key,system in pairs(Atlas.systems) do
         system.byId[place.id].landmark=place
     end
 end
+-- Settlement expansion is intentionally excluded from the three live systems
+-- until the authoritative entrance, ownership and UI contracts are integrated.
+-- All provisional coordinates below are already in metres (not multiplied by spacing).
+local settlement={
+    enabled=true,id="outlands",system="outlands",galaxy="frontier",returnGate="gate",
+    entry={id="settlementGate",index=9,name="Дальний шлюз",tag="Верфи",pos=V(0,1100,12300),radius=240,stop=140,to="outlands",settlement=true,
+        desc="Внешние Верфи  •  после экспедиции и поручения C03"},
+    arena={enabled=true,id="outlandsArena",name="Испытательный полигон",pos=V(0,0,6500),r=1400,buffer=600,staging=V(0,0,4500),stagingR=170}
+}
+settlement.arena.stagingSite={id="arenaStaging",index=6,name="Вход на полигон",tag="PvP",pos=settlement.arena.staging,radius=settlement.arena.stagingR,stop=130,arena=true,
+    desc="Добровольный вход  •  отдельная зона"}
+settlement.districts={
+    {id="logistics",name="Грузовой причал",tag="Район",pos=V(2600,0,450),radius=240,stop=180,collisionRadius=90,
+        model="logistics",desc="Район снабжения  •  служебные комплекты"},
+    {id="research",name="Архив наблюдений",tag="Район",pos=V(-2600,250,450),radius=240,stop=180,collisionRadius=90,
+        model="research",desc="Район наблюдений  •  образцы и архив"},
+    {id="engineering",name="Ремонтные доки",tag="Район",pos=V(0,500,2800),radius=240,stop=180,collisionRadius=90,
+        model="engineering",desc="Инженерный район  •  чертежи и мастерские"},
+}
+local region={id="outlands",galaxy="frontier",name="Внешние Верфи",edge=10000,safe=10000,peaceful=true,marketClosed=true,
+    sun=V(-17000,6000,22000),market={ore={0,0},cells={0,0},silk={0,0}},
+    sites={
+        {id="port",name="Сборочный узел",tag="Станция",pos=Vector3.zero,radius=175,stop=130,desc="Общественные доки  •  личная станция"},
+        {id="gate",name="Обратный шлюз",tag="Шлюз",pos=V(0,0,-2500),radius=240,stop=140,to="nacre",arrival="settlementGate",
+            desc="Возврат в Накре"},
+    }
+}
+settlement.region=region
+settlement.districtById={}
+for _,row in ipairs(settlement.districts) do
+    row.surveyPos=row.pos+V(0,0,330)
+    row.terminalPos=row.pos+V(0,0,-330)
+    row.previewPos=row.pos+V(0,390,0) -- local projection, never a site or property slot
+    settlement.districtById[row.id]=row
+    table.insert(region.sites,row)
+end
+settlement.projects={
+    survey={site="research",pos=settlement.districtById.research.surveyPos,radius=170,seconds=0},
+    terminal={site="engineering",pos=settlement.districtById.engineering.terminalPos,radius=170,seconds=8},
+}
+Atlas.settlement=settlement
+function Atlas.settlementEligible(p)
+    return p and p.sail==true and p.seen and p.seen.lab==true and p.seen.jade==true
+        and p.chapter2 and p.chapter2.done and p.chapter2.done.C03==true or false
+end
+function Atlas.settlementAccess(p)
+    return settlement.enabled and Atlas.settlementEligible(p)
+end
+if settlement.enabled then
+    -- Registration is deliberately after the old scale loop: no old positions,
+    -- indices, galaxy itineraries or survey totals are rewritten.
+    Atlas.galaxies.frontier={name="Дальний рубеж",systems={settlement.system}}
+    Atlas.guides[settlement.system]={intro="Гражданские районы восстановленных верфей.",places={}}
+    region.byId={}
+    if settlement.arena.enabled then table.insert(region.sites,settlement.arena.stagingSite) end
+    for i,site in ipairs(region.sites) do site.index=i;region.byId[site.id]=site end
+    Atlas.systems[settlement.system]=region
+    local nacre=Atlas.systems.nacre
+    assert(#nacre.sites+1==settlement.entry.index)
+    table.insert(nacre.sites,settlement.entry)
+    nacre.byId[settlement.entry.id]=settlement.entry
+end
 function Atlas.surveyProgress(p,region)
     local count,total=0,0
     for _,id in ipairs(Atlas.guideOrder) do
@@ -642,6 +704,13 @@ function Atlas.clearLane(pos,x,y)
 end
 function Atlas.portSafe(sys) return sys.peaceful and 700 or sys.safe end
 function Atlas.safeLane(sys,pos)
+    if settlement.enabled then
+        if sys.id==settlement.system then
+            return not settlement.arena.enabled or (pos-settlement.arena.pos).Magnitude>settlement.arena.r
+        elseif sys.id=="nacre" and Atlas.clearLane(pos,sys.byId.port.pos,settlement.entry.pos) then
+            return true
+        end
+    end
     if pos.Magnitude<=Atlas.portSafe(sys) then return true end
     local h=sys.byId
     if sys.peaceful then
@@ -663,6 +732,9 @@ function Atlas.safeLane(sys,pos)
     return false
 end
 function Atlas.protected(sys,pos)
+    if settlement.enabled and sys.id==settlement.system then
+        return not settlement.arena.enabled or (pos-settlement.arena.pos).Magnitude>settlement.arena.r
+    end
     if Atlas.safeLane(sys,pos) then return true end
     if not sys.peaceful then return false end
     -- Regions described as peaceful still have optional, well-marked pockets.
@@ -674,6 +746,10 @@ end
 
 -- Player combat is deliberately limited to the two announced Rune pockets.
 function Atlas.pvpSector(sys,pos)
+    if settlement.enabled and settlement.arena.enabled and sys.id==settlement.system then
+        if (pos-settlement.arena.pos).Magnitude<=settlement.arena.r then return settlement.arena end
+        return nil
+    end
     if sys.id~="rune" or Atlas.protected(sys,pos) then return nil end
     local zone=Atlas.pirateAt(sys,pos)
     if zone and (zone.id=="runeWatch" or zone.id=="runeDen") then return zone end
@@ -684,6 +760,7 @@ Atlas.pvpReach=520 -- abstract gameplay interaction distance, not projectile phy
 function Atlas.sharedWaypoint(p,sys,site)
     if not site or p.system~=sys.id or not site.index or sys.sites[site.index]~=site
         or site.id=="rift" or site.id=="wreck" then return false end
+    if site.settlement and not Atlas.settlementAccess(p) then return false end
     if site.to and (not p.seen.lab or (site.key and not p.seen[site.key])) then return false end
     if site.landmark and not (p.visits and p.visits[site.id]) then return false end
     if Atlas.discoveries[site.id] and not p.seen[site.id] then return false end

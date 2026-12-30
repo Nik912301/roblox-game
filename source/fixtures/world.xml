@@ -30624,7 +30624,7 @@ gcLgc4RKxr21zq2UlJSM</BinaryString>
 					<UniqueId name="UniqueId">42706a721806d0810b42e50500000505</UniqueId>
 				</Properties>
 			</Item>
-		<Item class="ModuleScript" referent="RBXPerigeeDebrisField"><Properties><string name="Name">DebrisField</string><ProtectedString name="Source"></ProtectedString></Properties></Item><Item class="Folder" referent="RBXCivilModels"><Properties><string name="Name">CivilModels</string></Properties></Item><Item class="ModuleScript" referent="RBXPerigeeChapter"><Properties><string name="Name">Chapter</string><ProtectedString name="Source"></ProtectedString></Properties></Item></Item>
+		<Item class="ModuleScript" referent="RBXPerigeeDebrisField"><Properties><string name="Name">DebrisField</string><ProtectedString name="Source"></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBXPerigeeSettlementRules"><Properties><string name="Name">SettlementRules</string><ProtectedString name="Source"></ProtectedString></Properties></Item><Item class="Folder" referent="RBXCivilModels"><Properties><string name="Name">CivilModels</string></Properties></Item><Item class="ModuleScript" referent="RBXPerigeeChapter"><Properties><string name="Name">Chapter</string><ProtectedString name="Source"></ProtectedString></Properties></Item></Item>
 	</Item>
 	<Item class="ServerScriptService" referent="RBX295">
 		<Properties>

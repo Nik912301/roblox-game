@@ -201,6 +201,8 @@ function Combat.pvpPair(w,a,b)
     if not b or a==b or w.players[a.id]~=a or w.players[b.id]~=b or a.world~=w or b.world~=w
         or a.mode~="space" or b.mode~="space" or a.hp<=0 or b.hp<=0
         or w.bossOwner==a or w.bossOwner==b or w.time<(a.grace or 0) or w.time<(b.grace or 0) then return false end
+    local cfg=A.settlement
+    if cfg and w.system.id==cfg.system and (not cfg.enabled or not cfg.arena.enabled or not a.stationArenaOptIn or not b.stationArenaOptIn) then return false end
     local zone=A.pvpSector(w.system,a.pos)
     return zone~=nil and A.pvpSector(w.system,b.pos)==zone
 end

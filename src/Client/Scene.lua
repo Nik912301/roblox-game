@@ -496,7 +496,7 @@ local function sector(sys)
     local folder=Instance.new("Folder")
     folder.Name=sys.id
     space=folder
-    for i,rock in ipairs(rocks[sys.id]) do
+    for i,rock in ipairs(rocks[sys.id] or {}) do
         -- New remote formations must not perturb the old planets, outposts
         -- or later sector compositions that share the scene RNG.
         local original=rng
@@ -529,6 +529,11 @@ local function sector(sys)
         tradeSector(sys)
     elseif sys.id=="rune" then
         rimSector(sys)
+    elseif A.settlement and A.settlement.enabled and sys.id==A.settlement.system then
+        -- Public, charted districts. The server owns every collision envelope.
+        for _,row in ipairs(A.settlement.districts) do
+            Detail.settlementDistrict(space,C(row.pos),row.model)
+        end
     else
         planet(sys.byId.ice,rgb(45,118,184),rgb(97,219,255))
         planet(sys.byId.gas,rgb(195,83,56),rgb(255,171,103))
@@ -655,11 +660,67 @@ function Scene.setLocation(id,active)
     sceneId,sceneSurface=id,active
 end
 
+-- An own-station projection is a local visual, never a shared physical plot.
+-- Only the authoritative snapshot can select one; no claim or target is created.
+local stationProjection,stationProjectionKey
+local function updateStationProjection(p,mode,station)
+    local cfg=A.settlement
+    local level=station and station.level
+    local row=cfg and cfg.districtById and station and cfg.districtById[station.district]
+    local docked=mode=="dock"
+    local valid=cfg and cfg.enabled and p.system==cfg.system and row and row.previewPos
+        and (docked or mode=="space") and (level==1 or level==2 or level==3)
+    local parent=valid and (docked and workspace or sectors[cfg.system]) or nil
+    local key=parent and (mode..":"..row.id..":"..level) or nil
+    if key==stationProjectionKey then return end
+    if stationProjection then stationProjection:Destroy();stationProjection=nil end
+    stationProjectionKey=key
+    if not parent then return end
+    -- Dock: miniature in the existing camera's clear, upper-right volume.
+    -- Space: world chart's reserved *visual* anchor, clear of route/colliders.
+    local scale=docked and .105 or 1
+    local origin=docked and C(14,5,15)*R(0,-.55,0) or C(row.previewPos)
+    local model=Detail.settlementStation(nil,origin,level,row.model)
+    if not model then stationProjectionKey=nil;return end
+    if scale~=1 then model:ScaleTo(scale) end
+    local anchor
+    for _,part in ipairs(model:GetChildren()) do
+        if part:IsA("BasePart") then
+            part.LocalTransparencyModifier=.30
+            anchor=anchor or part
+        end
+    end
+    if anchor then
+        local sign=Instance.new("BillboardGui")
+        sign.Name="OwnStationProjection"
+        sign.Size=UDim2.fromOffset(168,24)
+        sign.StudsOffsetWorldSpace=V(0,scale*48,0)
+        sign.MaxDistance=docked and 80 or 1400
+        sign.AlwaysOnTop=false
+        sign.LightInfluence=0
+        sign.Parent=anchor
+        local caption=Instance.new("TextLabel")
+        caption.Size=UDim2.fromScale(1,1)
+        caption.BackgroundTransparency=.24
+        caption.BackgroundColor3=dark
+        caption.BorderSizePixel=0
+        caption.TextColor3=rgb(204,222,230)
+        caption.TextStrokeTransparency=.55
+        caption.Font=Enum.Font.GothamMedium
+        caption.TextSize=12
+        caption.Text="ПРОЕКЦИЯ  •  L"..level
+        caption.Parent=sign
+    end
+    model.Parent=parent
+    stationProjection=model
+end
+
 local personal=Instance.new("Folder")
 personal.Name="Ward7"
 local lastPattern,folder
-function Scene.ward(p,mode,now,pos)
+function Scene.ward(p,mode,now,pos,station)
     chronicleAccent(p,mode,pos)
+    updateStationProjection(p,mode,station)
     if anomaly then
         local parent=A.available(A.signals[4],now) and sectors.nacre or nil
         if anomaly.Parent~=parent then anomaly.Parent=parent end

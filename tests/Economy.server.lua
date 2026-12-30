@@ -2,6 +2,56 @@ local A=require(game.ReplicatedStorage.Perigee.Atlas)
 local Profile=require(script.Parent.Profile)
 local World=require(script.Parent.World)
 local function run()
+    -- Trading is defined only for the three markets. Do not feed a
+    -- marketClosed region to the price helpers or skip an original market.
+    local markets={nacre=true,thalas=true,rune=true}
+    for id in pairs(markets) do
+        assert(A.systems[id] and not A.systems[id].marketClosed,"missing market "..id)
+    end
+    for id in pairs(A.systems) do
+        assert(markets[id] or (A.settlement.enabled and id==A.settlement.system),"unclassified market "..id)
+    end
+    if A.settlement.enabled then
+        local id=A.settlement.system
+        local region=assert(A.systems[id])
+        assert(region.marketClosed and region.byId.port,"new port must not trade")
+        for _,good in ipairs(A.goods) do
+            local prices=region.market[good.key]
+            assert(prices[1]==0 and prices[2]==0,"no local buy/sell price")
+        end
+        local attempts=0
+        for _,rep in ipairs({0,8}) do
+            for hull=1,#A.ships do
+                local q=Profile.new()
+                q.sail,q.seen.lab,q.seen.jade,q.seen.echo,q.beacons=true,true,true,true,#A.beacons
+                q.chapter2.done={C01=true,C02=true,C03=true}
+                q.ship,q.owned[tostring(hull)],q.rep["Артель"]=hull,true,rep
+                q.credits,q.ore,q.cells,q.silk=30000,1,1,1
+                local buy=A.marketQuote(q,2,0)
+                local sale=A.saleArgument(q,3,0)
+                q.system=id
+                assert(A.settlementAccess(q))
+                local w=World.new(id)
+                local pilot=w:add(15,"MarketCheck",q,"test")
+                assert(pilot.mode=="dock" and q.system==id)
+                pilot.port=function() error("closed port dispatched an account action") end
+                for _,input in ipairs({{"buy",2},{"fill",3},{"sellGoods",2},{"sell",1},
+                    {"buy",buy},{"fill",buy},{"sellGoods",sale}}) do
+                    local seq=pilot.seq
+                    w:command(pilot,input[1],input[2])
+                    assert(pilot.seq==seq,"closed port did not ignore market command")
+                    local reason=Profile.port(q,input[1],input[2],0)
+                    assert(reason=="В поселении нет обычного рынка или верфи","closed market profile guard")
+                    assert(q.credits==30000 and q.ore==1 and q.cells==1 and q.silk==1)
+                    attempts+=1
+                end
+            end
+        end
+        assert(attempts==70)
+        print("[Economy] PASS closed Outlands market: 5 hulls, 2 reputations, 70 raw and stale quote checks")
+    else
+        assert(A.systems[A.settlement.system]==nil)
+    end
     local p=Profile.new()
     local function port(cmd,n) Profile.port(p,cmd,n) end
     local function enter(id) p.system,p.crossed=id,true end
@@ -32,7 +82,7 @@ local function run()
             local q=Profile.new()
             q.ship,q.owned[tostring(id)],q.rep["Артель"]=id,true,rep
             assert(A.freightDiscount(q)==(id==4 and (rep==8 and 10 or 5) or 0))
-            for system in pairs(A.systems) do
+            for system in pairs(markets) do
                 q.system=system
                 for _,good in ipairs(A.goods) do
                     local buy,sell=A.prices(q,good.key)
@@ -71,7 +121,7 @@ local function run()
         q.seen.lab,q.seen.jade,q.rep["Артель"],q.credits=true,true,8,5000
         return q
     end
-    for id in pairs(A.systems) do
+    for id in pairs(markets) do
         for _,good in ipairs(A.goods) do
             local minBuy,maxSell,states=math.huge,0,{}
             for i=0,5 do

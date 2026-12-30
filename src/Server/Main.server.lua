@@ -36,6 +36,7 @@ local function join(player)
     pending[player]=nil
     local s=worlds[p.system]:add(player.UserId,player.DisplayName,p,storage)
     s.port=function(cmd,index) return Storage.port(player,p,cmd,index,s.mode,s.pos) end
+    s.claimPending=function() return Storage.claimPending(player) end
     clients[player]={pilot=s,budget=30}
     print("[Perigee] Pilot ready",storage)
 end

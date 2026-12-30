@@ -299,7 +299,7 @@ local function apply(state,list,effects)
     M.damage(shipDamage,snap.hp,shipMax)
     M.damageVisible(shipDamage,mode=="space" or mode=="surface")
     sync(mode=="dock" and {} or contacts)
-    Scene.ward(snap.p,mode,snap.now,snap.pos)
+    Scene.ward(snap.p,mode,snap.now,snap.pos,snap.station)
     Scene.effects(effects,snap.pos)
     UI.update(snap)
 end
