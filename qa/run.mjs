@@ -12,7 +12,7 @@ const root=dirname(here)
 if(process.argv[2]!=='--suite'){
     const suites=process.argv.includes('--offline-flight')?['server','frontier','storage','transit','routes']:['server','frontier','storage','layout','controls']
     if(process.argv.includes('--extended')&&!suites.includes('routes')) suites.push('transit','routes')
-    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Frontier-Depth.rbxlx'))
+    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Frontier-Polish.rbxlx'))
     const failures=[]
     for(const name of suites){
         try {
@@ -98,7 +98,7 @@ async function check(){
     async function server(name,body){
         // Reproducible phase zero for the pace scenario; all production
         // code still uses the same server-side os.time() entry point.
-        const clock=name==='EconomyPace'?"local os=table.clone(os)\nos.time=function() return 3600 end\n":""
+        const clock=(name==='EconomyPace'||name==='DangerProgression')?"local os=table.clone(os)\nos.time=function() return 3600 end\n":""
         await run(name,insert(shim,'--MODULES--',clock+modules+'do\n'+body+'\nend'))
     }
     if(suite==='transit'){
@@ -109,6 +109,7 @@ async function check(){
         await server('FlightQA',read('tests/FlightQA.server.lua'))
         return server('All routes',fixture('routes.lua'))
     }
+    if(suite==='danger-progression') return server('DangerProgression',read('tests/DangerProgression.server.lua'))
     if(suite==='frontier') return server('Frontier',read('tests/Frontier.server.lua'))
     if(suite==='storage') return server('Storage',insert(fixture('storage.lua'),'--STORAGE--',read('src/Server/Storage.lua')))
     if(suite==='compile'){compile();return}

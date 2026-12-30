@@ -169,3 +169,11 @@ Economy PASS 21 starter loops, migration, market rates, all phases, quotes, invo
 Layout 135 scenarios, 11828 views, 123286 bounds PASS; actual bulk price and affordance fixture.
 Backdrop PASS 277 existing parts, 89 existing images, 1333 RNG calls/state exact and lighting unchanged, three different cloud arrangements with equal original radii, 23 low-glow-free stars at 20.5–22.5km beyond 16.5km edge, no same-region/per-frame updates. No new parts/assets. Actual visual appearance/FPS/live multiplayer not verified.
 No repeat of unrelated route or full test suite; previous releases' QA preserved as baseline.
+
+FRONTIER POLISH — 30.12.2026
+Build --release MATCH SHA256 0cd3047358ff2729867a0a05ecac0f4a76a71c739ae6cb6b25dcd1dee8acf10b; Luau compile42 PASS.
+Storage PASS prior receipts plus same-server rejoin fenced, expired takeover, stale release rejected, lost load acknowledgement recovered. Agent reproduced initial failure before patch. No production DataStore.
+Layout 135 scenarios, 11960 views, 124408 bounds PASS, including small viewport 640x360; active scan/return, field atlas, archive, actual claim, and pin dedup.
+Combat-audio and audio-mix fixtures PASS configured IDs and fallback, smooth music-only duck and release, overlap/tail, no spam, unchanged engine/cabin/cue/system levels. Real playback not verified.
+Agent optional danger-progression mock 12 variants passed against identical gameplay in Depth: moving starter P3 54 credits/58 repair, P4 no payout/58 repair; upgraded survey/heavy can return positive. Not a claim for all strategies/actual live players. No Atlas changes and optional suite not added to standard QA.
+No unnecessary repeated route or full QA. No live Studio, protected media, new audio uploads or Roblox experience publication.

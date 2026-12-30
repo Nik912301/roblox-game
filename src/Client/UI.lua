@@ -127,12 +127,12 @@ local function layoutPanels()
     if not isDock and not mapOpen then
         local beside=math.clamp((width-last-34)/254,.01,1)
         local below=math.max(227,bottom+12)
-        local sideHeight=pinnedJob and 281 or 245
+        local sideHeight=hud.sideHeight or 245
         if math.min(1,(height-196-below)/sideHeight)>beside then
             hud.sideZoom.Scale=math.min(1,(height-196-below)/sideHeight)
             hud.side.Position=UDim2.new(1,-26,0,below)
         else
-            hud.sideZoom.Scale=pinnedJob and math.min(beside,math.max(.01,(height-196-227)/sideHeight)) or beside
+            hud.sideZoom.Scale=sideHeight>245 and math.min(beside,math.max(.01,(height-196-227)/sideHeight)) or beside
             hud.side.Position=UDim2.new(1,-26,0,227)
         end
         return
@@ -1234,6 +1234,13 @@ function UI.build(action,toggleSteering)
     hud.rows={}
     -- One contract, the return letter and C02/C04/C05 may be open together.
     for i=1,5 do hud.rows[i]=label(tasks,11,23+(i-1)*16,240,16,"",13,i<=2 and white or amber) end
+    hud.liveTasks={}
+    for i=1,3 do
+        local row=label(tasks,11,103+(i-1)*18,238,18,"",12,ice)
+        row.Name="LiveTask"..i
+        row.Visible=false
+        hud.liveTasks[i]=row
+    end
     local pin=box(tasks,0,103,254,36,shade,.35)
     pin.Name="PinnedJob"
     pin.Visible=false
@@ -1290,7 +1297,34 @@ function UI.update(s)
     lastNav=s.nav
     local p=s.p
     local pinName,pinProgress=pinInfo(p,s)
-    local extension=pinName and 36 or 0
+    -- Started optional work is active even if the player has not pinned it.
+    -- An open radio window alone is not a quest; only scan/return qualify.
+    local active={}
+    if s.mode=="space" then
+        local rare=A.rareEvents[s.rareEvent or 0]
+        if rare and not p.completed["rare:"..rare.id] then
+            if s.rareStage=="return" then
+                table.insert(active,"Радио: "..A.systems[p.system].byId[rare.retreat].name.."  •  Сдать")
+            elseif s.rareStage=="scan" then
+                table.insert(active,"Радио: "..math.floor((s.rareProgress or 0)*100).."%  •  "..((s.rareProgress or 0)>=1 and "F принять" or "Связь"))
+            end
+        end
+        local archive=A.archiveAt(p,s.mode,s.pos)
+        if archive and s.archiveProgress~=nil and pinnedJob~=A.archiveKey(archive) then
+            table.insert(active,"Архив: "..math.floor(s.archiveProgress*100).."%  •  "..(s.archiveProgress>=1 and "F сохранить" or "Расшифровка"))
+        end
+    end
+    if p.completed[A.fieldStart] and not p.completed[A.factionKey(A.fieldContract)] and pinnedJob~=A.factionKey(A.fieldContract) then
+        table.insert(active,"Поле "..A.fieldProgress(p).."/3  •  "..A.fieldHint(p))
+    end
+    for i,row in ipairs(hud.liveTasks) do
+        row.Text=active[i] or ""
+        row.Visible=active[i]~=nil
+    end
+    local liveHeight=#active*18
+    local extension=liveHeight+(pinName and 36 or 0)
+    hud.pin.Position=off(0,103+liveHeight)
+    hud.sideHeight=245+extension
     hud.pin.Visible=pinName~=nil
     hud.pinName.Text=pinName and ("◆ "..pinName) or ""
     hud.pinProgress.Text=pinProgress or ""
@@ -1374,9 +1408,9 @@ function UI.update(s)
     hud.job.Text=job and job.desc or "Свободный полёт   /   задания в порту"
     local goal=A.destination(p,s.mode)
     local count=0
-    if job and p.progress<job.goal then
+    if job and not p.completed[job.id] then
         count+=1
-        hud.rows[count].Text=job.name.."   "..p.progress.." / "..job.goal
+        hud.rows[count].Text=job.name.."   "..(p.progress>=job.goal and "• Сдать" or p.progress.." / "..job.goal)
     end
     if goal and (not p.seen.echo or p.sail) then
         count+=1
@@ -1398,7 +1432,7 @@ function UI.update(s)
         end
     end
     for i,row in ipairs(hud.rows) do row.Visible=i<=count end
-    hud.tasks.Visible=(count>0 or pinName~=nil) and s.mode~="down"
+    hud.tasks.Visible=(count>0 or #active>0 or pinName~=nil) and s.mode~="down"
     hud.controls.Visible=s.mode~="down"
     hud.pick.Visible=not onAmber or p.beacons<#A.beacons
     if object and surface then

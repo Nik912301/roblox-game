@@ -474,12 +474,80 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
                 profile.completed[A.factionKey(A.factionContracts[1])]=nil
                 s.seq+=1 UI.update(s)
                 verify()
+                if cases==1 or (X==640 and Y==360) then
+                    local function live(i)
+                        for _,item in ipairs(tasks.children) do
+                            if item.Name=="LiveTask"..i then return item end
+                        end
+                    end
+                    local rare=A.rareBySystem[profile.system]
+                    s.rareEvent,s.rareStage,s.rareProgress=rare.index,"open",nil
+                    UI.update(s)
+                    assert(not live(1).Visible,"unaccepted radio window became task")
+                    s.rareStage,s.rareProgress="scan",.42
+                    UI.update(s)
+                    assert(live(1).Visible and string.find(live(1).Text,"42%",1,true),"radio scan missing")
+                    for _,entry in ipairs(A.archiveTrail) do profile.completed[A.archiveKey(entry)]=true end
+                    profile.completed[A.fieldStart]=true
+                    s.rareStage,s.rareProgress="return",nil
+                    UI.update(s)
+                    assert(string.find(live(1).Text,"Сдать",1,true) and live(2).Visible and string.find(live(2).Text,"Поле 0/3",1,true))
+                    verify()
+                    assert(tasks.Parent.Position[4]>=227,"expanded active jobs crossed radar")
+                    issued,index=nil,nil
+                    verify()["Журнал"]()
+                    verify()["Закрепить 8"]()
+                    verify()["Закрыть  M"]()
+                    UI.update(s)
+                    assert(pin.Visible and live(1).Visible and not live(2).Visible,"pinned field duplicated or hid radio")
+                    verify()
+                    assert(not issued,"tracking changed course")
+                    profile.completed[A.factionKey(A.fieldContract)]=true
+                    s.seq+=1 UI.update(s)
+                    assert(not pin.Visible and not live(2).Visible)
+                    profile.completed[A.factionKey(A.fieldContract)]=nil
+                    profile.completed[A.fieldStart]=nil
+                    for _,entry in ipairs(A.archiveTrail) do profile.completed[A.archiveKey(entry)]=nil end
+                    profile.completed["rare:"..rare.id]=true
+                    UI.update(s)
+                    assert(not live(1).Visible,"completed radio remained")
+                    profile.completed["rare:"..rare.id]=nil
+                    s.rareEvent,s.rareStage,s.rareProgress=nil,nil,nil
+                    if profile.system=="nacre" then
+                        local prior=s.pos
+                        s.pos=A.archiveTrail[1].pos s.archiveProgress=.5
+                        UI.update(s)
+                        assert(live(1).Visible and string.find(live(1).Text,"50%",1,true),"archive scan missing")
+                        verify()["Журнал"]()
+                        verify()["Архив маршрутов  •  0/3"]()
+                        verify()["Закрепить 1"]()
+                        verify()["Закрыть  M"]()
+                        UI.update(s)
+                        assert(pin.Visible and not live(1).Visible,"pinned archive duplicated")
+                        profile.completed[A.archiveKey(A.archiveTrail[1])]=true
+                        s.seq+=1 UI.update(s)
+                        assert(not pin.Visible and not live(1).Visible,"completed archive remained")
+                        profile.completed[A.archiveKey(A.archiveTrail[1])]=nil
+                        s.pos=prior s.archiveProgress=nil
+                    end
+                    UI.update(s)
+                    verify()
+                end
                 UI.ward() verify()["Закрыть  K"]()
                 profile.progress=2 profile.seen.echo=true profile.sail=true profile.ending="public" profile.chapter2.done={C01=true,C02=true,C03=true,C04=true,C05=true,C06=true,C07=true,C08=true,C09=true,C10=true}
                 UI.update(s)
                 assert(tasks.Visible,"D1 missing after C10")
                 profile.postal={step=6,mode="sealed",branch="relay"}
+                UI.update(s)
+                assert(tasks.Visible,"pending job payout hidden")
+                local pending=false
+                for _,item in ipairs(tasks.children) do
+                    if item.class=="TextLabel" and item.Visible and string.find(item.Text,"Сдать",1,true) then pending=true end
+                end
+                assert(pending,"pending job payout unmarked")
+                profile.completed.hunt=true profile.job=0
                 UI.update(s) assert(not tasks.Visible,"completed jobs retained")
+                profile.completed.hunt=nil profile.job=1
                 profile.progress=0 profile.seen.echo=false profile.sail=false profile.ending=nil Chapter.restore(profile)
                 UI.update(s) assert(tasks.Visible)
                 if profile.system=="nacre" then

@@ -303,8 +303,38 @@ do
     assert(again.credits==cash+80 and A.factionState(again,row)=="done")
     print("PASS field atlas durable faction receipt, rejected write, lost acknowledgement and stale replay")
 end
-record.owner="different session"
-assert(not Storage.save(player,again,false))
+-- Different Player objects may represent the same user during fast rejoin.
+-- This must be fenced even within one Roblox server JobId.
+do
+    local newcomer={UserId=player.UserId}
+    local cash,oldOwner,rev=again.credits,record.owner,record.data.rev
+    assert(not Storage.load(newcomer),"same-server overlapping load accepted")
+    assert(record.owner==oldOwner and record.data.rev==rev)
+    again.credits+=7
+    assert(Storage.save(player,again,true))
+    lost=true
+    local fresh=Storage.load(newcomer)
+    lost=false
+    assert(fresh and fresh.credits==cash+7,"lost load acknowledgement not recovered")
+    local freshOwner=record.owner
+    assert(freshOwner~=oldOwner and freshOwner~="","rejoin owner token did not rotate")
+    -- An expired lease can be claimed, but an older in-memory pilot cannot
+    -- now release or overwrite it, even with an unchanged profile revision.
+    record.expires=os.time()-1
+    local third={UserId=player.UserId}
+    local newest=Storage.load(third)
+    assert(newest and newest.rev==fresh.rev and newest.credits==fresh.credits)
+    local owner=record.owner
+    assert(owner~=freshOwner)
+    fresh.credits+=99
+    assert(not Storage.save(newcomer,fresh,true),"stale owner released new lease")
+    assert(record.owner==owner and record.data.credits==newest.credits)
+    newest.credits+=8
+    assert(Storage.save(third,newest,false) and record.data.credits==newest.credits)
+    record.owner="different session"
+    assert(not Storage.save(third,newest,false))
+end
+print("PASS same-server rejoin fenced, expired takeover, stale release rejected, lost load acknowledgement recovered")
 print("PASS simulated UpdateAsync replay, failed writes, stale revision, session, readback and rejoin")
 end)
 if not ok then print("FAIL STORAGE "..tostring(why)) end

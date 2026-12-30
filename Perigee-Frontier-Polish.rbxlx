@@ -31597,12 +31597,12 @@ local function layoutPanels()
     if not isDock and not mapOpen then
         local beside=math.clamp((width-last-34)/254,.01,1)
         local below=math.max(227,bottom+12)
-        local sideHeight=pinnedJob and 281 or 245
+        local sideHeight=hud.sideHeight or 245
         if math.min(1,(height-196-below)/sideHeight)&gt;beside then
             hud.sideZoom.Scale=math.min(1,(height-196-below)/sideHeight)
             hud.side.Position=UDim2.new(1,-26,0,below)
         else
-            hud.sideZoom.Scale=pinnedJob and math.min(beside,math.max(.01,(height-196-227)/sideHeight)) or beside
+            hud.sideZoom.Scale=sideHeight&gt;245 and math.min(beside,math.max(.01,(height-196-227)/sideHeight)) or beside
             hud.side.Position=UDim2.new(1,-26,0,227)
         end
         return
@@ -32704,6 +32704,13 @@ function UI.build(action,toggleSteering)
     hud.rows={}
     -- One contract, the return letter and C02/C04/C05 may be open together.
     for i=1,5 do hud.rows[i]=label(tasks,11,23+(i-1)*16,240,16,"",13,i&lt;=2 and white or amber) end
+    hud.liveTasks={}
+    for i=1,3 do
+        local row=label(tasks,11,103+(i-1)*18,238,18,"",12,ice)
+        row.Name="LiveTask"..i
+        row.Visible=false
+        hud.liveTasks[i]=row
+    end
     local pin=box(tasks,0,103,254,36,shade,.35)
     pin.Name="PinnedJob"
     pin.Visible=false
@@ -32760,7 +32767,34 @@ function UI.update(s)
     lastNav=s.nav
     local p=s.p
     local pinName,pinProgress=pinInfo(p,s)
-    local extension=pinName and 36 or 0
+    -- Started optional work is active even if the player has not pinned it.
+    -- An open radio window alone is not a quest; only scan/return qualify.
+    local active={}
+    if s.mode=="space" then
+        local rare=A.rareEvents[s.rareEvent or 0]
+        if rare and not p.completed["rare:"..rare.id] then
+            if s.rareStage=="return" then
+                table.insert(active,"Радио: "..A.systems[p.system].byId[rare.retreat].name.."  •  Сдать")
+            elseif s.rareStage=="scan" then
+                table.insert(active,"Радио: "..math.floor((s.rareProgress or 0)*100).."%  •  "..((s.rareProgress or 0)&gt;=1 and "F принять" or "Связь"))
+            end
+        end
+        local archive=A.archiveAt(p,s.mode,s.pos)
+        if archive and s.archiveProgress~=nil and pinnedJob~=A.archiveKey(archive) then
+            table.insert(active,"Архив: "..math.floor(s.archiveProgress*100).."%  •  "..(s.archiveProgress&gt;=1 and "F сохранить" or "Расшифровка"))
+        end
+    end
+    if p.completed[A.fieldStart] and not p.completed[A.factionKey(A.fieldContract)] and pinnedJob~=A.factionKey(A.fieldContract) then
+        table.insert(active,"Поле "..A.fieldProgress(p).."/3  •  "..A.fieldHint(p))
+    end
+    for i,row in ipairs(hud.liveTasks) do
+        row.Text=active[i] or ""
+        row.Visible=active[i]~=nil
+    end
+    local liveHeight=#active*18
+    local extension=liveHeight+(pinName and 36 or 0)
+    hud.pin.Position=off(0,103+liveHeight)
+    hud.sideHeight=245+extension
     hud.pin.Visible=pinName~=nil
     hud.pinName.Text=pinName and ("◆ "..pinName) or ""
     hud.pinProgress.Text=pinProgress or ""
@@ -32844,9 +32878,9 @@ function UI.update(s)
     hud.job.Text=job and job.desc or "Свободный полёт   /   задания в порту"
     local goal=A.destination(p,s.mode)
     local count=0
-    if job and p.progress&lt;job.goal then
+    if job and not p.completed[job.id] then
         count+=1
-        hud.rows[count].Text=job.name.."   "..p.progress.." / "..job.goal
+        hud.rows[count].Text=job.name.."   "..(p.progress&gt;=job.goal and "• Сдать" or p.progress.." / "..job.goal)
     end
     if goal and (not p.seen.echo or p.sail) then
         count+=1
@@ -32868,7 +32902,7 @@ function UI.update(s)
         end
     end
     for i,row in ipairs(hud.rows) do row.Visible=i&lt;=count end
-    hud.tasks.Visible=(count&gt;0 or pinName~=nil) and s.mode~="down"
+    hud.tasks.Visible=(count&gt;0 or #active&gt;0 or pinName~=nil) and s.mode~="down"
     hud.controls.Visible=s.mode~="down"
     hud.pick.Visible=not onAmber or p.beacons&lt;#A.beacons
     if object and surface then
@@ -33530,12 +33564,37 @@ local ids={Boost="102077203521281",Bump="91828961558871",Cabin="91933955822860",
 local built={Engine="action_falling.ogg",Cabin="action_falling.ogg",Boost="action_jump.mp3",Warp="action_falling.ogg",UI="volume_slider.ogg",Dock="action_jump_land.mp3",Bump="impact_explosion_03.mp3"}
 local loops={Orbit=true,Pressure=true,Engine=true,Cabin=true}
 local custom,backup,last={},{},{}
+-- A client-only music bus keeps the existing crossfade intact, and also
+-- reaches already-playing fallback notes. Engines, alerts and UI are not on it.
+local musicBus=Instance.new("SoundGroup")
+musicBus.Name="PerigeeMusic"
+musicBus.Volume=1
+musicBus.Parent=audio
+local duckConfig={Radio={.52,.72},RadioTail={.52,.45},ShieldHit={.67,.65},HullHit={.58,.75}}
+local duckFloor,duckUntil=1,-math.huge
+local function requestDuck(k,t)
+    local spec=duckConfig[k]
+    if not spec then return end
+    if t&gt;=duckUntil then duckFloor=1 end
+    duckFloor=math.min(duckFloor,spec[1])
+    duckUntil=math.max(duckUntil,t+spec[2])
+end
+local function mixDuck(t,dt)
+    local target=t&lt;duckUntil and duckFloor or 1
+    local current=musicBus.Volume
+    if current==target then return end
+    local tau=target&lt;current and .085 or .65
+    local value=current+(target-current)*(1-math.exp(-math.clamp(dt,0,.2)/tau))
+    if math.abs(target-value)&lt;.001 then value=target end
+    musicBus.Volume=value
+end
 local function voice(name,url,loop)
     local s=Instance.new("Sound")
     s.Name="Perigee_"..name
     s.SoundId=url
     s.Volume=0
     s.Looped=loop==true
+    if name=="Orbit" or name=="Pressure" then s.SoundGroup=musicBus end
     s.Parent=audio
     return s
 end
@@ -33574,6 +33633,9 @@ local function cue(k,v,pitch,cd,fallbackScale)
     s.Volume=ok and v or v*(fallbackScale or .32)
     s.PlaybackSpeed=pitch
     s:Play()
+    -- Only a cue that actually played can duck the music. A rate-limited
+    -- snapshot, menu click or unavailable voice cannot keep it suppressed.
+    requestDuck(k,t)
     return true
 end
 function Fx.click() cue("UI",.35,1,.14) end
@@ -33589,6 +33651,7 @@ local function score(t,danger,level)
         local s=backup.UI:Clone()
         s.PlaybackSpeed=.38*2^(n/12)
         s.Volume=level*(i==1 and .39 or .25)
+        s.SoundGroup=musicBus
         local echo=Instance.new("ReverbSoundEffect")
         echo.DecayTime=5
         echo.WetLevel=-6
@@ -33654,6 +33717,9 @@ function Fx.state(s,list,effects)
     end
     local changed=not previousVitals or previousVitals.system~=system or prevMode~=s.mode
     if changed then
+        -- Drop old-scene holds, but let the render envelope release smoothly.
+        -- A fresh damage cue (including a genuine down event) can duck again.
+        duckFloor,duckUntil=1,-math.huge
         radioEpoch+=1
         nearLatched,attackLatched,rocketLatched=false,false,false
         nearAt,shotAt=-math.huge,-math.huge
@@ -33789,6 +33855,7 @@ function Fx.frame(cam,s,dt,thrust,shift)
     local danger=s.mode=="space" and (t&lt;alarm or s.danger==true or ((s.risk or 0)&gt;=3 and not s.safe))
     local key=danger and "Pressure" or "Orbit"
     local gain=(t-dockAt&lt;3 and .08 or .18)*(1-.78*power)
+    mixDuck(t,dt)
     for k in pairs(loops) do
         local music=k=="Pressure" or k=="Orbit"
         local target=0
@@ -36516,7 +36583,6 @@ local store
 if game.GameId~=0 and not Run:IsStudio() then
     store=game:GetService("DataStoreService"):GetDataStore("PerigeePilot_v1")
 end
-local session=game.JobId~="" and game.JobId or Http:GenerateGUID(false)
 local leases={}
 local function update(key,transform)
     for n=1,3 do
@@ -36529,13 +36595,22 @@ end
 function Storage.load(player)
     if not store then return Profile.new(),"session" end
     local key="u"..player.UserId
+    -- A JobId is shared by all rejoins in this server. Fence each individual
+    -- lease with a fresh identifier, including retries of this acquisition.
+    local owner=Http:GenerateGUID(false)
     local record=update(key,function(old)
-        if old and old.owner~=session and (old.expires or 0)&gt;os.time() then return nil end
+        if old and old.owner~=owner and (old.expires or 0)&gt;os.time() then return nil end
         local p=Profile.read(old and old.data)
-        return {owner=session,expires=os.time()+180,data=p}
+        return {owner=owner,expires=os.time()+180,data=p}
     end)
-    if not record then return nil end
-    leases[player]={key=key}
+    if not record then
+        local ok,latest=pcall(function() return store:GetAsync(key) end)
+        if ok then record=latest end
+    end
+    -- Readback after an ambiguous acknowledgement must prove this exact
+    -- acquisition, never another active pilot in the same server.
+    if not record or record.owner~=owner or (record.expires or 0)&lt;=os.time() then return nil end
+    leases[player]={key=key,owner=owner}
     return record.data,"cloud"
 end
 -- One in-flight write per lease. A retried UpdateAsync reuses the same receipt.
@@ -36547,7 +36622,7 @@ local function commit(lease,p,release,claim)
     local record=update(lease.key,function(old)
         if not old then return nil end
         if old.receipt==receipt then return old end
-        if old.owner~=session or old.data.rev~=expected then return nil end
+        if old.owner~=lease.owner or old.data.rev~=expected then return nil end
         local before=old.data.postal or {step=0}
         local after=nextProfile.postal
         if before.mode and before.mode~=after.mode or before.branch and before.branch~=after.branch then return nil end
@@ -36574,7 +36649,7 @@ local function commit(lease,p,release,claim)
             if not nextProfile.completed[id] then return nil end
         end
         if old.data.sail and not nextProfile.sail then return nil end
-        return {owner=release and "" or session,expires=release and 0 or os.time()+180,
+        return {owner=release and "" or lease.owner,expires=release and 0 or os.time()+180,
             receipt=receipt,data=nextProfile}
     end)
     if not record then

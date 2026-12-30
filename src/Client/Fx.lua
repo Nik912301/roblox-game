@@ -5,12 +5,37 @@ local ids={} -- CONFIG_IDS
 local built={Engine="action_falling.ogg",Cabin="action_falling.ogg",Boost="action_jump.mp3",Warp="action_falling.ogg",UI="volume_slider.ogg",Dock="action_jump_land.mp3",Bump="impact_explosion_03.mp3"}
 local loops={Orbit=true,Pressure=true,Engine=true,Cabin=true}
 local custom,backup,last={},{},{}
+-- A client-only music bus keeps the existing crossfade intact, and also
+-- reaches already-playing fallback notes. Engines, alerts and UI are not on it.
+local musicBus=Instance.new("SoundGroup")
+musicBus.Name="PerigeeMusic"
+musicBus.Volume=1
+musicBus.Parent=audio
+local duckConfig={Radio={.52,.72},RadioTail={.52,.45},ShieldHit={.67,.65},HullHit={.58,.75}}
+local duckFloor,duckUntil=1,-math.huge
+local function requestDuck(k,t)
+    local spec=duckConfig[k]
+    if not spec then return end
+    if t>=duckUntil then duckFloor=1 end
+    duckFloor=math.min(duckFloor,spec[1])
+    duckUntil=math.max(duckUntil,t+spec[2])
+end
+local function mixDuck(t,dt)
+    local target=t<duckUntil and duckFloor or 1
+    local current=musicBus.Volume
+    if current==target then return end
+    local tau=target<current and .085 or .65
+    local value=current+(target-current)*(1-math.exp(-math.clamp(dt,0,.2)/tau))
+    if math.abs(target-value)<.001 then value=target end
+    musicBus.Volume=value
+end
 local function voice(name,url,loop)
     local s=Instance.new("Sound")
     s.Name="Perigee_"..name
     s.SoundId=url
     s.Volume=0
     s.Looped=loop==true
+    if name=="Orbit" or name=="Pressure" then s.SoundGroup=musicBus end
     s.Parent=audio
     return s
 end
@@ -49,6 +74,9 @@ local function cue(k,v,pitch,cd,fallbackScale)
     s.Volume=ok and v or v*(fallbackScale or .32)
     s.PlaybackSpeed=pitch
     s:Play()
+    -- Only a cue that actually played can duck the music. A rate-limited
+    -- snapshot, menu click or unavailable voice cannot keep it suppressed.
+    requestDuck(k,t)
     return true
 end
 function Fx.click() cue("UI",.35,1,.14) end
@@ -64,6 +92,7 @@ local function score(t,danger,level)
         local s=backup.UI:Clone()
         s.PlaybackSpeed=.38*2^(n/12)
         s.Volume=level*(i==1 and .39 or .25)
+        s.SoundGroup=musicBus
         local echo=Instance.new("ReverbSoundEffect")
         echo.DecayTime=5
         echo.WetLevel=-6
@@ -129,6 +158,9 @@ function Fx.state(s,list,effects)
     end
     local changed=not previousVitals or previousVitals.system~=system or prevMode~=s.mode
     if changed then
+        -- Drop old-scene holds, but let the render envelope release smoothly.
+        -- A fresh damage cue (including a genuine down event) can duck again.
+        duckFloor,duckUntil=1,-math.huge
         radioEpoch+=1
         nearLatched,attackLatched,rocketLatched=false,false,false
         nearAt,shotAt=-math.huge,-math.huge
@@ -264,6 +296,7 @@ function Fx.frame(cam,s,dt,thrust,shift)
     local danger=s.mode=="space" and (t<alarm or s.danger==true or ((s.risk or 0)>=3 and not s.safe))
     local key=danger and "Pressure" or "Orbit"
     local gain=(t-dockAt<3 and .08 or .18)*(1-.78*power)
+    mixDuck(t,dt)
     for k in pairs(loops) do
         local music=k=="Pressure" or k=="Orbit"
         local target=0

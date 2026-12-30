@@ -9,7 +9,6 @@ local store
 if game.GameId~=0 and not Run:IsStudio() then
     store=game:GetService("DataStoreService"):GetDataStore("PerigeePilot_v1")
 end
-local session=game.JobId~="" and game.JobId or Http:GenerateGUID(false)
 local leases={}
 local function update(key,transform)
     for n=1,3 do
@@ -22,13 +21,22 @@ end
 function Storage.load(player)
     if not store then return Profile.new(),"session" end
     local key="u"..player.UserId
+    -- A JobId is shared by all rejoins in this server. Fence each individual
+    -- lease with a fresh identifier, including retries of this acquisition.
+    local owner=Http:GenerateGUID(false)
     local record=update(key,function(old)
-        if old and old.owner~=session and (old.expires or 0)>os.time() then return nil end
+        if old and old.owner~=owner and (old.expires or 0)>os.time() then return nil end
         local p=Profile.read(old and old.data)
-        return {owner=session,expires=os.time()+180,data=p}
+        return {owner=owner,expires=os.time()+180,data=p}
     end)
-    if not record then return nil end
-    leases[player]={key=key}
+    if not record then
+        local ok,latest=pcall(function() return store:GetAsync(key) end)
+        if ok then record=latest end
+    end
+    -- Readback after an ambiguous acknowledgement must prove this exact
+    -- acquisition, never another active pilot in the same server.
+    if not record or record.owner~=owner or (record.expires or 0)<=os.time() then return nil end
+    leases[player]={key=key,owner=owner}
     return record.data,"cloud"
 end
 -- One in-flight write per lease. A retried UpdateAsync reuses the same receipt.
@@ -40,7 +48,7 @@ local function commit(lease,p,release,claim)
     local record=update(lease.key,function(old)
         if not old then return nil end
         if old.receipt==receipt then return old end
-        if old.owner~=session or old.data.rev~=expected then return nil end
+        if old.owner~=lease.owner or old.data.rev~=expected then return nil end
         local before=old.data.postal or {step=0}
         local after=nextProfile.postal
         if before.mode and before.mode~=after.mode or before.branch and before.branch~=after.branch then return nil end
@@ -67,7 +75,7 @@ local function commit(lease,p,release,claim)
             if not nextProfile.completed[id] then return nil end
         end
         if old.data.sail and not nextProfile.sail then return nil end
-        return {owner=release and "" or session,expires=release and 0 or os.time()+180,
+        return {owner=release and "" or lease.owner,expires=release and 0 or os.time()+180,
             receipt=receipt,data=nextProfile}
     end)
     if not record then
