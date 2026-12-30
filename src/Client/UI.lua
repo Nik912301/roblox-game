@@ -23,6 +23,7 @@ local normal=Enum.Font.GothamMedium
 local mono=Enum.Font.RobotoMono
 local UI={}
 local Fx=require(script.Parent:WaitForChild("Fx"))
+local UpgradeIcons=require(script.Parent:WaitForChild("UpgradeIcons"))
 local root,scale,dock,flight,overlay,send,menu,hud,notices
 local page=1
 local shipyardChoice,shipyardFit
@@ -81,8 +82,10 @@ local signalsOpen=false
 local markers,dots,bars={},{},{}
 local dotRoles={}
 local lastMode,lastSeq,toastUntil,lastView
-local lastMarketQuote
+local lastMarketQuote,lastStarterChoice
 local mapOpen,wardOpen=false,false
+local upgradeOpen=false
+local upgradePanelW,upgradePanelH=936,528
 local postOpen=false
 local chronicleOpen=false
 local guideRegion,refreshMap
@@ -249,9 +252,9 @@ local function transitRadio(s)
 end
 
 -- Use the wider side of the screen outside the chat column. Coordinates in HUD units.
-local function panelLayout(width,height,first,last,bottom,isDock,top)
+local function panelLayout(width,height,first,last,bottom,isDock,top,customW,customH)
     local left,right=14,width-14
-    local w,h=936,528
+    local w,h=customW or 936,customH or 528
     if isDock then w,h=456,530 end
     if last>first then
         if first>=width-last then right=first-12 else left=last+12 end
@@ -307,11 +310,12 @@ local function layoutPanels()
         return
     end
     local top=(inset.Y+8)/factor
-    local x,y,z=panelLayout(width,height,first,last,bottom,isDock,top)
+    local customW,customH=upgradeOpen and upgradePanelW or nil,upgradeOpen and upgradePanelH or nil
+    local x,y,z=panelLayout(width,height,first,last,bottom,isDock,top,customW,customH)
     local panel=isDock and menu or mapPanel
     local zoom=isDock and menuScale or mapScale
     local scroll=isDock and menuScroll or mapScroll
-    local w,h=isDock and 456 or 936,isDock and 530 or 528
+    local w,h=isDock and 456 or (customW or 936),isDock and 530 or (customH or 528)
     local readable=.85
     local left,upper,vw,vh=x-w*z/2,y-h*z/2,w*z,h*z
     local overflow=factor*z<readable
@@ -561,6 +565,21 @@ local function currentGoal(s,site,dest,goal,job,stats)
     end
 end
 
+-- A first contract already leaves the mined ore in the hold. Offer a
+-- real comparison of the existing market, never a guaranteed future price.
+local function starterChoiceKey(s)
+    local p=s.p
+    if s.mode~="dock" or p.system~="nacre" or not p.completed.ore or p.job~=0 or p.ore<=0 or p.sail then return end
+    return table.concat({p.ore,p.credits,p.ship,p.level.hp,tostring(p.seen.lab),A.marketPhase(p,s.now)},":")
+end
+local function optionalLoom(s)
+    if not s or s.mode~="space" or s.p.system~="nacre" or not s.p.seen.lab or s.p.seen.jade or s.p.sail
+        or not s.safe or s.nav or s.zone or s.danger or s.pvp or s.target or s.pvpTarget or s.rocketAlert or s.elitePhase
+        or s.scan or s.research or s.archiveProgress or s.rareStage or s.neutralProgress or s.civilRelay or s.speedRelayLeft~=nil then return end
+    local row=A.archiveNext(s.p)
+    local lab=A.systems.nacre.byId.lab
+    if row and row.id=="archiveLoom" and (s.pos-lab.pos).Magnitude<=900 and (s.pos-row.pos).Magnitude<=1300 and A.protected(A.systems.nacre,s.pos) then return row end
+end
 local dockPage
 local function market(body,p,stats)
     local other=A.systems[compare or system.byId.gate.to]
@@ -953,125 +972,262 @@ end
 
 -- Read-only upgrade viewer. The normal purchase and station menus retain
 -- every existing server command; selecting a node never spends credits.
-local upgradeCategory,upgradeModule,upgradeSelected=1,1,nil
+local upgradeSelected,graphScroll,graphZoom=nil,nil,1
+local graphViewW,graphViewH=610,382
+local openUpgradeGraph,renderUpgradeGraph,closeUpgradeGraph
 local upgradeStates={completed="Готово",available="Открыто",locked="Закрыто"}
 local upgradeColors={completed=ice,available=ice,locked=steel}
-local function upgradeTree(body,s)
-    local data=UpgradeTree.build(A,SettlementRules,s)
-    if not data.valid then label(body,0,20,408,45,data.reason or "Данные профиля недоступны",18,steel) return end
-    local branchById,nodeById={},{}
-    for _,branch in ipairs(data.branches) do
-        branchById[branch.id]=branch
-        for _,n in ipairs(branch.nodes) do nodeById[n.id]=n end
+local graphWidth,graphHeight,nodeW,nodeH=1230,1110,104,84
+local function graphCompact()
+    return root.AbsoluteSize.X<900
+end
+local function graphEdge(canvas,a,b,color,alpha)
+    local tagged=false
+    local function tag(part)
+        if not tagged then part.Name="Dependency:"..a.n.id.."->"..b.n.id tagged=true end
     end
-    local tabs={"Корпуса","Уровни","Особые","Доступ","Станция"}
-    for i,name in ipairs(tabs) do
-        button(body,(i-1)*82,0,78,28,name,function() upgradeCategory=i upgradeSelected=nil dockPage(snap) end,upgradeCategory==i,ice)
+    local function hline(x1,x2,y)
+        tag(box(canvas,math.min(x1,x2),y,math.max(2,math.abs(x2-x1)),2,color,alpha))
     end
-    local branchId=({"hulls","module:"..A.modules[upgradeModule].key,"special","access","station"})[upgradeCategory]
-    local branch=branchById[branchId]
-    if not branch then return end
-    if upgradeCategory==2 then
-        for i,m in ipairs(A.modules) do
-            local tab=button(body,(i-1)*82,32,78,27,m.name,function() upgradeModule=i upgradeSelected=nil dockPage(snap) end,i==upgradeModule,ice)
-            tab.TextSize=12 tab.TextWrapped=true
+    local function vline(y1,y2,x)
+        tag(box(canvas,x,math.min(y1,y2),2,math.max(2,math.abs(y2-y1)),color,alpha))
+    end
+    local ax,ay=a.x+nodeW/2,a.y+nodeH/2
+    local bx,by=b.x+nodeW/2,b.y+nodeH/2
+    if a.y==b.y then
+        hline(a.x+nodeW,b.x,ay)
+    elseif a.x==b.x then
+        vline(a.y+nodeH,b.y,ax)
+    elseif math.abs(ax-bx)>nodeW then
+        local x1,x2=ax<bx and a.x+nodeW or a.x,ax<bx and b.x or b.x+nodeW
+        local mid=(x1+x2)/2
+        hline(x1,mid,ay) vline(ay,by,mid) hline(mid,x2,by)
+    else
+        local y1,y2=ay<by and a.y+nodeH or a.y,ay<by and b.y or b.y+nodeH
+        local mid=(y1+y2)/2
+        vline(y1,mid,ax) hline(ax,bx,mid) vline(mid,y2,bx)
+    end
+end
+local function graphRail(canvas,x1,x2,y)
+    -- Dashed category rail: visually groups independent branches; never a prerequisite.
+    for x=x1,x2,14 do box(canvas,x,y,math.min(8,x2-x+1),2,blue,.58) end
+end
+local function graphKey(n)
+    if n.kind=="hull" or n.kind=="special" then return string.match(n.id,":(%d+)") end
+    if n.kind=="module" then return string.match(n.id,"module:([^:]+):") end
+    if n.kind=="station" then return string.match(n.id,":(%d+)$") end
+    return string.match(n.id,":([^:]+)$") or n.id
+end
+local function graphPan(x,y)
+    if not graphScroll then return end
+    graphScroll.CanvasPosition=Vector2.new(math.clamp(x,0,math.max(0,graphWidth*graphZoom+12-graphViewW)),math.clamp(y,0,math.max(0,graphHeight*graphZoom+12-graphViewH)))
+end
+closeUpgradeGraph=function(nextPage,nextHull)
+    if not upgradeOpen then return end
+    upgradeOpen,mapOpen=false,false
+    refreshMap=nil
+    overlay:ClearAllChildren()
+    graphScroll,mapScroll=nil,nil
+    overlay.Visible=false
+    dock.Visible=snap and snap.mode=="dock"
+    flight.Visible=not dock.Visible
+    if dock.Visible then
+        if nextPage then page=nextPage end
+        if nextHull then shipyardChoice=nextHull end
+        dockPage(snap)
+    end
+    layoutPanels()
+end
+renderUpgradeGraph=function(resetPan,requestedX,requestedY)
+    if not upgradeOpen or not snap or snap.mode~="dock" then return end
+    local priorPan=graphScroll and graphScroll.CanvasPosition or Vector2.new(0,0)
+    local outerPan=mapScroll and mapScroll.CanvasPosition or Vector2.new(0,0)
+    local compact=graphCompact()
+    upgradePanelW,upgradePanelH=compact and 600 or 936,compact and 620 or 528
+    local pw,ph=upgradePanelW,upgradePanelH
+    overlay:ClearAllChildren()
+    mapScroll=menuViewport(overlay)
+    if not resetPan then mapScroll.CanvasPosition=outerPan end
+    local panel=box(mapScroll,0,0,pw,ph,ink,.025)
+    mapPanel=panel
+    mapScale=Instance.new("UIScale",panel)
+    label(panel,18,8,pw-170,35,"ДЕРЕВО РАЗВИТИЯ",24,white,bold)
+    button(panel,pw-145,10,127,34,"Назад  K",function() closeUpgradeGraph() end,false,ice)
+    local function changeZoom(delta)
+        local old=graphZoom
+        graphZoom=math.clamp(math.floor((graphZoom+delta)*100+.5)/100,.65,1.3)
+        if old~=graphZoom then
+            local pan=graphScroll.CanvasPosition
+            renderUpgradeGraph(false,pan.X*graphZoom/old,pan.Y*graphZoom/old)
         end
     end
-    local nodes,positions={},{}
-    local function add(n,x,y,w,short)
-        local pos={id=n.id,n=n,x=x,y=y,w=w,short=short}
-        table.insert(nodes,pos)
-        positions[n.id]=pos
+    button(panel,18,48,54,30,"−",function() changeZoom(-.15) end,false,ice)
+    label(panel,77,49,82,28,math.floor(graphZoom*100+.5).."%",16,white,bold,center)
+    button(panel,163,48,54,30,"+",function() changeZoom(.15) end,false,ice)
+    button(panel,222,48,96,30,"Сброс",function() graphZoom=1 renderUpgradeGraph(true) end,false,ice)
+    label(panel,326,48,pw-344,30,"Прокрутка: обе оси • выберите узел",14,steel).TextWrapped=true
+    local gw,gh=compact and 564 or 610,compact and 250 or 382
+    graphViewW,graphViewH=gw,gh
+    local shortcuts={{"Корпуса",0,0},{"Особые",305,105},{"Модули",0,345},{"Доступ",810,0},{"Станция",945,555}}
+    local sw=math.floor((gw-4*4)/#shortcuts)
+    for i,entry in ipairs(shortcuts) do
+        button(panel,18+(i-1)*(sw+4),86,sw,30,entry[1],function() graphPan(entry[2]*graphZoom,entry[3]*graphZoom) end,false,ice)
     end
-    for i,n in ipairs(branch.nodes) do
-        if upgradeCategory==1 then
-            add(n,(i-1)%2*210,40+math.floor((i-1)/2)*38,198,n.title)
-        elseif upgradeCategory==2 then
-            local row=math.floor((i-1)/3)
-            local col=(i-1)%3
-            if row%2==1 then col=2-col end
-            add(n,col*140,68+row*40,128,"Ур. "..i)
-        elseif upgradeCategory==3 then
-            local row=math.floor((i-1)/2)
-            local id=tonumber(string.match(n.id,"special:(%d+):"))
-            add(n,(i-1)%2*210,40+row*38,198,A.ships[id].name..(i%2==1 and " I" or " II"))
-        elseif upgradeCategory==4 then
-            local names={"Линза","Нефрит","Парус","C03","C10","Станция","Рейд"}
-            if i<=5 then add(n,(i-1)*82,40,78,names[i])
-            else add(n,(i-6)*210,124,198,names[i]) end
-        else
-            local row=math.floor((i-1)/3)
-            local col=(i-1)%3
-            if row%2==1 then col=2-col end
-            local text=n.kind=="project" and ("Проект "..math.ceil(i/2)) or ("Этап "..math.ceil(i/2))
-            add(n,col*140,44+row*40,128,text)
+    graphScroll=menuViewport(panel)
+    graphScroll.Name="UpgradeGraphViewport"
+    graphScroll.Position=off(18,122)
+    graphScroll.Size=off(gw,gh)
+    graphScroll.CanvasSize=off(graphWidth*graphZoom+12,graphHeight*graphZoom+12)
+    graphScroll.ScrollingEnabled=true graphScroll.ScrollBarThickness=8
+    local canvas=box(graphScroll,0,0,graphWidth,graphHeight,ink,.02)
+    local gscale=Instance.new("UIScale",canvas) gscale.Scale=graphZoom
+    for x=120,graphWidth-10,120 do box(canvas,x,0,1,graphHeight,edge,.82) end
+    for y=110,graphHeight-10,110 do box(canvas,0,y,graphWidth,1,edge,.82) end
+    local data=UpgradeTree.build(A,SettlementRules,snap)
+    local positions,nodes,nodeById={},{},{}
+    if data.valid then
+        local function add(n,x,y,short)
+            local pos={n=n,x=x,y=y,short=short}
+            table.insert(nodes,pos) positions[n.id]=pos nodeById[n.id]=n
         end
-    end
-    for _,pos in ipairs(nodes) do
-        for _,id in ipairs(pos.n.requires or {}) do if positions[id] then treeLink(body,positions[id],pos) end end
+        local moduleRow=0
+        label(canvas,18,308,730,32,"ОБЩИЕ МОДУЛИ • отдельные уровни",20,ice,bold)
+        for y=342,900,14 do box(canvas,146,y,2,8,blue,.58) end
+        for _,branch in ipairs(data.branches) do
+            if branch.id=="hulls" then
+                label(canvas,18,18,770,30,"КОРПУСА • независимый выбор, не последовательность",21,ice,bold)
+                for i,n in ipairs(branch.nodes) do add(n,170+(i-1)*120,54,n.title) end
+                graphRail(canvas,170,754,46)
+            elseif string.sub(branch.id,1,7)=="module:" then
+                moduleRow+=1
+                local y=350+(moduleRow-1)*118
+                label(canvas,18,y+13,140,48,branch.title,16,ice,bold).TextWrapped=true
+                graphRail(canvas,136,166,y+42)
+                for i,n in ipairs(branch.nodes) do add(n,170+(i-1)*112,y,"Уровень "..i) end
+            elseif branch.id=="special" then
+                label(canvas,18,166,285,30,"ПРОФИЛЬНЫЕ МОДУЛИ",18,ice,bold)
+                label(canvas,18,197,285,44,"I → II на подходящем корпусе",15,steel).TextWrapped=true
+                for _,n in ipairs(branch.nodes) do
+                    local id,tier=string.match(n.id,"special:(%d+):(%d+)")
+                    add(n,170+(tonumber(id)-1)*120,156+(tonumber(tier)-1)*98,A.ships[tonumber(id)].name.." "..(tier=="1" and "I" or "II"))
+                end
+            elseif branch.id=="access" then
+                label(canvas,832,18,370,30,"ОТКРЫТИЕ СИСТЕМ",20,ice,bold)
+                local names={"Линза","Нефрит","Парус","C03","C10","Станция","Рейд"}
+                for i,n in ipairs(branch.nodes) do
+                    if i<=5 then add(n,840,54+(i-1)*100,names[i])
+                    else add(n,1085,i==6 and 190 or 405,names[i]) end
+                end
+            elseif branch.id=="station" then
+                label(canvas,832,560,360,30,"ЛИЧНАЯ СТАНЦИЯ",19,ice,bold)
+                for i,n in ipairs(branch.nodes) do
+                    local x=i%2==1 and 1085 or 930
+                    add(n,x,600+(i-1)*98,n.kind=="project" and ("Проект "..math.ceil(i/2)) or ("Этап "..math.ceil(i/2)))
+                end
+            end
+        end
+        -- Only canonical dependencies have solid links.
+        for _,pos in ipairs(nodes) do
+            for _,id in ipairs(pos.n.requires or {}) do
+                local prev=positions[id]
+                if prev then graphEdge(canvas,prev,pos,prev.n.state=="completed" and ice or edge,prev.n.state=="completed" and .2 or .1) end
+            end
+        end
     end
     local selected=positions[upgradeSelected]
     if not selected then
-        for _,pos in ipairs(nodes) do if pos.n.active or pos.n.state=="available" then selected=pos break end end
+        for _,pos in ipairs(nodes) do if pos.n.active then selected=pos break end end
         selected=selected or nodes[1]
     end
     for _,pos in ipairs(nodes) do
-        local id=pos.id
         local n=pos.n
-        local txt=pos.short.." • "..upgradeStates[n.state]
-        local b=button(body,pos.x,pos.y,pos.w,30,txt,function() upgradeSelected=id dockPage(snap) end,pos==selected,upgradeColors[n.state])
-        b.TextSize=13 b.TextWrapped=true
+        local color=upgradeColors[n.state]
+        local node=button(canvas,pos.x,pos.y,nodeW,nodeH,n.title.." • "..upgradeStates[n.state],function()
+            upgradeSelected=n.id renderUpgradeGraph(false)
+        end,false,color)
+        node.Name="GraphNode:"..n.id
+        node.ZIndex=3 node.TextTransparency=1
+        node.BackgroundColor3=pos==selected and edge or shade
+        node.BackgroundTransparency=n.state=="locked" and .35 or 0
+        local stroke=Instance.new("UIStroke")
+        stroke.Color=pos==selected and ice or color
+        stroke.Thickness=pos==selected and 3 or 1
+        stroke.Parent=node
+        local icon=UpgradeIcons.draw(node,n.kind,graphKey(n),38,n.state=="locked")
+        icon.Position=off((nodeW-38)/2,4)
+        local title=label(node,3,44,nodeW-6,19,pos.short,14,n.state=="locked" and steel or white,bold,center)
+        title.ZIndex=4 title.TextWrapped=true
+        local status=label(node,3,65,nodeW-6,16,upgradeStates[n.state],13,color,normal,center)
+        status.ZIndex=4
     end
-    local hints={
-        "Корпуса покупаются независимо — не нужно покупать предыдущие.",
-        "Уровни общие; установленный корпус ограничивает совместимость.",
-        "Для II нужен I и указанное поручение/репутация.",
-        "Станция и рейд — разные ветки сюжета.",
-        "Уровни станции и проекты идут по очереди.",
-    }
-    label(body,0,170,408,30,"Обзор • "..hints[upgradeCategory],14,steel).TextWrapped=true
+    graphPan(resetPan and 0 or requestedX or priorPan.X,resetPan and 0 or requestedY or priorPan.Y)
+    local dx,dy,dw,dh=compact and 18 or 646,compact and 390 or 122,compact and 564 or 272,compact and 210 or 382
+    local detail=box(panel,dx,dy,dw,dh,shade)
     if selected then
         local n=selected.n
         local equipped=n.active and " • активен" or n.equipped and " • установлен" or ""
-        label(body,0,204,408,24,n.title..equipped..(n.price and " • "..n.price.." кр." or ""),15,upgradeColors[n.state],bold).TextWrapped=true
+        label(detail,12,10,dw-24,46,n.title..equipped,20,upgradeColors[n.state],bold).TextWrapped=true
+        label(detail,12,56,dw-24,26,upgradeStates[n.state]..(n.price and " • "..n.price.." кр." or ""),16,white,bold).TextWrapped=true
         local details={}
         if n.detail then table.insert(details,n.detail) end
         if n.reason then table.insert(details,n.reason) end
+        if n.requirement and n.requirement~=n.reason then table.insert(details,n.requirement) end
+        if n.compatible then table.insert(details,"Подходящие корпуса: "..table.concat(n.compatible,", ")) end
+        if n.reputation then table.insert(details,"Репутация "..n.reputation.faction.." ≥ "..n.reputation.minimum) end
         if n.needsDistrict then table.insert(details,"Выберите район на станции.") end
         if n.grantMissing and #n.grantMissing>0 then table.insert(details,"Грант: "..table.concat(n.grantMissing,", ")) end
         local req={}
         for _,id in ipairs(n.requires or {}) do table.insert(req,nodeById[id] and nodeById[id].title or id) end
         if #req>0 then table.insert(details,"Требуется: "..table.concat(req," + ")) end
         if n.state=="available" and not n.actionReady then table.insert(details,"Действие доступно в подходящем порту/корпусе.") end
-        -- Explicit link to the original purchase/equip screen. The tree
-        -- never submits a command; the canonical UI still shows its quote.
         local nextPage,nextHull,cta
-        if not inOutlands(s) and not inRaid(s) then
-            if n.kind=="hull" then
-                nextPage,nextHull,cta=3,tonumber(string.match(n.id,"hull:(%d+)")),"К выбору корабля"
-            elseif n.kind=="module" then
-                nextPage,cta=2,"К установке модулей"
+        if not inOutlands(snap) and not inRaid(snap) then
+            if n.kind=="hull" then nextPage,nextHull,cta=3,tonumber(string.match(n.id,"hull:(%d+)")),"К выбору корабля"
+            elseif n.kind=="module" then nextPage,cta=2,"К установке модулей"
             elseif n.kind=="special" then
                 local id=tonumber(string.match(n.id,"special:(%d+):"))
-                if id==s.p.ship then nextPage,cta=2,"К профильному модулю"
+                if id==snap.p.ship then nextPage,cta=2,"К профильному модулю"
                 elseif id then nextPage,nextHull,cta=3,id,"К выбору корпуса" end
             end
-        elseif inOutlands(s) and (n.kind=="station" or n.kind=="project") then
-            nextPage,cta=12,"К станции"
-        end
-        label(body,0,229,408,cta and 55 or 84,table.concat(details," • "),13,white).TextWrapped=true
+        elseif inOutlands(snap) and (n.kind=="station" or n.kind=="project") then nextPage,cta=12,"К станции" end
+        local detailH=dh-90-(cta and 54 or 12)
+        local textW=dw-36
+        local chars=math.max(1,math.floor(textW/9))
+        local lines=0
+        for _,text in ipairs(details) do lines+=math.max(1,math.ceil((utf8.len(text) or #text)/chars))+1 end
+        local contentH=math.max(detailH,lines*20)
+        local detailScroll=menuViewport(detail)
+        detailScroll.Name="UpgradeDetailViewport"
+        detailScroll.Position=off(12,90)
+        detailScroll.Size=off(dw-24,detailH)
+        detailScroll.CanvasSize=off(dw-24,contentH)
+        detailScroll.ScrollingEnabled=contentH>detailH
+        detailScroll.ScrollBarThickness=contentH>detailH and 8 or 0
+        local text=label(detailScroll,0,0,textW,contentH,table.concat(details,"\n"),15,white)
+        text.TextWrapped=true text.TextYAlignment=Enum.TextYAlignment.Top
         if cta then
-            button(body,0,287,408,28,cta,function()
-                if not snap or snap.mode~="dock" then return end
-                if nextPage==12 then
-                    if not inOutlands(snap) then return end
+            button(detail,12,dh-46,dw-24,36,cta,function()
+                if not upgradeOpen or not snap or snap.mode~="dock" then return end
+                if nextPage==12 then if not inOutlands(snap) then return end
                 elseif inOutlands(snap) or inRaid(snap) then return end
-                page=nextPage
-                if nextHull then shipyardChoice=nextHull end
-                dockPage(snap)
+                closeUpgradeGraph(nextPage,nextHull)
             end,true,ice)
         end
+    else label(detail,12,18,dw-24,54,data.reason or "Данные профиля недоступны",18,steel).TextWrapped=true end
+    label(panel,18,compact and 374 or 508,pw-36,compact and 16 or 18,"Сплошная = требуется · пунктир = раздел • открыто/готово/закрыто",13,steel).TextWrapped=true
+    local seq,pending=snap.seq,snap.stationPending
+    refreshMap=function()
+        if upgradeOpen and (snap.seq~=seq or snap.stationPending~=pending or graphCompact()~=compact) then renderUpgradeGraph(false) end
     end
+    layoutPanels()
+end
+openUpgradeGraph=function()
+    if not snap or snap.mode~="dock" or mapOpen or inRaid(snap) then return end
+    upgradeOpen,mapOpen=true,true
+    upgradeSelected=nil graphZoom=1 graphScroll=nil
+    dock.Visible=false flight.Visible=false overlay.Visible=true
+    renderUpgradeGraph(true)
+    if inOutlands(snap) then graphPan(945,555) end
 end
 
 local dockGroups={
@@ -1087,10 +1243,10 @@ local function dockGroup()
     return 4 -- 4,7,8,9,11 (including nested archive/field notes)
 end
 local function chooseDockPage(section)
+    if section==16 then openUpgradeGraph() return end
     page=section
     if section==3 then shipyardChoice=snap.p.ship end
     if section==8 then advancedFactions=false end
-    if section==16 then upgradeCategory=1 upgradeModule=1 upgradeSelected=nil end
     dockPage(snap)
 end
 local function drawDockNavigation(panel,p)
@@ -1138,12 +1294,9 @@ dockPage=function(s)
         page=14
         label(panel,23,80,408,34,repeatRaid(s) and "Рейд / безопасная гавань" or "Первый рейд / безопасная гавань",17,ice,bold)
     elseif inOutlands(s) then
-        if page~=13 and page~=16 then page=12 end
+        if page~=13 then page=12 end
         label(panel,23,80,225,34,"Станция • развитие",17,ice,bold)
-        button(panel,252,80,180,34,page==16 and "Назад к станции" or "Дерево улучшений",function()
-            if page==16 then page=12 else page=16 upgradeCategory=5 upgradeSelected=nil end
-            dockPage(snap)
-        end,false,ice)
+        button(panel,252,80,180,34,"Дерево улучшений",openUpgradeGraph,false,ice)
     else
         drawDockNavigation(panel,p)
     end
@@ -1151,8 +1304,6 @@ dockPage=function(s)
     local job=A.jobs[p.job]
     if inRaid(s) then
         drawRaidDock(body,s,stats)
-    elseif page==16 then
-        upgradeTree(body,s)
     elseif inOutlands(s) then
         drawSettlementDock(body,s,stats)
     elseif page==1 then
@@ -1169,17 +1320,40 @@ dockPage=function(s)
             label(body,0,100,408,33,"Ремонт "..repair.total.." кр.  •  Нет средств",14,amber)
         end
         line(body,141,408)
+        local choice=starterChoiceKey(s)
+        lastStarterChoice=choice
         label(body,0,148,405,20,"ТЕКУЩАЯ ЦЕЛЬ    /    "..(job and job.faction or "ВЫБОР МАРШРУТА"),13,amber,bold)
-        label(body,0,170,410,30,job and job.name or "Свободный полёт",21,white,bold)
+        label(body,0,170,410,30,choice and "Что сделать с рудой?" or job and job.name or "Свободный полёт",21,white,bold)
         local summary=job and (job.id=="ore" and "Добыть руду в Россыпи • "..p.progress.."/"..job.goal.." т" or job.name.." • "..p.progress.."/"..job.goal) or "Выберите контракт в «Задания» или сюжет ниже."
+        if choice then
+            local here=A.saleQuote(p,"ore",s.now)
+            local quoteProfile=table.clone(p)
+            quoteProfile.system="thalas"
+            local there=A.saleQuote(quoteProfile,"ore",s.now)
+            summary=p.ore.." т: Гавань "..here.." кр.  /  Прилив сейчас "..there.." кр."
+        end
         label(body,0,201,410,20,summary,15,steel)
-        if job and p.progress>=job.goal then
+        if choice then
+            label(body,0,224,408,22,p.seen.lab and "Цена Прилива на сейчас; путь и выбор за вами." or "Для рейса в Прилив нужен ключ Линзы (сюжет J).",14,ice)
+            button(body,0,248,200,30,"К рынку (продать)",function()
+                if starterChoiceKey(snap) then page=6 compare="thalas" dockPage(snap) end
+            end,true,amber)
+            local armor
+            for _,m in ipairs(A.modules) do if m.key=="hp" and p.level.hp<A.maxLevel(m,p.ship) then armor=m break end end
+            if armor then
+                button(body,208,248,200,30,"Обшивка • "..A.cost(armor,p.level.hp).." кр.",function()
+                    if starterChoiceKey(snap) then page=2 dockPage(snap) end
+                end,false,ice)
+            else
+                button(body,208,248,200,30,"К модулям",function() if starterChoiceKey(snap) then page=2 dockPage(snap) end end,false,ice)
+            end
+        elseif job and p.progress>=job.goal then
             button(body,0,237,408,40,"Забрать награду   +"..job.reward.." кр.",function() send("job",p.job) end,true)
         else
             label(body,0,224,415,22,firstFlightEligible(p) and "Первый полёт: Enter — вылет" or ("G   "..route(p).name.."     /     M   Карта     /     Z   Захват"),15,ice)
             label(body,0,248,415,22,job and job.id=="ore" and "После вылета: G Россыпь → F добыча → H порт" or stats.rockets>0 and "ЛКМ   Лазеры     /     R   Ракета     /     H   Домой" or "ЛКМ   Лазеры     /     Без ракет     /     H   Домой",15,steel)
         end
-        button(body,0,282,408,32,p.sail and "J    Чьи огни видны из дома" or "J    Экспедиция «Три огня»   →   Кромка",UI.expedition,false,amber)
+        button(body,0,282,408,32,choice and "Везти руду • журнал маршрута (J)" or p.sail and "J    Чьи огни видны из дома" or "J    Экспедиция «Три огня»   →   Кромка",UI.expedition,false,amber)
     elseif page==2 then
         for i,m in ipairs(A.modules) do
             local y=(i-1)*51
@@ -1596,10 +1770,17 @@ local function drawGuide(panel)
             label(card,18,173,398,44,"Система "..region.name.."   /   "..site.tag,15,steel)
         end
     end
+    local loom=here and optionalLoom(snap)
+    local loomButton
     if here then
-        label(panel,28,446,880,28,"Подлетите к объекту и замедлитесь до "..A.surveySpeed.." м/с. Автопилот остановится сам.",17,white,bold)
+        label(panel,28,446,loom and 550 or 880,28,"Подлетите к объекту и замедлитесь до "..A.surveySpeed.." м/с. Автопилот остановится сам.",loom and 14 or 17,white,bold).TextWrapped=loom~=nil
         label(panel,28,478,550,24,"X   Тормозите вручную      /      F   Взаимодействуйте после открытия",15,steel)
         local _,observed=A.neutralNext(snap.p)
+        if loom then
+            loomButton=button(panel,612,436,296,34,"",function()
+                if optionalLoom(snap)==loom then setCourse(loom.site) end
+            end,false,amber)
+        end
         button(panel,612,474,296,30,"Пыль и следы  "..observed.."/2",function() switchPage("neutralNotes") end,false,amber)
     else
         local leg=A.surveyLeg(snap.p,guideRegion,guide.places[1].id)
@@ -1609,7 +1790,8 @@ local function drawGuide(panel)
         button(panel,612,453,296,48,"Курс  •  "..leg.name,function() setCourse(leg) end,true)
     end
     refreshMap=function()
-        if A.surveyProgress(snap.p)~=n then switchPage(guideRegion) return end
+        if A.surveyProgress(snap.p)~=n or (here and optionalLoom(snap) or false)~=(loom or false) then switchPage(guideRegion) return end
+        if loomButton then loomButton.Text="Архив • "..lengthText((loom.pos-snap.pos).Magnitude).." / "..loom.seconds.." с / +"..loom.reward.." кр." end
         for site,row in pairs(distances) do
             row.Text=lengthText((site.pos-snap.pos).Magnitude)
         end
@@ -2119,6 +2301,7 @@ local function drawWard()
 end
 
 function UI.ward()
+    if upgradeOpen then closeUpgradeGraph() return end
     if inOutlands(snap) or inRaid(snap) then return end
     if not snap or snap.mode=="down" or (mapOpen and not wardOpen) then return end
     wardOpen=not wardOpen
@@ -2507,7 +2690,8 @@ function UI.update(s)
     if lastMode~=s.mode then
         object=nil
         hud.detail.Visible=false
-        mapOpen,wardOpen=false,false
+        mapOpen,wardOpen,upgradeOpen=false,false,false
+        graphScroll=nil
         guideRegion,refreshMap=nil,nil
         overlay.Visible=false
         dock.Visible=s.mode=="dock"
@@ -2544,6 +2728,8 @@ function UI.update(s)
     elseif s.mode=="dock" and inRaid(s) and lastRaidDockKey~=raidDockKey(s) then
         dockPage(s)
     elseif s.mode=="dock" and inOutlands(s) and (lastStationPending~=s.stationPending or lastProductionKey~=productionKey(s)) then
+        dockPage(s)
+    elseif s.mode=="dock" and page==1 and lastStarterChoice~=starterChoiceKey(s) then
         dockPage(s)
     elseif s.mode=="dock" and page==6 and lastMarketQuote~=A.marketQuote(p,1,s.now) then
         dockPage(s)
@@ -2846,6 +3032,10 @@ function UI.update(s)
             local main=currentGoal(s,site,dest,goal,job,stats)
             if main then hud.job.Text=main end
         end
+    end
+    local loom=firstTips and not object and optionalLoom(s)
+    if loom then
+        hud.extra.Text="Необязательно: L Архив Линзы • "..loom.seconds.." с / +"..loom.reward.." кр."
     end
     -- Replace just the existing third control line, never any combat/context alert.
     if s.mode=="space" and firstFlightEligible(p) and s.safe and not s.zone and not s.danger and not s.pvp

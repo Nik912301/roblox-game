@@ -13,7 +13,7 @@ if(process.argv[2]!=='--suite'){
     const suites=process.argv.includes('--offline-flight')?['server','frontier','storage','transit','routes']:['server','frontier','storage','layout','controls']
     if(process.argv.includes('--extended')&&!suites.includes('routes')) suites.push('transit','routes')
     if(suites.includes('routes')) suites.push('ash-routes')
-    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-First-Light.rbxlx'))
+    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Tech-Atlas.rbxlx'))
     const failures=[]
     for(const name of suites){
         try {
@@ -67,8 +67,8 @@ function gui(id){
         const body=tag==='CHAPTER'?content.replace(/^local A=require\([^\n]+\)\n/,''):content
         source=insert(source,'--'+tag+'--',body)
     }
-    const trees=['UpgradeTree','SettlementRules'].map(name=>
-        'game.ReplicatedStorage.Perigee.'+name+'=(function()\n'+read('src/Shared/'+name+'.lua')+'\nend)()').join('\n')
+    const trees=[['UpgradeTree','src/Shared/UpgradeTree.lua'],['SettlementRules','src/Shared/SettlementRules.lua'],['UpgradeIcons','src/Client/UpgradeIcons.lua']].map(([name,file])=>
+        'game.ReplicatedStorage.Perigee.'+name+'=(function()\n'+read(file)+'\nend)()').join('\n')
     return insert(source,'--TREE_MODULES--',trees)
 }
 

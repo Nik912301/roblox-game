@@ -30,7 +30,7 @@ local UDim2={
     fromOffset=function(x,y) return {0,x,0,y} end,
     fromScale=function(x,y) return {x,0,y,0} end,
 }
-local Enum={TextXAlignment={},Font={},ZIndexBehavior={},HorizontalAlignment={Left="Left",Right="Right"},ScrollingDirection={XY="XY"}}
+local Enum={TextXAlignment={},TextYAlignment={Top="Top"},Font={},ZIndexBehavior={},HorizontalAlignment={Left="Left",Right="Right"},ScrollingDirection={XY="XY"}}
 local Instance={}
 local methods={}
 function methods:GetChildren() return table.clone(self.children) end
@@ -68,7 +68,7 @@ local Chapter=(function()
             end)()
             game.ReplicatedStorage.Perigee.Chapter=Chapter
             local function require(x) return x or A end
-local script={Parent={WaitForChild=function() return {click=function() end} end}}
+local script={Parent={WaitForChild=function(_,name) return game.ReplicatedStorage.Perigee[name] or {click=function() end} end}}
 --TREE_MODULES--
 local UI=(function()
 --UI--
@@ -97,9 +97,15 @@ local function verify()
         x+=p[1]*w+p[2]*parentScale-t.AnchorPoint.X*a
         y+=p[3]*h+p[4]*parentScale-t.AnchorPoint.Y*b
         if t.class=="ScrollingFrame" and t.ScrollingEnabled then
-            assert(x>=0 and x+a<=X+.05 and y>=57 and y+b<=Y+.05,"scroll viewport offscreen")
-            if right>left then assert(x>=right or x+a<=left or y>=bottom or y+b<=top,"scroll viewport overlaps chat") end
-            viewport={x=x,y=y,w=a,h=b,cw=t.CanvasSize[2]*scale,ch=t.CanvasSize[4]*scale}
+            if viewport then
+                -- Nested graph viewport is reachable via its parent's bounded canvas.
+                assert(x>=viewport.x-.05 and y>=viewport.y-.05 and x+a<=viewport.x+viewport.cw+.05 and y+b<=viewport.y+viewport.ch+.05,"nested viewport outside canvas")
+            else
+                assert(x>=0 and x+a<=X+.05 and y>=57 and y+b<=Y+.05,"scroll viewport offscreen")
+                if right>left then assert(x>=right or x+a<=left or y>=bottom or y+b<=top,"scroll viewport overlaps chat") end
+            end
+            local visibleW,visibleH=viewport and math.min(viewport.w,a) or a,viewport and math.min(viewport.h,b) or b
+            viewport={x=x,y=y,w=visibleW,h=visibleH,cw=t.CanvasSize[2]*scale,ch=t.CanvasSize[4]*scale}
             assert(viewport.w>=22 and viewport.h>=22,"scroll viewport unusable")
         end
         if t.class=="TextButton" then
@@ -185,6 +191,7 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             assert(game.ReplicatedStorage.Perigee.UpgradeTree and game.ReplicatedStorage.Perigee.SettlementRules)
             buttons["Корабль"]() verify()["Развитие"]()
             assert(verify()[A.ships[1].name.." • Готово"] and not issued,"upgrade tree missing in generic layout")
+            verify()["Назад  K"]()
             dockTab("База")
         end
         dockTab("Помощь пилоту")

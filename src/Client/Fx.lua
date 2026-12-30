@@ -43,6 +43,31 @@ for k,file in pairs(built) do
     backup[k]=voice(k,"rbxasset://sounds/"..file,loops[k])
 end
 for k,id in pairs(ids) do custom[k]=voice(k,"rbxassetid://"..id,loops[k]) end
+-- Preserve the authorised Engine source and its old pitch limits. Initialise
+-- before the first Play, rather than starting a loop at its default 1x pitch.
+backup.Engine.PlaybackSpeed=.58
+if custom.Engine then custom.Engine.PlaybackSpeed=.85 end
+local enginePitchFallback,enginePitchCustom=.58,.85
+local function enginePitch(speed,dt)
+    -- Old min() reached both ceilings around 248 m/s. Reserve the upper
+    -- part of the same range for open-space cruise and boost instead.
+    speed=math.max(0,speed)
+    local low=math.min(1,speed/200)
+    local fast=math.clamp((speed-200)/420,0,1)
+    local fallback=.58+.42*low+.23*fast
+    local primary=.85+.25*low+.15*fast
+    local blend=1-math.exp(-math.clamp(dt,0,.2)/.22)
+    local function settle(current,target)
+        local nextPitch=current+(target-current)*blend
+        return math.abs(target-nextPitch)<.0001 and target or nextPitch
+    end
+    enginePitchFallback=settle(enginePitchFallback,fallback)
+    enginePitchCustom=settle(enginePitchCustom,primary)
+    if backup.Engine.PlaybackSpeed~=enginePitchFallback then backup.Engine.PlaybackSpeed=enginePitchFallback end
+    -- Track pitch even while loading; the existing volume crossfade then
+    -- admits the original clip at its current pitch without a sudden note.
+    if custom.Engine and custom.Engine.PlaybackSpeed~=enginePitchCustom then custom.Engine.PlaybackSpeed=enginePitchCustom end
+end
 -- Independent cockpit voices: damage cannot interrupt a menu click or Bump.
 -- The uploaded Bump is an extremely quiet, low-frequency contact sound;
 -- reserve it for contacts. Damage uses the much shorter and quieter built-in
@@ -493,8 +518,7 @@ function Fx.frame(cam,s,dt,thrust,shift)
     -- Keep the previous fallback only until the authorized uploaded music is loaded.
     if not ready(key) then score(t,danger,gain) end
     backup.Cabin.PlaybackSpeed=.36
-    backup.Engine.PlaybackSpeed=.58+math.min(.65,s.speed/380)
-    if ready("Engine") then custom.Engine.PlaybackSpeed=.85+math.min(.4,s.speed/620) end
+    enginePitch(flying and s.speed or 0,dt)
     if backup.Warp.IsPlaying then
         backup.Warp.Volume=.19*power
         backup.Warp.PlaybackSpeed=.5+power
