@@ -239,8 +239,35 @@ Atlas.factionContracts={
     {id="artelDeepFreight",faction="Артель",rep=8,port="rune",title="Караван Кромки",objective="В Ковчег: 16 т биошёлка из Таласа",hint="после Поставки каравану",prior="faction:artelSupply",kind="cargo",goods="silk",origin="thalas",goal=16,reward=680,margin=true},
     {id="spectrumDeepAtlas",faction="Спектр",rep=3,port="rune",title="Атлас Кромки",objective="В Ковчег: четыре отметки Таласа и Руны",hint="после Карты двух миров",prior="faction:spectrumAtlas",kind="atlas",regions={"thalas","rune"},goal=4,reward=90},
     {id="eliteRune",faction="Дозор",rep=3,port="rune",title="Знак защитника",objective="В Ковчег: победа над элитой Логова",hint="после сигнала SOS",prior="faction:watchRescue",kind="boss",receipt="boss:runeDen",goal=1,reward=0,trophy="Знак защитника Кромки"},
+    {id="fieldAtlas",faction="Спектр",rep=3,port="rune",title="Полевой атлас Перигея",objective="Остановитесь у трёх контрольных точек",hint="после Забытых маршрутов",prior="archive:archiveEcho",kind="route",goal=3,reward=80},
 }
 function Atlas.factionKey(row) return "faction:"..row.id end
+-- This is a new post-archive route, not a count of the old atlas visits.
+Atlas.fieldContract=Atlas.factionContracts[8]
+Atlas.fieldRoute={
+    {id="belt",system="nacre",note="Россыпь: кобальтовый пояс изменился."},
+    {id="jade",system="thalas",note="Нефрит: шум облаков, частота сети устойчива."},
+    {id="amber",system="rune",note="Янтарь: тепловые следы подтвердили маршрут."},
+}
+Atlas.fieldStart="field:started"
+function Atlas.fieldKey(row) return "field:"..row.id end
+function Atlas.fieldProgress(p)
+    local n=0
+    for _,row in ipairs(Atlas.fieldRoute) do
+        if not p.completed[Atlas.fieldKey(row)] then break end
+        n+=1
+    end
+    return n
+end
+function Atlas.fieldNext(p)
+    if p.completed["faction:fieldAtlas"] or not p.completed[Atlas.fieldStart] or not p.completed["archive:archiveEcho"] then return end
+    return Atlas.fieldRoute[Atlas.fieldProgress(p)+1]
+end
+function Atlas.fieldHint(p)
+    local row=Atlas.fieldNext(p)
+    if row then return Atlas.systems[row.system].name.." / "..Atlas.systems[row.system].byId[row.id].name end
+    return p.completed[Atlas.fieldStart] and "Сдача: Ковчег" or "Начните в порту"
+end
 function Atlas.factionProgress(p,row)
     if row.kind=="cargo" then
         local key,origin=row.goods or "cells",row.origin or "nacre"
@@ -253,6 +280,8 @@ function Atlas.factionProgress(p,row)
         local n=0
         for _,region in ipairs(row.regions or {"nacre"}) do n+=Atlas.surveyProgress(p,region) end
         return math.min(n,row.goal)
+    elseif row.kind=="route" then
+        return Atlas.fieldProgress(p)
     elseif row.kind=="boss" then
         return p.completed[row.receipt] and 1 or 0
     end
@@ -262,6 +291,7 @@ function Atlas.factionState(p,row)
     if p.completed[Atlas.factionKey(row)] then return "done" end
     if row.prior and not p.completed[row.prior] then return "prereq" end
     if p.rep[row.faction]<row.rep then return "rep" end
+    if row.kind=="route" and not p.completed[Atlas.fieldStart] then return "start" end
     if Atlas.factionProgress(p,row)<row.goal then return "goal" end
     if p.system~=row.port then return "port" end
     return "ready"

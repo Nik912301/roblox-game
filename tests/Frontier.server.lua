@@ -845,3 +845,76 @@ do
     assert(e.hp==0 and earned(p)==0 and p[1].p.progress==0,"token finish collected bounty")
     print("PASS PvE weighted participation: 4 profiles, exact capped budget, small contribution, inactive/stale/far, cooldown and token finish")
 end
+
+-- FIELD ROUTE: actual voluntary command, sequential stopped visits and existing faction claim.
+do
+    local net=World.network()
+    local p=Profile.new()
+    p.rep["Спектр"]=3
+    p.seen.lab,p.seen.jade=true,true
+    for _,guide in pairs(A.guides) do
+        for _,place in ipairs(guide.places) do p.visits[place.id]=true end
+    end
+    local w=net.nacre
+    local s=w:add(71,"Explorer",p,"test")
+    local row=A.fieldContract
+    assert(A.factionState(p,row)=="prereq" and A.fieldProgress(p)==0)
+    w:command(s,"fieldStart")
+    assert(not p.completed[A.fieldStart])
+    for _,entry in ipairs(A.archiveTrail) do p.completed[A.archiveKey(entry)]=true end
+    assert(A.factionState(p,row)=="start")
+    w:command(s,"faction",8)
+    assert(p.credits==100 and not p.completed[A.factionKey(row)])
+    w:command(s,"fieldStart")
+    assert(p.completed[A.fieldStart] and A.factionState(p,row)=="goal")
+    w:command(s,"fieldStart")
+    w:command(s,"launch")
+    local function at(id,speed)
+        local site=w.system.byId[id]
+        s.pos=site.pos-site.pos.Unit*site.stop
+        s.vel=V(speed or 0,0,0)
+        s.nav=nil
+        s.input={}
+        w:step(1/30)
+    end
+    at("gas",0)
+    assert(A.fieldProgress(p)==0,"old atlas visit counted")
+    at("belt",60)
+    assert(A.fieldProgress(p)==0,"moving pilot counted")
+    at("belt",0)
+    assert(A.fieldProgress(p)==1 and string.find(s.message,"Россыпь",1,true))
+    at("belt",0)
+    assert(A.fieldProgress(p)==1,"repeat stop")
+    local function transfer(id,nextSystem)
+        at(id,0)
+        w.time=math.max(w.time,s.nextJump)
+        w:command(s,"use")
+        assert(s.world==net[nextSystem] and p.system==nextSystem)
+        w=s.world
+    end
+    transfer("gate","thalas")
+    at("garden",0)
+    assert(A.fieldProgress(p)==1)
+    at("jade",0)
+    assert(A.fieldProgress(p)==2 and string.find(s.message,"Нефрит",1,true))
+    local saved=Profile.read(p)
+    assert(A.fieldProgress(saved)==2 and saved.completed[A.fieldStart])
+    local gap=Profile.read(p)
+    gap.completed[A.fieldKey(A.fieldRoute[2])]=nil
+    gap.completed[A.fieldKey(A.fieldRoute[3])]=true
+    assert(A.fieldProgress(Profile.read(gap))==1 and not Profile.read(gap).completed[A.fieldKey(A.fieldRoute[3])])
+    transfer("arch","rune")
+    at("amber",0)
+    assert(A.fieldProgress(p)==3 and string.find(s.message,"Янтарь",1,true))
+    assert(p.credits==100)
+    w:dock(s)
+    assert(A.factionState(p,row)=="ready")
+    w:command(s,"faction",8)
+    assert(p.credits==180 and p.rep["Спектр"]==5 and p.completed[A.factionKey(row)])
+    w:command(s,"faction",8)
+    w:command(s,"fieldStart")
+    assert(p.credits==180 and A.factionState(p,row)=="done" and not A.fieldNext(p))
+    local restored=Profile.read(p)
+    assert(restored.credits==180 and A.factionState(restored,row)=="done")
+    print("PASS field atlas voluntary route: prerequisite, no old visits, stop/order, gates, save, one-time 80 credits")
+end

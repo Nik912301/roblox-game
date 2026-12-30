@@ -31186,7 +31186,7 @@ local function sector(sys)
     for i,rock in ipairs(rocks[sys.id]) do stone(rock.pos,rock.size,i,rock.kind) end
     for _,zone in ipairs(A.patrols or {}) do
         if zone.base and zone.system==sys.id then
-            Detail.pirateBase(space,C(zone.pos)*R(.18,.5,0),zone.name)
+            Detail.pirateBase(space,C(zone.pos)*R(.18,.5,0),zone.name,zone.risk)
         end
     end
     -- Geometry follows the authoritative archive coordinates; no extra target,
@@ -31486,6 +31486,9 @@ local function pinInfo(p,snap)
             local progress=A.factionProgress(p,row).."/"..row.goal
             local state=A.factionState(p,row)
             local target=A.systems[row.port].byId.port.name
+            if row.kind=="route" and (state=="goal" or state=="start") then
+                return row.title,progress.."  •  "..A.fieldHint(p)
+            end
             local extra=state=="rep" and ("Реп. "..p.rep[row.faction].."/"..row.rep) or state=="prereq" and "Пред. поручение" or state=="ready" and "Сдать" or state=="port" and "Сдать" or "Цель"
             return row.title,progress.."  •  "..extra.."  •  "..target
         end
@@ -31936,12 +31939,14 @@ dockPage=function(s)
             local color=state=="ready" and ice or (state=="rep" or state=="prereq") and red or amber
             label(body,0,y,294,23,row.faction.."  /  "..row.title,16,color,bold)
             label(body,0,y+23,408,20,row.objective,13,white)
-            label(body,0,y+44,300,19,"Реп. "..p.rep[row.faction].."/"..row.rep.."  •  "..row.hint.."  •  "..count.."/"..row.goal,12,steel)
+            local hint=row.kind=="route" and state~="prereq" and state~="rep" and A.fieldHint(p) or row.hint
+            label(body,0,y+44,300,19,"Реп. "..p.rep[row.faction].."/"..row.rep.."  •  "..hint.."  •  "..count.."/"..row.goal,12,steel)
             button(body,300,y+35,108,27,pinTitle(row,i),function() togglePin(row) dockPage(snap) end,false,ice)
-            local title=state=="ready" and (row.trophy and "Забрать знак" or "+"..row.reward.." кр.") or (state=="rep" or state=="prereq") and "Закрыто" or state=="port" and "В другой порт" or "Выполните"
+            local title=state=="ready" and (row.trophy and "Забрать знак" or "+"..row.reward.." кр.") or (state=="rep" or state=="prereq") and "Закрыто" or state=="port" and "В другой порт" or state=="start" and "Начать" or "Выполните"
             button(body,300,y,108,32,title,function()
-                if state=="ready" then send("faction",i) end
-            end,state=="ready",color)
+                if state=="ready" then send("faction",i)
+                elseif state=="start" and row.kind=="route" then send("fieldStart") end
+            end,state=="ready" or state=="start",color)
             line(body,y+66,408)
         end
         if opened==0 then label(body,0,0,408,27,"Поручения в разделе закрыты",18,ice,bold) end
@@ -32099,12 +32104,14 @@ local function drawJobs(panel)
     for i,row in ipairs(A.factionContracts) do
         local state=A.factionState(p,row)
         if state=="done" then continue end
-        local y=70+visible*50
+        local y=70+visible*45
         visible+=1
         label(panel,28,y,670,24,row.faction.."  /  "..row.title.."  •  "..A.factionProgress(p,row).."/"..row.goal,16,white,bold)
-        label(panel,28,y+24,670,20,row.objective.."  •  "..(state=="rep" and "Реп. "..p.rep[row.faction].."/"..row.rep or state=="prereq" and row.hint or state=="goal" and row.hint or "К сдаче"),13,steel)
+        local hint=state=="rep" and "Реп. "..p.rep[row.faction].."/"..row.rep or state=="prereq" and row.hint
+            or row.kind=="route" and A.fieldHint(p) or state=="goal" and row.hint or "К сдаче"
+        label(panel,28,y+22,670,19,row.objective.."  •  "..hint,13,steel)
         button(panel,735,y,172,40,pinTitle(row,i),function() togglePin(row) switchPage("jobs") end,false,ice)
-        line(panel,y+46,880)
+        line(panel,y+42,880)
     end
     if visible==0 then label(panel,28,70,880,30,"Все фракционные поручения выполнены",18,ice) end
     local nextRow,done=A.archiveNext(p)
@@ -33455,23 +33462,28 @@ function D.archiveMarker(parent,cf,key)
 end
 -- A pirate base is a compact, unmistakable silhouette, sized to its
 -- server sphere (server movement, not these local parts, handles collisions).
-function D.pirateBase(parent,cf,name)
+function D.pirateBase(parent,cf,name,risk)
     local model=Instance.new("Model")
     model.Name=name or "PirateOutpost"
-    local rust,alarm=rgb(88,44,38),rgb(255,92,68)
+    local fort=risk==4
+    local rust,alarm=rgb(103,64,52),rgb(218,90,68)
+    -- A compact sloping hideout (P3), versus a squared defensive fort (P4).
+    -- The core, all mounting frames and their existing box extents stay fixed.
     panel(model,cf,V(70,52,80),ink,Enum.Material.Metal)
     panel(model,cf*C(0,0,-34),V(49,36,22),rust,Enum.Material.DiamondPlate)
-    panel(model,cf*C(0,0,-46),V(37,13,2),alarm,neon)
-    panel(model,cf*C(0,24,0),V(56,16,67),rust,Enum.Material.CorrodedMetal)
+    panel(model,cf*C(0,0,-46),V(37,13,2),alarm,neon).Transparency=.23
+    panel(model,cf*C(0,24,0),V(56,16,67),fort and rgb(106,91,93) or rust,Enum.Material.CorrodedMetal,fort and "block" or "fin")
     for i=0,3 do
         local q=cf*R(0,i*math.pi/2,0)
-        panel(model,q*C(45,0,0),V(24,16,28),rust,Enum.Material.DiamondPlate)
-        panel(model,q*C(57,0,0),V(4,11,12),alarm,neon)
-        panel(model,q*C(35,25,0),V(15,9,29),silver,Enum.Material.CorrodedMetal)
+        panel(model,q*C(45,0,0),V(24,16,28),rust,Enum.Material.DiamondPlate,fort and "block" or "fin")
+        panel(model,q*C(57,0,0),V(4,11,12),alarm,neon).Transparency=.18
+        panel(model,q*C(35,25,0),V(15,9,29),fort and rgb(153,154,158) or rgb(118,123,128),Enum.Material.CorrodedMetal,fort and "fin" or "block")
     end
     for _,sign in ipairs({-1,1}) do
-        panel(model,cf*C(sign*17,39,7),V(5,23,5),silver)
-        panel(model,cf*C(sign*17,52,7),V(7,4,7),alarm,neon)
+        -- A P4 fort uses heavier existing mast housings, within the original
+        -- station envelope. Their centres, height and cap mount stay unchanged.
+        panel(model,cf*C(sign*17,39,7),V(fort and 12 or 5,23,fort and 9 or 5),fort and silver or rgb(115,124,134),Enum.Material.Metal)
+        panel(model,cf*C(sign*17,52,7),V(7,4,7),alarm,neon).Transparency=.20
         panel(model,cf*C(sign*45,-18,0),V(21,8,36),rust,nil,"fin")
     end
     D.factionMark(model,cf*C(0,17,-50),"ash",16,"База")
@@ -34390,8 +34402,35 @@ Atlas.factionContracts={
     {id="artelDeepFreight",faction="Артель",rep=8,port="rune",title="Караван Кромки",objective="В Ковчег: 16 т биошёлка из Таласа",hint="после Поставки каравану",prior="faction:artelSupply",kind="cargo",goods="silk",origin="thalas",goal=16,reward=680,margin=true},
     {id="spectrumDeepAtlas",faction="Спектр",rep=3,port="rune",title="Атлас Кромки",objective="В Ковчег: четыре отметки Таласа и Руны",hint="после Карты двух миров",prior="faction:spectrumAtlas",kind="atlas",regions={"thalas","rune"},goal=4,reward=90},
     {id="eliteRune",faction="Дозор",rep=3,port="rune",title="Знак защитника",objective="В Ковчег: победа над элитой Логова",hint="после сигнала SOS",prior="faction:watchRescue",kind="boss",receipt="boss:runeDen",goal=1,reward=0,trophy="Знак защитника Кромки"},
+    {id="fieldAtlas",faction="Спектр",rep=3,port="rune",title="Полевой атлас Перигея",objective="Остановитесь у трёх контрольных точек",hint="после Забытых маршрутов",prior="archive:archiveEcho",kind="route",goal=3,reward=80},
 }
 function Atlas.factionKey(row) return "faction:"..row.id end
+-- This is a new post-archive route, not a count of the old atlas visits.
+Atlas.fieldContract=Atlas.factionContracts[8]
+Atlas.fieldRoute={
+    {id="belt",system="nacre",note="Россыпь: кобальтовый пояс изменился."},
+    {id="jade",system="thalas",note="Нефрит: шум облаков, частота сети устойчива."},
+    {id="amber",system="rune",note="Янтарь: тепловые следы подтвердили маршрут."},
+}
+Atlas.fieldStart="field:started"
+function Atlas.fieldKey(row) return "field:"..row.id end
+function Atlas.fieldProgress(p)
+    local n=0
+    for _,row in ipairs(Atlas.fieldRoute) do
+        if not p.completed[Atlas.fieldKey(row)] then break end
+        n+=1
+    end
+    return n
+end
+function Atlas.fieldNext(p)
+    if p.completed["faction:fieldAtlas"] or not p.completed[Atlas.fieldStart] or not p.completed["archive:archiveEcho"] then return end
+    return Atlas.fieldRoute[Atlas.fieldProgress(p)+1]
+end
+function Atlas.fieldHint(p)
+    local row=Atlas.fieldNext(p)
+    if row then return Atlas.systems[row.system].name.." / "..Atlas.systems[row.system].byId[row.id].name end
+    return p.completed[Atlas.fieldStart] and "Сдача: Ковчег" or "Начните в порту"
+end
 function Atlas.factionProgress(p,row)
     if row.kind=="cargo" then
         local key,origin=row.goods or "cells",row.origin or "nacre"
@@ -34404,6 +34443,8 @@ function Atlas.factionProgress(p,row)
         local n=0
         for _,region in ipairs(row.regions or {"nacre"}) do n+=Atlas.surveyProgress(p,region) end
         return math.min(n,row.goal)
+    elseif row.kind=="route" then
+        return Atlas.fieldProgress(p)
     elseif row.kind=="boss" then
         return p.completed[row.receipt] and 1 or 0
     end
@@ -34413,6 +34454,7 @@ function Atlas.factionState(p,row)
     if p.completed[Atlas.factionKey(row)] then return "done" end
     if row.prior and not p.completed[row.prior] then return "prereq" end
     if p.rep[row.faction]&lt;row.rep then return "rep" end
+    if row.kind=="route" and not p.completed[Atlas.fieldStart] then return "start" end
     if Atlas.factionProgress(p,row)&lt;row.goal then return "goal" end
     if p.system~=row.port then return "port" end
     return "ready"
@@ -36104,6 +36146,14 @@ function Profile.read(data)
             if data.completed[key]~=true then break end
             p.completed[key]=true
         end
+        if p.completed["archive:archiveEcho"] and data.completed[A.fieldStart]==true then
+            p.completed[A.fieldStart]=true
+            for _,row in ipairs(A.fieldRoute) do
+                local key=A.fieldKey(row)
+                if data.completed[key]~=true then break end
+                p.completed[key]=true
+            end
+        end
         for i,job in ipairs(A.jobs) do
             if data.completed[job.id]==true then
                 p.completed[job.id]=true
@@ -36222,6 +36272,7 @@ function Profile.factionClaim(p,index)
     if state=="done" then return "Поручение уже закрыто" end
     if state=="prereq" then return "Откроется "..row.hint end
     if state=="rep" then return "Нужна репутация "..row.faction.." ≥ "..row.rep.."  /  "..row.hint end
+    if state=="start" then return "Сначала начните полевой маршрут" end
     if state=="goal" then return "Ещё не выполнено  /  "..row.objective end
     if state=="port" then return "Сдайте в порту «"..A.systems[row.port].byId.port.name.."»" end
     if state~="ready" then return end
@@ -36957,6 +37008,14 @@ function World:command(s,cmd,arg)
         if s.mode=="space" and A.pvpSector(self.system,s.pos) then Combat.pvpSelect(self,s) end
         return
     end
+    if cmd=="fieldStart" then
+        local row=A.fieldContract
+        if s.mode=="dock" and row.kind=="route" and A.factionState(s.p,row)=="start" then
+            s.p.completed[A.fieldStart]=true
+            self:note(s,"Спектр: проверка маршрутов  /  Нейра, Россыпь  •  журнал задач")
+        end
+        return
+    end
     if cmd=="power" then
         if s.mode~="space" or self.time&lt;(s.switchAt or 0) then return end
         s.power=(s.power or 1)%#A.power+1
@@ -37258,6 +37317,11 @@ function World:step(dt)
                 s.p.visits[site.id]=true
                 local n,total=A.surveyProgress(s.p)
                 self:note(s,site.name.."  •  Атлас "..n.."/"..total.."   /   L  Запись     F  Действие")
+            end
+            local field=A.fieldNext(s.p)
+            if field and field.system==self.system.id and site and site.id==field.id and A.protected(self.system,s.pos) then
+                s.p.completed[A.fieldKey(field)]=true
+                self:note(s,field.note.."  •  "..A.fieldProgress(s.p).."/3")
             end
         end
     end

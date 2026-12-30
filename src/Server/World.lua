@@ -348,6 +348,14 @@ function World:command(s,cmd,arg)
         if s.mode=="space" and A.pvpSector(self.system,s.pos) then Combat.pvpSelect(self,s) end
         return
     end
+    if cmd=="fieldStart" then
+        local row=A.fieldContract
+        if s.mode=="dock" and row.kind=="route" and A.factionState(s.p,row)=="start" then
+            s.p.completed[A.fieldStart]=true
+            self:note(s,"Спектр: проверка маршрутов  /  Нейра, Россыпь  •  журнал задач")
+        end
+        return
+    end
     if cmd=="power" then
         if s.mode~="space" or self.time<(s.switchAt or 0) then return end
         s.power=(s.power or 1)%#A.power+1
@@ -649,6 +657,11 @@ function World:step(dt)
                 s.p.visits[site.id]=true
                 local n,total=A.surveyProgress(s.p)
                 self:note(s,site.name.."  •  Атлас "..n.."/"..total.."   /   L  Запись     F  Действие")
+            end
+            local field=A.fieldNext(s.p)
+            if field and field.system==self.system.id and site and site.id==field.id and A.protected(self.system,s.pos) then
+                s.p.completed[A.fieldKey(field)]=true
+                self:note(s,field.note.."  •  "..A.fieldProgress(s.p).."/3")
             end
         end
     end

@@ -154,3 +154,10 @@ Frontier 14 blocks PASS, including PvE weighted participation (4 profiles, budge
 MultiplayerNPC PASS 1/2/4/8 pilots (2/3/5/8 enemies), cap 6/8/12/14, shared cap 12/14, oversubscribed 14/14 reserve 2+2+2.
 Layout 135 scenarios, 11804 views, 121213 bounds PASS. Actual contact-loop mock compared baseline: unchanged visibility/name/fade and 21 instances, distinct monochrome markers and radar shapes, no repeated shape writes, PvP red unchanged.
 Earlier FlightWear report retained as the tested baseline; no repeated route QA. Actual 2-client Studio/visual appearance still not verified. No Roblox experience publication or new audio IDs.
+
+FRONTIER ATLAS — 30.12.2026
+Build --release MATCH SHA256 46c450bb0bf070ef1bf1afe10434b2a216e22e595b03e12f0418870aca671ad8; 40 Luau files compile PASS.
+Frontier 15 blocks PASS including complete voluntary field atlas route (precondition, stop/order, gate transfer, saved progress, one-time 80 credits).
+Storage fixture updated for eighth contract; durable field atlas claim PASS rejected write, lost acknowledgement, stale replay and rejoin. All previous storage scenarios PASS.
+Layout 135 scenarios, 11819 views, 123130 bounds PASS. Four outposts, 25 inert parts each, exact centers/orientation/names/WorldPivot and faction signs; P3 5 faceted parts; P4 4 faceted braces and 2 thicker mast housings. Agent additionally compared mesh extents and reviewed rendered comparison. No extended collision or new part.
+Previous Coop and FlightWear reports are baseline results, not repeated. Actual multiplayer Studio and visual appearance unverified. No new audio IDs or production experience publication.

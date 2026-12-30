@@ -321,23 +321,28 @@ function D.archiveMarker(parent,cf,key)
 end
 -- A pirate base is a compact, unmistakable silhouette, sized to its
 -- server sphere (server movement, not these local parts, handles collisions).
-function D.pirateBase(parent,cf,name)
+function D.pirateBase(parent,cf,name,risk)
     local model=Instance.new("Model")
     model.Name=name or "PirateOutpost"
-    local rust,alarm=rgb(88,44,38),rgb(255,92,68)
+    local fort=risk==4
+    local rust,alarm=rgb(103,64,52),rgb(218,90,68)
+    -- A compact sloping hideout (P3), versus a squared defensive fort (P4).
+    -- The core, all mounting frames and their existing box extents stay fixed.
     panel(model,cf,V(70,52,80),ink,Enum.Material.Metal)
     panel(model,cf*C(0,0,-34),V(49,36,22),rust,Enum.Material.DiamondPlate)
-    panel(model,cf*C(0,0,-46),V(37,13,2),alarm,neon)
-    panel(model,cf*C(0,24,0),V(56,16,67),rust,Enum.Material.CorrodedMetal)
+    panel(model,cf*C(0,0,-46),V(37,13,2),alarm,neon).Transparency=.23
+    panel(model,cf*C(0,24,0),V(56,16,67),fort and rgb(106,91,93) or rust,Enum.Material.CorrodedMetal,fort and "block" or "fin")
     for i=0,3 do
         local q=cf*R(0,i*math.pi/2,0)
-        panel(model,q*C(45,0,0),V(24,16,28),rust,Enum.Material.DiamondPlate)
-        panel(model,q*C(57,0,0),V(4,11,12),alarm,neon)
-        panel(model,q*C(35,25,0),V(15,9,29),silver,Enum.Material.CorrodedMetal)
+        panel(model,q*C(45,0,0),V(24,16,28),rust,Enum.Material.DiamondPlate,fort and "block" or "fin")
+        panel(model,q*C(57,0,0),V(4,11,12),alarm,neon).Transparency=.18
+        panel(model,q*C(35,25,0),V(15,9,29),fort and rgb(153,154,158) or rgb(118,123,128),Enum.Material.CorrodedMetal,fort and "fin" or "block")
     end
     for _,sign in ipairs({-1,1}) do
-        panel(model,cf*C(sign*17,39,7),V(5,23,5),silver)
-        panel(model,cf*C(sign*17,52,7),V(7,4,7),alarm,neon)
+        -- A P4 fort uses heavier existing mast housings, within the original
+        -- station envelope. Their centres, height and cap mount stay unchanged.
+        panel(model,cf*C(sign*17,39,7),V(fort and 12 or 5,23,fort and 9 or 5),fort and silver or rgb(115,124,134),Enum.Material.Metal)
+        panel(model,cf*C(sign*17,52,7),V(7,4,7),alarm,neon).Transparency=.20
         panel(model,cf*C(sign*45,-18,0),V(21,8,36),rust,nil,"fin")
     end
     D.factionMark(model,cf*C(0,17,-50),"ash",16,"База")

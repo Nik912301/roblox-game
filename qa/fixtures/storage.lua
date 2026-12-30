@@ -95,7 +95,7 @@ assert(again.credits==287 and again.survey.found.beltOuter)
 print("PASS salvage save rejection, lost reply and replay after rejoin")
 do
     local A=modules.Atlas
-    assert(#A.factionContracts==7)
+    assert(#A.factionContracts==8)
     local test=Profile.new()
     local board=A.factionContracts
     assert(A.factionState(test,board[1])=="rep" and A.factionProgress(test,board[1])==0)
@@ -275,6 +275,33 @@ do
     Storage.port(player,again,"archive",1,"space",A.archiveTrail[1].pos)
     assert(again.credits==cash+5 and A.archiveNext(again)==A.archiveTrail[2])
     print("PASS linked 3-system archive trail, protected sites, scan interruption, forged claim, old save, failed write and replay")
+end
+-- Field route uses the durable existing faction claim, including ambiguous ack.
+do
+    local A=modules.Atlas
+    local row=A.fieldContract
+    again.system="rune"
+    again.rep[row.faction]=3
+    for _,step in ipairs(A.archiveTrail) do again.completed[A.archiveKey(step)]=true end
+    again.completed[A.fieldStart]=true
+    for _,step in ipairs(A.fieldRoute) do again.completed[A.fieldKey(step)]=true end
+    assert(A.factionState(again,row)=="ready")
+    local cash=again.credits
+    assert(Storage.save(player,again,true))
+    again=Storage.load(player)
+    assert(A.fieldProgress(again)==3 and A.factionState(again,row)=="ready")
+    local stale=Profile.read(again)
+    locked=true Storage.port(player,again,"faction",8,"dock",Vector3.zero) locked=false
+    assert(again.credits==cash and not again.completed[A.factionKey(row)])
+    lost=true Storage.port(player,again,"faction",8,"dock",Vector3.zero) lost=false
+    assert(again.credits==cash+80 and again.rep[row.faction]==5 and again.completed[A.factionKey(row)])
+    Storage.port(player,stale,"faction",8,"dock",Vector3.zero)
+    assert(stale.credits==cash and not stale.completed[A.factionKey(row)])
+    assert(Storage.save(player,again,true))
+    again=Storage.load(player)
+    Storage.port(player,again,"faction",8,"dock",Vector3.zero)
+    assert(again.credits==cash+80 and A.factionState(again,row)=="done")
+    print("PASS field atlas durable faction receipt, rejected write, lost acknowledgement and stale replay")
 end
 record.owner="different session"
 assert(not Storage.save(player,again,false))

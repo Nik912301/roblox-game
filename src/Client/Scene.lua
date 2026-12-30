@@ -407,7 +407,7 @@ local function sector(sys)
     for i,rock in ipairs(rocks[sys.id]) do stone(rock.pos,rock.size,i,rock.kind) end
     for _,zone in ipairs(A.patrols or {}) do
         if zone.base and zone.system==sys.id then
-            Detail.pirateBase(space,C(zone.pos)*R(.18,.5,0),zone.name)
+            Detail.pirateBase(space,C(zone.pos)*R(.18,.5,0),zone.name,zone.risk)
         end
     end
     -- Geometry follows the authoritative archive coordinates; no extra target,

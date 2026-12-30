@@ -135,6 +135,14 @@ function Profile.read(data)
             if data.completed[key]~=true then break end
             p.completed[key]=true
         end
+        if p.completed["archive:archiveEcho"] and data.completed[A.fieldStart]==true then
+            p.completed[A.fieldStart]=true
+            for _,row in ipairs(A.fieldRoute) do
+                local key=A.fieldKey(row)
+                if data.completed[key]~=true then break end
+                p.completed[key]=true
+            end
+        end
         for i,job in ipairs(A.jobs) do
             if data.completed[job.id]==true then
                 p.completed[job.id]=true
@@ -253,6 +261,7 @@ function Profile.factionClaim(p,index)
     if state=="done" then return "Поручение уже закрыто" end
     if state=="prereq" then return "Откроется "..row.hint end
     if state=="rep" then return "Нужна репутация "..row.faction.." ≥ "..row.rep.."  /  "..row.hint end
+    if state=="start" then return "Сначала начните полевой маршрут" end
     if state=="goal" then return "Ещё не выполнено  /  "..row.objective end
     if state=="port" then return "Сдайте в порту «"..A.systems[row.port].byId.port.name.."»" end
     if state~="ready" then return end

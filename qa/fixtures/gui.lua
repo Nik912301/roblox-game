@@ -265,6 +265,36 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             issued,index=nil,nil
             assert(advanced["Закрыто"])()
             assert(not issued,"Advanced prerequisite gate sent action")
+            -- Field atlas is voluntary; prior atlas visits never start it.
+            for _,entry in ipairs(A.archiveTrail) do profile.completed[A.archiveKey(entry)]=true end
+            profile.rep["Спектр"]=3
+            s.seq+=1 UI.update(s)
+            local field=verify()
+            assert(field["Начать"] and not issued)
+            field["Начать"]()
+            assert(issued=="fieldStart")
+            issued,index=nil,nil
+            profile.completed[A.fieldStart]=true
+            s.seq+=1 UI.update(s)
+            assert(verify()["Закрепить 8"])()
+            assert(verify()["Снять 8"] and not issued)
+            verify()["Снять 8"]()
+            if profile.system=="rune" then
+                for _,entry in ipairs(A.fieldRoute) do profile.completed[A.fieldKey(entry)]=true end
+                s.seq+=1 UI.update(s)
+                assert(verify()["+80 кр."])()
+                assert(issued=="faction" and index==8)
+                profile.completed[A.factionKey(A.fieldContract)]=true
+                s.seq+=1 UI.update(s)
+                assert(not verify()["Закрепить 8"] and not verify()["+80 кр."])
+                profile.completed[A.factionKey(A.fieldContract)]=nil
+                for _,entry in ipairs(A.fieldRoute) do profile.completed[A.fieldKey(entry)]=nil end
+            end
+            issued,index=nil,nil
+            profile.completed[A.fieldStart]=nil
+            profile.rep["Спектр"]=0
+            for _,entry in ipairs(A.archiveTrail) do profile.completed[A.archiveKey(entry)]=nil end
+            s.seq+=1 UI.update(s)
             if profile.system=="rune" then
                 profile.completed["faction:watchRescue"]=true
                 profile.completed["boss:runeDen"]=true

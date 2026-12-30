@@ -46,6 +46,9 @@ local function pinInfo(p,snap)
             local progress=A.factionProgress(p,row).."/"..row.goal
             local state=A.factionState(p,row)
             local target=A.systems[row.port].byId.port.name
+            if row.kind=="route" and (state=="goal" or state=="start") then
+                return row.title,progress.."  •  "..A.fieldHint(p)
+            end
             local extra=state=="rep" and ("Реп. "..p.rep[row.faction].."/"..row.rep) or state=="prereq" and "Пред. поручение" or state=="ready" and "Сдать" or state=="port" and "Сдать" or "Цель"
             return row.title,progress.."  •  "..extra.."  •  "..target
         end
@@ -496,12 +499,14 @@ dockPage=function(s)
             local color=state=="ready" and ice or (state=="rep" or state=="prereq") and red or amber
             label(body,0,y,294,23,row.faction.."  /  "..row.title,16,color,bold)
             label(body,0,y+23,408,20,row.objective,13,white)
-            label(body,0,y+44,300,19,"Реп. "..p.rep[row.faction].."/"..row.rep.."  •  "..row.hint.."  •  "..count.."/"..row.goal,12,steel)
+            local hint=row.kind=="route" and state~="prereq" and state~="rep" and A.fieldHint(p) or row.hint
+            label(body,0,y+44,300,19,"Реп. "..p.rep[row.faction].."/"..row.rep.."  •  "..hint.."  •  "..count.."/"..row.goal,12,steel)
             button(body,300,y+35,108,27,pinTitle(row,i),function() togglePin(row) dockPage(snap) end,false,ice)
-            local title=state=="ready" and (row.trophy and "Забрать знак" or "+"..row.reward.." кр.") or (state=="rep" or state=="prereq") and "Закрыто" or state=="port" and "В другой порт" or "Выполните"
+            local title=state=="ready" and (row.trophy and "Забрать знак" or "+"..row.reward.." кр.") or (state=="rep" or state=="prereq") and "Закрыто" or state=="port" and "В другой порт" or state=="start" and "Начать" or "Выполните"
             button(body,300,y,108,32,title,function()
-                if state=="ready" then send("faction",i) end
-            end,state=="ready",color)
+                if state=="ready" then send("faction",i)
+                elseif state=="start" and row.kind=="route" then send("fieldStart") end
+            end,state=="ready" or state=="start",color)
             line(body,y+66,408)
         end
         if opened==0 then label(body,0,0,408,27,"Поручения в разделе закрыты",18,ice,bold) end
@@ -659,12 +664,14 @@ local function drawJobs(panel)
     for i,row in ipairs(A.factionContracts) do
         local state=A.factionState(p,row)
         if state=="done" then continue end
-        local y=70+visible*50
+        local y=70+visible*45
         visible+=1
         label(panel,28,y,670,24,row.faction.."  /  "..row.title.."  •  "..A.factionProgress(p,row).."/"..row.goal,16,white,bold)
-        label(panel,28,y+24,670,20,row.objective.."  •  "..(state=="rep" and "Реп. "..p.rep[row.faction].."/"..row.rep or state=="prereq" and row.hint or state=="goal" and row.hint or "К сдаче"),13,steel)
+        local hint=state=="rep" and "Реп. "..p.rep[row.faction].."/"..row.rep or state=="prereq" and row.hint
+            or row.kind=="route" and A.fieldHint(p) or state=="goal" and row.hint or "К сдаче"
+        label(panel,28,y+22,670,19,row.objective.."  •  "..hint,13,steel)
         button(panel,735,y,172,40,pinTitle(row,i),function() togglePin(row) switchPage("jobs") end,false,ice)
-        line(panel,y+46,880)
+        line(panel,y+42,880)
     end
     if visible==0 then label(panel,28,70,880,30,"Все фракционные поручения выполнены",18,ice) end
     local nextRow,done=A.archiveNext(p)
