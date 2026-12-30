@@ -43,11 +43,13 @@ for k,file in pairs(built) do
     backup[k]=voice(k,"rbxasset://sounds/"..file,loops[k])
 end
 for k,id in pairs(ids) do custom[k]=voice(k,"rbxassetid://"..id,loops[k]) end
--- Independent cockpit voices: an impact cannot interrupt a menu click or
--- the existing positional Bump. Use the already-authorized UI/Bump IDs;
--- only these names may play a built-in fallback if an upload is unavailable.
-local cockpitSources={Radio="UI",RadioTail="UI",ShieldHit="Bump",HullHit="Bump"}
-local cockpitEQ={Radio={-15,1,-9},RadioTail={-15,0,-10},ShieldHit={-12,0,2},HullHit={2,0,-8}}
+-- Independent cockpit voices: damage cannot interrupt a menu click or Bump.
+-- The uploaded Bump is an extremely quiet, low-frequency contact sound;
+-- reserve it for contacts. Damage uses the much shorter and quieter built-in
+-- landing transient, not the loud explosion, unless a dedicated ID is loaded.
+local cockpitSources={Radio="UI",RadioTail="UI",ShieldHit="Dock",HullHit="Dock"}
+local damageFallbackVolume={ShieldHit=.85,HullHit=.88}
+local cockpitEQ={Radio={-15,1,-9},RadioTail={-15,0,-10},ShieldHit={-6,0,1},HullHit={0,1,-2}}
 local function filter(sound,k)
     local gains=cockpitEQ[k]
     local eq=Instance.new("EqualizerSoundEffect")
@@ -57,7 +59,11 @@ end
 for k,from in pairs(cockpitSources) do
     backup[k]=voice(k,"rbxasset://sounds/"..built[from],false)
     filter(backup[k],k)
-    if ids[from] then
+    if damageFallbackVolume[k] then
+        -- A dedicated damage ID, if authorized later, is already in custom.
+        -- Do not clone the bass-heavy Bump or unrelated custom Dock clip.
+        if custom[k] then filter(custom[k],k) end
+    elseif ids[from] then
         custom[k]=voice(k,"rbxassetid://"..ids[from],false)
         filter(custom[k],k)
     end
@@ -71,7 +77,7 @@ local function cue(k,v,pitch,cd,fallbackScale)
     local s=ok and custom[k] or backup[k]
     if not s then return end
     s:Stop()
-    s.Volume=ok and v or v*(fallbackScale or .32)
+    s.Volume=ok and v or (damageFallbackVolume[k] or v*(fallbackScale or .32))
     s.PlaybackSpeed=pitch
     s:Play()
     -- Only a cue that actually played can duck the music. A rate-limited

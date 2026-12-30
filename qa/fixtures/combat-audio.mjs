@@ -1,13 +1,13 @@
 import {createRequire} from 'node:module';import {pathToFileURL} from 'node:url';import {readFileSync} from 'node:fs';
 const require=createRequire(import.meta.url);const {LuauState}=await import(pathToFileURL(require.resolve('luau-web')));const read=p=>readFileSync(new URL(p,import.meta.url),'utf8').replace(/\r\n/g,'\n');const source=read('../../src/Client/Fx.lua');const pilot=read('../../src/Client/Pilot.client.lua');const ids=JSON.parse(read('../../assets/audio/ids.json'));const config='local ids={'+Object.entries(ids).map(([k,v])=>k+'="'+v+'"').join(',')+'} -- CONFIG_IDS';
 const shim=String.raw`
-local t=0;local log={};local queue={};local audio={};local debris={AddItem=function()end};local game={GetService=function(_,k) return k=="SoundService" and audio or debris end}
+local t=0;local log={};local queue={};local objects={};local audio={};local debris={AddItem=function()end};local game={GetService=function(_,k) return k=="SoundService" and audio or debris end}
 local function vec(x,y,z) return setmetatable({x=x,y=y,z=z},{__sub=function(a,b)return vec(a.x-b.x,a.y-b.y,a.z-b.z)end,__index=function(a,k) if k=="Magnitude" then return math.sqrt(a.x*a.x+a.y*a.y+a.z*a.z) end end})end
 local Instance={new=function(class)
  local o={ClassName=class,IsPlaying=false,IsLoaded=true}
  function o:Play() self.IsPlaying=true; table.insert(log,{name=self.Name,id=self.SoundId,vol=self.Volume,pitch=self.PlaybackSpeed,t=t}) end
  function o:Stop()self.IsPlaying=false end
- return o
+ table.insert(objects,o);return o
 end}
 local task={delay=function(d,fn)table.insert(queue,{time=t+d,fn=fn})end}
 local os={clock=function()return t end}
@@ -60,12 +60,44 @@ state(18,space(40,0,5,false,nil,100,2,"thalas"),{contact(1600)})
 state(21.3,space(40,0,5,false,nil,100,2,"thalas"),{})
 state(22.1,space(40,0,5,false,nil,100,2,"thalas"),{contact(1000)});expect("Radio",4)
 state(22.2,snapshot("dock","thalas",2,100,40,0,5),{});advance(22.4);expect("RadioTail",3)
-for _,row in ipairs(log) do if row.name=="Perigee_ShieldHit" or row.name=="Perigee_HullHit" or row.name=="Perigee_Radio" or row.name=="Perigee_RadioTail" then assert(row.vol<=.48 and row.vol>0 and string.find(row.id,"rbxassetid://",1,true)) end end
+for _,row in ipairs(log) do
+ if row.name=="Perigee_ShieldHit" then assert(row.id=="rbxasset://sounds/action_jump_land.mp3" and row.vol==.85 and row.pitch==1.48)
+ elseif row.name=="Perigee_HullHit" then assert(row.id=="rbxasset://sounds/action_jump_land.mp3" and row.vol==.88 and row.pitch==.86)
+ elseif row.name=="Perigee_Radio" or row.name=="Perigee_RadioTail" then assert(row.vol<=.48 and row.vol>0 and string.find(row.id,"rbxassetid://",1,true)) end
+end
 return "PASS snapshot damage / shields / armor / down, friends/far/dead/retreat/safe filtered, 4 radio and 3 tail events, incoming shot and rocket alert dedup, no tail after dock; authorized existing IDs and bounded gain."
 `;
 const fallbackTests=String.raw`
 end)()
 local e={id=1,hull=2,hp=50,pos=vec(500,0,0),state="Погоня"};local s={p={system="nacre",ship=1},fit=0,mode="space",pos=vec(0,0,0),hp=78,armor=0,shield=28,safe=false}
-Fx.state(s,{e});advance(.21);s.shield=20;advance(1);Fx.state(s,{e});s.hp=60;advance(2);Fx.state(s,{e});assert(#log==4,"fallback count");for _,row in ipairs(log) do assert(string.find(row.id,"rbxasset://sounds/",1,true) and row.vol<=.30 and row.vol>0) end;return "PASS no configured upload: existing built-in fallback radio, tail, shield and hull cues at bounded gain."
+Fx.state(s,{e});advance(.21);s.shield=20;advance(1);Fx.state(s,{e});s.hp=60;advance(2);Fx.state(s,{e});assert(#log==4,"fallback count");for _,row in ipairs(log) do
+ if row.name=="Perigee_ShieldHit" then assert(row.id=="rbxasset://sounds/action_jump_land.mp3" and row.vol==.85)
+ elseif row.name=="Perigee_HullHit" then assert(row.id=="rbxasset://sounds/action_jump_land.mp3" and row.vol==.88)
+ else assert(string.find(row.id,"rbxasset://sounds/",1,true) and row.vol<=.30 and row.vol>0) end
+end;return "PASS no configured upload: short peak-bounded damage transient and existing radio fallbacks."
 `;
-const vm=await LuauState.createAsync();vm.loadstring(source,'Fx.lua',true);vm.loadstring(pilot,'Pilot.client.lua',true);const result=(await vm.loadstring(shim+source.replace('local ids={} -- CONFIG_IDS',config)+tests,'combat-audio-events',true)()).join('\n');console.log(result);const fallback=(await vm.loadstring(shim+source+fallbackTests,'combat-audio-fallback',true)()).join('\n');console.log(fallback);vm.destroy();
+// Test-only aliases exercise loaded/unloaded *dedicated* voices. They are
+// not new production asset IDs or entries in the authorized manifest.
+const directConfig='local ids={'+Object.entries({...ids,ShieldHit:ids.Bump,HullHit:ids.Bump}).map(([k,v])=>k+'="'+v+'"').join(',')+'} -- CONFIG_IDS';
+const directTests=String.raw`
+end)()
+local function own(name)
+ for _,o in ipairs(objects) do if o.Name=="Perigee_"..name and string.find(o.SoundId or "","rbxassetid://",1,true) then return o end end
+end
+local s={p={system="nacre",ship=1},fit=0,mode="space",pos=vec(0,0,0),hp=78,armor=0,shield=28,safe=true}
+Fx.state(s,{})
+advance(.1);s.shield=20;Fx.state(s,{})
+assert(#log==1 and log[1].name=="Perigee_ShieldHit" and log[1].vol==.43 and log[1].id==own("ShieldHit").SoundId)
+local hull=assert(own("HullHit"));hull.IsLoaded=false
+advance(1);s.hp=60;s.shield=5;Fx.state(s,{})
+assert(#log==2 and log[2].name=="Perigee_HullHit" and log[2].vol==.88 and log[2].id=="rbxasset://sounds/action_jump_land.mp3")
+advance(1.1);s.hp=55;Fx.state(s,{});assert(#log==2)
+hull.IsLoaded=true
+advance(2);s.hp=50;Fx.state(s,{})
+assert(#log==3 and log[3].name=="Perigee_HullHit" and log[3].vol==.46 and log[3].id==hull.SoundId)
+own("ShieldHit").IsLoaded=false
+advance(3);s.shield=0;Fx.state(s,{})
+assert(#log==4 and log[4].name=="Perigee_ShieldHit" and log[4].vol==.85 and log[4].id=="rbxasset://sounds/action_jump_land.mp3")
+return "PASS dedicated loaded/unloaded selection, hull priority and unchanged 0.72s throttle."
+`;
+const vm=await LuauState.createAsync();vm.loadstring(source,'Fx.lua',true);vm.loadstring(pilot,'Pilot.client.lua',true);const result=(await vm.loadstring(shim+source.replace('local ids={} -- CONFIG_IDS',config)+tests,'combat-audio-events',true)()).join('\n');console.log(result);const fallback=(await vm.loadstring(shim+source+fallbackTests,'combat-audio-fallback',true)()).join('\n');console.log(fallback);const direct=(await vm.loadstring(shim+source.replace('local ids={} -- CONFIG_IDS',directConfig)+directTests,'combat-audio-direct-fixture',true)()).join('\n');console.log(direct);vm.destroy();
