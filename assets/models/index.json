@@ -7,7 +7,7 @@
   },
   {
     "name": "Ochre",
-    "parts": 8,
+    "parts": 16,
     "model": "RBXCivilOchre",
     "first": "RBXCivilOchre0"
   },
@@ -91,7 +91,7 @@
   },
   {
     "name": "Parallax",
-    "parts": 14,
+    "parts": 22,
     "model": "RBXPostalParallax0",
     "first": "RBXPostalParallax1"
   },

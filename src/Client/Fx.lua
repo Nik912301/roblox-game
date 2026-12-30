@@ -118,8 +118,20 @@ local radioEpoch=0
 local function hostile(e)
     return type(e.id)=="number" and type(e.hull)=="number" and type(e.hp)=="number" and e.hp>0 and not e.ship and not e.courier and e.pos~=nil
 end
+-- An advisory must not consume the first incoming-fire event. The
+-- caller latches that edge, so a suppressed warning cannot be retried.
+local lastAttack=-math.huge
 local function radio(attack,t)
-    if t-lastRadio<(attack and 2.5 or 5) then return end
+    if attack then
+        if t-lastAttack<2.5 then return end
+        lastAttack=t
+        -- Replace an advisory still in flight, including its delayed tail.
+        if t-lastRadio<2.5 then
+            radioEpoch+=1
+            backup.RadioTail:Stop()
+            if custom.RadioTail then custom.RadioTail:Stop() end
+        end
+    elseif t-lastRadio<5 then return end
     lastRadio=t
     local epoch=radioEpoch
     -- Deliberate two-beep radio rhythm, not a loud siren. The second tone

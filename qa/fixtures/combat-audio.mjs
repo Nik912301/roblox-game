@@ -113,4 +113,51 @@ advance(3);s.shield=0;Fx.state(s,{})
 assert(#log==4 and log[4].name=="Perigee_ShieldHit" and log[4].vol==.85 and log[4].id=="rbxasset://sounds/action_jump_land.mp3")
 return "PASS dedicated loaded/unloaded selection, hull priority and unchanged 0.72s throttle."
 `;
-const vm=await LuauState.createAsync();vm.loadstring(source,'Fx.lua',true);vm.loadstring(pilot,'Pilot.client.lua',true);const result=(await vm.loadstring(shim+source.replace('local ids={} -- CONFIG_IDS',config)+tests,'combat-audio-events',true)()).join('\n');console.log(result);const fallback=(await vm.loadstring(shim+source+fallbackTests,'combat-audio-fallback',true)()).join('\n');console.log(fallback);const direct=(await vm.loadstring(shim+source.replace('local ids={} -- CONFIG_IDS',directConfig)+directTests,'combat-audio-direct-fixture',true)()).join('\n');console.log(direct);vm.destroy();
+const vm=await LuauState.createAsync();vm.loadstring(source,'Fx.lua',true);vm.loadstring(pilot,'Pilot.client.lua',true);const result=(await vm.loadstring(shim+source.replace('local ids={} -- CONFIG_IDS',config)+tests,'combat-audio-events',true)()).join('\n');console.log(result);const fallback=(await vm.loadstring(shim+source+fallbackTests,'combat-audio-fallback',true)()).join('\n');console.log(fallback);const direct=(await vm.loadstring(shim+source.replace('local ids={} -- CONFIG_IDS',directConfig)+directTests,'combat-audio-direct-fixture',true)()).join('\n');console.log(direct);
+const priorityTests=String.raw`
+end)()
+local s={p={system="nacre",ship=1},mode="space",pos=vec(0,0,0),hp=78,armor=0,shield=28}
+local e={id=1,hull=2,hp=50,pos=vec(800,0,0)}
+local fire={{"enemy",e.pos,s.pos}}
+local function step(now,effects)
+    advance(now)
+    Fx.state(s,{e},effects)
+end
+local function tone(i,name,pitch)
+    return log[i] and log[i].name=="Perigee_"..name and log[i].pitch==pitch
+end
+step(0)
+assert(tone(1,"Radio",1.32),"expected proximity advisory")
+step(.10,fire)
+assert(tone(2,"Radio",1.48),"incoming fire suppressed by advisory cooldown")
+step(.21,fire)
+assert(#log==2,"stale advisory tail fired or attack tail was early")
+step(.31,fire)
+assert(#log==3 and tone(3,"RadioTail",1.12),"missing attack tail")
+for i=1,6 do step(i*.5,fire) end
+assert(#log==3,"continuous fire retriggered attack")
+-- Clear both latches, let the next advisory tail start, then interrupt it.
+advance(9)
+Fx.state(s,{})
+step(10)
+advance(10.21)
+assert(tone(4,"Radio",1.32) and tone(5,"RadioTail",.88))
+local tail
+for _,o in ipairs(objects) do
+    if o.Name=="Perigee_RadioTail" and o.IsPlaying then tail=o end
+end
+assert(tail,"advisory tail was not playing")
+step(10.25,fire)
+assert(tone(6,"Radio",1.48) and not tail.IsPlaying,"playing tail not stopped")
+advance(10.46)
+assert(#log==7 and tone(7,"RadioTail",1.12))
+-- A separate rocket edge must still respect the attack-to-attack limit.
+s.rocketAlert=1
+step(11)
+advance(11.25)
+assert(#log==7,"rocket bypassed attack cooldown")
+return "PASS advisory -> incoming fire, pending and playing tails cancelled, attack tail retained, sustained fire and rocket throttled."
+`;
+const priority=vm.loadstring(shim+source.replace('local ids={} -- CONFIG_IDS',config)+priorityTests,'combat-audio-priority',true);
+console.log((await priority()).join('\n'));
+vm.destroy();

@@ -466,7 +466,18 @@ local function buildCaldera()
     end
 end
 
+local signalCount,signalWidth
 function Scene.signals(count,scan)
+    -- Caldera is built at most once; its beacon visuals survive local detaches.
+    if #lamps==0 then return end
+    local width=2+(scan or 0)*6
+    if count==signalCount then
+        -- During a scan only the live beam changes; quiet snapshots do nothing.
+        local lamp=lamps[count+1]
+        if lamp and width~=signalWidth then lamp.beam.Size=V(width,155,width) end
+        signalWidth=width
+        return
+    end
     for i,lamp in ipairs(lamps) do
         local done=i<=count
         local current=i==count+1
@@ -475,9 +486,10 @@ function Scene.signals(count,scan)
         lamp.glow.ImageColor3=color
         lamp.beam.Color=color
         lamp.beam.Transparency=done and .26 or current and .58 or .91
-        local width=current and 2+(scan or 0)*6 or 2
-        lamp.beam.Size=V(width,155,width)
+        local beamWidth=current and width or 2
+        lamp.beam.Size=V(beamWidth,155,beamWidth)
     end
+    signalCount,signalWidth=count,width
 end
 
 local function sector(sys)
@@ -703,7 +715,8 @@ end
 function Scene.effects(effects,eye)
     for _,e in ipairs(effects) do
         local kind,a,b=e[1],e[2],e[3]
-        if (a-eye).Magnitude>1600 then continue end
+        local distance=(a-eye).Magnitude
+        if distance>1600 then continue end
         local blast=kind=="impact" or kind=="boom"
         local obj
         if blast then
@@ -712,15 +725,16 @@ function Scene.effects(effects,eye)
             M.glow(obj,d*2,gold,.24)
             Tween:Create(obj,TweenInfo.new(.48),{Size=V(d,d,d),Transparency=1}):Play()
             if kind=="impact" then
-                if (a-eye).Magnitude<900 then Fx.hit((a-eye).Magnitude) end
+                if distance<900 then Fx.hit(distance) end
             else sound(workspace,"impact_explosion_03.mp3",.18,.85) end
         else
             local width=kind=="rocket" and 2 or .65
             local color=kind=="enemy" and red or kind=="rocket" and gold or cyan
-            if (a-b).Magnitude<.01 then continue end
-            obj=part(workspace,CFrame.lookAt((a+b)*.5,b),V(width,width,(a-b).Magnitude),color,neon)
+            local length=(a-b).Magnitude
+            if length<.01 then continue end
+            obj=part(workspace,CFrame.lookAt((a+b)*.5,b),V(width,width,length),color,neon)
             Tween:Create(obj,TweenInfo.new(.15),{Transparency=1}):Play()
-            if kind=="laser" and (a-eye).Magnitude<80 then sound(workspace,"action_get_up.mp3",.08,3.8) end
+            if kind=="laser" and distance<80 then sound(workspace,"action_get_up.mp3",.08,3.8) end
         end
         Debris:AddItem(obj,blast and .48 or .16)
     end

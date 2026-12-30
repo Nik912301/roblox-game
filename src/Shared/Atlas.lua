@@ -568,6 +568,27 @@ for i,row in ipairs(Atlas.archiveTrail) do
     sys.byId[row.id]=row.site
     Atlas.archiveById[row.id]=row
 end
+-- A voluntary, non-economic survey at two remote neutral debris formations.
+-- Observation points are outside the physical rocks, not navigation sites.
+Atlas.neutralNotes={
+    {id="neutralRidge",system="thalas",cluster="thalasRidge",pos=V(4200,900,-2550),radius=170,seconds=4,receipt="neutral:ridge",
+        name="Каменный веер",clue="В Таласе, в стороне от маршрута к Нефриту: ищите камни. Ориентир ведёт к безопасной точке наблюдения.",
+        lore="Спектр камней совпадает с породой Нефрита. Трещины и россыпь говорят о естественном распаде; следов переработки нет. Это контрольный образец для архива."},
+    {id="neutralShards",system="rune",cluster="runeShards",pos=V(-3700,950,3650),radius=170,seconds=5,receipt="neutral:shards",
+        name="Тихий караван",clue="В Руне, в стороне от Арки: ищите цепочку металлических секций. Сверьте её с первым образцом на безопасной дистанции.",
+        lore="У обломков одинаковые сплавы и следы стыковки, но нет природной трещиноватости. Сравнение с Таласом подтверждает: это рассеянные секции старого грузового каравана. Маршрут утрачен, запись сохранена."},
+}
+function Atlas.neutralNext(p)
+    for i,row in ipairs(Atlas.neutralNotes) do
+        if not p.completed[row.receipt] then return row,i-1 end
+    end
+    return nil,#Atlas.neutralNotes
+end
+function Atlas.neutralAt(p,mode,pos)
+    local row=Atlas.neutralNext(p)
+    if row and p.system==row.system and mode=="space" and (pos-row.pos).Magnitude<=row.radius
+        and Atlas.protected(Atlas.systems[row.system],pos) then return row end
+end
 function Atlas.archiveKey(row) return "archive:"..row.id end
 function Atlas.archiveNext(p)
     for i,row in ipairs(Atlas.archiveTrail) do

@@ -146,6 +146,11 @@ function Profile.read(data)
             if data.completed[key]~=true then break end
             p.completed[key]=true
         end
+        -- Observation logs are contiguous: a second record alone is invalid.
+        for _,row in ipairs(A.neutralNotes) do
+            if data.completed[row.receipt]~=true then break end
+            p.completed[row.receipt]=true
+        end
         if p.completed["archive:archiveEcho"] and data.completed[A.fieldStart]==true then
             p.completed[A.fieldStart]=true
             for _,row in ipairs(A.fieldRoute) do

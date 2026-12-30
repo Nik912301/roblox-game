@@ -54,7 +54,21 @@ function World:dock(s)
     Flight.reset(s)
     local q=A.repairQuote(s.stats,s.hp,s.armor,s.p.credits)
     self:note(s,q.total>0 and ("В доке  /  ремонт на базе "..q.total.." кр.") or "В доке  /  корабль готов")
-    if s.rare and s.rare.stage=="return" and not s.saving then finishRare(self,s) end
+    if s.rare and s.rare.stage=="return" and not s.saving then
+        if not s.port then finishRare(self,s)
+        elseif s.rareDockPending~=s.rare then
+            -- DataStore may yield: a single returning pilot must not suspend
+            -- Heartbeat's shared simulation of every player and system.
+            local encounter=s.rare
+            s.rareDockPending=encounter
+            task.spawn(function()
+                if s.rareDockPending~=encounter then return end
+                s.rareDockPending=nil
+                if self.players[s.id]~=s or s.world~=self or s.mode~="dock" or s.rare~=encounter or s.saving then return end
+                finishRare(self,s)
+            end)
+        end
+    end
 end
 
 local function axis(n)
@@ -83,7 +97,7 @@ local function jump(w,s,gate)
     s.target,s.track,s.lock,s.drive=nil,false,0,nil
     s.speedRelay=nil
     s.pvpTarget=nil
-    s.research,s.rare,s.radioCheckAt,s.archiveScan=nil,nil,nil,nil
+    s.research,s.rare,s.radioCheckAt,s.archiveScan,s.neutralScan=nil,nil,nil,nil,nil
     s.salvagePending=nil
     s.p.crossed=true
     s.nextJump=dest.time+3
@@ -181,6 +195,33 @@ local function archiveInteract(w,s)
     local msg=account(s,"archive",row.index)
     if s.p.completed[A.archiveKey(row)] then s.archiveScan=nil end
     if msg then w:note(s,msg) end
+    return true
+end
+
+-- Physical position, speed and timer are authoritative. No new remote claim,
+-- reward, reputation or trade action; these are ordinary persistent journal entries.
+local function validNeutralScan(w,s,row)
+    return row and s.world==w and w.players[s.id]==s and s.hp>0 and s.p.system==w.system.id
+        and A.neutralAt(s.p,s.mode,s.pos)==row and not s.nav and s.vel.Magnitude<=A.surveySpeed
+end
+local function neutralInteract(w,s)
+    local row=A.neutralAt(s.p,s.mode,s.pos)
+    if not row then return false end
+    if not validNeutralScan(w,s,row) then
+        s.neutralScan=nil
+        w:note(s,"X   Остановитесь у точки наблюдения")
+        return true
+    end
+    if not s.neutralScan or s.neutralScan.id~=row.id then
+        s.neutralScan={id=row.id,started=w.time}
+        w:note(s,"Наблюдение  /  удерживайте позицию "..row.seconds.." с")
+        return true
+    end
+    if w.time-s.neutralScan.started<row.seconds then return true end
+    s.p.completed[row.receipt]=true
+    s.neutralScan=nil
+    local nextRow=A.neutralNext(s.p)
+    w:note(s,nextRow and "Запись сохранена  /  следующий образец: Руна  •  L" or "Пыль и следы  /  оба наблюдения в журнале L")
     return true
 end
 
@@ -333,6 +374,7 @@ function World:interact(s)
     if eliteInteract(self,s) then return end
     if archiveInteract(self,s) then return end
     if rareInteract(self,s) then return end
+    if neutralInteract(self,s) then return end
     local row=A.surveyAt(self.system,s.pos)
     if row then research(self,s,row) return end
     local site=A.near(s.pos,self.system)
@@ -524,6 +566,7 @@ function World:command(s,cmd,arg)
     if s.mode=="dock" then
         if cmd=="use" and finishRare(self,s) then return end
         if cmd=="launch" then
+            s.neutralScan=nil
             if s.rare and s.rare.stage=="scan" then s.rare=nil end
             Flight.launch(s)
             self:note(s,"G выбранный курс    /    M навигация    /    H домой")
@@ -681,6 +724,7 @@ end
 function World:step(dt)
     self.time+=dt
     for _,s in pairs(self.players) do
+        if s.neutralScan and not validNeutralScan(self,s,A.neutralAt(s.p,s.mode,s.pos)) then s.neutralScan=nil end
         salvageConfirmed(self,s)
         if s.speedRelay and not speedRelayActive(self,s) then
             s.speedRelay=nil
@@ -688,7 +732,7 @@ function World:step(dt)
         end
         if s.mode~="space" then s.pvpTarget=nil end
         if s.mode=="down" then
-            s.rare,s.archiveScan=nil,nil
+            s.rare,s.archiveScan,s.neutralScan=nil,nil,nil
             if self.time>=s.recover then self:dock(s) end
         elseif s.mode~="dock" then
             s.rescuedOre=s.p.ore
@@ -736,6 +780,10 @@ function World:step(dt)
                 s.archiveScan=nil
                 if s.mode=="space" then self:note(s,"Архивная расшифровка прервана") end
             end
+            if s.neutralScan and not validNeutralScan(self,s,A.neutralAt(s.p,s.mode,s.pos)) then
+                s.neutralScan=nil
+                if s.mode=="space" then self:note(s,"Наблюдение прервано") end
+            end
             if s.rare and s.rare.stage=="scan" and not validRareScan(self,s,A.rareEvents[s.rare.index]) then
                 s.rare=nil
                 if s.mode=="space" then self:note(s,"Связь с радиосигналом прервана") end
@@ -781,7 +829,7 @@ function World:step(dt)
     Collisions.ships(self)
     for _,s in pairs(self.players) do
         if s.mode=="down" then
-            s.rare,s.archiveScan=nil,nil
+            s.rare,s.archiveScan,s.neutralScan=nil,nil,nil
             Flight.loss(s)
         elseif s.mode=="space" and not s.nav and s.vel.Magnitude<=A.surveySpeed then
             local site=A.near(s.pos,self.system)
@@ -869,6 +917,12 @@ function World:snapshot(s)
     if s.archiveScan then
         local row=A.archiveTrail[s.archiveScan.index]
         if validArchiveScan(self,s,row) then snap.archiveProgress=math.clamp((self.time-s.archiveScan.started)/row.seconds,0,1) end
+    end
+    if s.neutralScan then
+        local row=A.neutralAt(s.p,s.mode,s.pos)
+        if row and s.neutralScan.id==row.id and validNeutralScan(self,s,row) then
+            snap.neutralProgress=math.clamp((self.time-s.neutralScan.started)/row.seconds,0,1)
+        end
     end
     if speedRelayActive(self,s) then
         snap.speedRelayLeft=math.max(0,A.speedRelay.seconds-(self.time-s.speedRelay.started))

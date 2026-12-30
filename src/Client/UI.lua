@@ -75,6 +75,7 @@ local mapOpen,wardOpen=false,false
 local postOpen=false
 local chronicleOpen=false
 local guideRegion,refreshMap
+local neutralTracking=false
 local archive,chosen
 local snap
 local menuScale,mapPanel,mapScale
@@ -737,7 +738,9 @@ local function drawGuide(panel)
     end
     if here then
         label(panel,28,446,880,28,"Подлетите к объекту и замедлитесь до "..A.surveySpeed.." м/с. Автопилот остановится сам.",17,white,bold)
-        label(panel,28,478,880,24,"X   Тормозите вручную      /      F   Взаимодействуйте после открытия",15,steel)
+        label(panel,28,478,550,24,"X   Тормозите вручную      /      F   Взаимодействуйте после открытия",15,steel)
+        local _,observed=A.neutralNext(snap.p)
+        button(panel,612,474,296,30,"Пыль и следы  "..observed.."/2",function() switchPage("neutralNotes") end,false,amber)
     else
         local leg=A.surveyLeg(snap.p,guideRegion,guide.places[1].id)
         label(panel,28,447,550,26,"Вы в системе "..system.name.."    /    Далее  •  "..leg.name,17,white,bold)
@@ -841,6 +844,37 @@ local function drawFieldNotes(panel)
     end
 end
 
+local function drawNeutralNotes(panel)
+    local p=snap.p
+    local nextRow,done=A.neutralNext(p)
+    label(panel,28,16,540,38,"Пыль и следы  "..done.."/2",24,white,bold)
+    button(panel,598,18,176,32,"К атласу",function() switchPage(system.id) end,false,ice)
+    label(panel,28,58,880,36,"Два образца, одна история: сравните природные камни и обломки. Награда — запись в журнале.",16,white).TextWrapped=true
+    for i,row in ipairs(A.neutralNotes) do
+        local card=box(panel,28,104+(i-1)*153,880,140,shade)
+        local read=p.completed[row.receipt]
+        local color=read and ice or nextRow==row and amber or steel
+        box(card,0,0,3,140,color)
+        label(card,17,7,850,30,row.name.."  /  "..A.systems[row.system].name,20,color,bold)
+        label(card,17,44,846,84,read and row.lore or nextRow==row and row.clue or "Откроется после первого наблюдения.",17,white).TextWrapped=true
+    end
+    if nextRow and nextRow.system==system.id then
+        label(panel,28,429,550,64,"Ориентир не ведёт на автопилоте. Подлетите, остановитесь, F — начать наблюдение; после таймера F — записать.",16,white).TextWrapped=true
+        button(panel,612,438,296,48,neutralTracking and "Скрыть ориентир" or "Показать ориентир",function()
+            neutralTracking=not neutralTracking
+            UI.toggleMap()
+        end,true,amber)
+    elseif nextRow then
+        label(panel,28,438,880,48,"Следующая система: "..A.systems[nextRow.system].name..". Перейдите обычным курсом; ориентир доступен на месте.",18,white).TextWrapped=true
+    else
+        label(panel,28,438,880,48,"Оба наблюдения сохранены. Вывод: обломки каравана отличаются от природного поля Таласа.",18,ice,bold).TextWrapped=true
+    end
+    refreshMap=function()
+        local _,current=A.neutralNext(snap.p)
+        if current~=done then switchPage("neutralNotes") end
+    end
+end
+
 drawMap=function()
     refreshMap=nil
     overlay:ClearAllChildren()
@@ -850,7 +884,7 @@ drawMap=function()
     mapScale=Instance.new("UIScale",panel)
     button(panel,793,18,116,32,"Закрыть  M",function() UI.toggleMap() end)
     if guideRegion then
-        if guideRegion=="archive" then drawArchive(panel) elseif guideRegion=="fieldNotes" then drawFieldNotes(panel) elseif guideRegion=="jobs" then drawJobs(panel) elseif guideRegion=="help" then drawHelp(panel) else drawGuide(panel) end
+        if guideRegion=="archive" then drawArchive(panel) elseif guideRegion=="fieldNotes" then drawFieldNotes(panel) elseif guideRegion=="neutralNotes" then drawNeutralNotes(panel) elseif guideRegion=="jobs" then drawJobs(panel) elseif guideRegion=="help" then drawHelp(panel) else drawGuide(panel) end
         refreshMap()
         return
     end
@@ -1306,12 +1340,14 @@ local function projected(cam,site)
             if workspace:Raycast(origin,ray,params) then return end
         end
     end
-    return (Vector2.new(point.X,point.Y)-cam.ViewportSize*.5).Magnitude
+    local screen=Vector2.new(point.X,point.Y)
+    return (screen-cam.ViewportSize*.5).Magnitude,screen
 end
 function UI.shareWaypoint()
     if not snap or mapOpen or snap.mode~="space" or snap.pvp or not A.sharedWaypoint(snap.p,system,object) then return end
     if projected(workspace.CurrentCamera,object) then send("waypoint",object.index) end
 end
+local objectFocus
 function UI.pickObject()
     if not snap or mapOpen or (snap.mode~="space" and snap.mode~="surface") then return end
     local cam=workspace.CurrentCamera
@@ -1327,8 +1363,8 @@ function UI.pickObject()
     else
         local choices={}
         local function add(site)
-            local score=projected(cam,site)
-            if score then table.insert(choices,{site=site,score=score}) end
+            local score,screen=projected(cam,site)
+            if score then table.insert(choices,{site=site,score=score,screen=screen}) end
         end
         for _,site in ipairs(system.sites) do
             if site.id~="rift" and site.id~="wreck" then add(site) end
@@ -1345,9 +1381,22 @@ function UI.pickObject()
             if a.score==b.score then return a.site.index<b.site.index end
             return a.score<b.score
         end)
-        local index=1
-        for i,v in ipairs(choices) do if v.site==object then index=i%#choices+1 break end end
-        object=choices[index] and choices[index].site or nil
+        local closest=choices[1]
+        if closest then
+            -- Re-aiming at another marker starts a fresh selection; cycle only its close screen neighbours.
+            local cluster={closest}
+            local radius=math.max(12,math.min(cam.ViewportSize.X,cam.ViewportSize.Y)*.06)
+            for i=2,#choices do
+                if (choices[i].screen-closest.screen).Magnitude<=radius then table.insert(cluster,choices[i]) end
+            end
+            local index=1
+            if objectFocus==closest.site then
+                for i,v in ipairs(cluster) do if v.site==object then index=i%#cluster+1 break end end
+            end
+            object,objectFocus=cluster[index].site,closest.site
+        else
+            object,objectFocus=nil,nil
+        end
     end
     displayObject()
     if not object then
@@ -1437,7 +1486,7 @@ function UI.build(action,toggleSteering)
     -- One contract, the return letter and C02/C04/C05 may be open together.
     for i=1,5 do hud.rows[i]=label(tasks,11,23+(i-1)*16,240,16,"",13,i<=2 and white or amber) end
     hud.liveTasks={}
-    for i=1,4 do
+    for i=1,5 do
         local row=label(tasks,11,103+(i-1)*18,238,18,"",12,ice)
         row.Name="LiveTask"..i
         row.Visible=false
@@ -1523,6 +1572,11 @@ function UI.update(s)
     local chronicle=A.chronicleStage(p)
     if chronicle==2 then table.insert(active,"Право на проход • Линза / K")
     elseif chronicle==3 then table.insert(active,"Право на проход • Прилив / K") end
+    local neutral,observed=A.neutralNext(p)
+    if not neutral then neutralTracking=false end
+    if neutral and (neutralTracking or observed>0 or s.neutralProgress~=nil) then
+        table.insert(active,"Пыль и следы "..observed.."/2  •  "..A.systems[neutral.system].name)
+    end
     for i,row in ipairs(hud.liveTasks) do
         row.Text=active[i] or ""
         row.Visible=active[i]~=nil
@@ -1728,6 +1782,12 @@ function UI.update(s)
             hud.job.Text="Архив  /  "..archive.name.."  •  L журнал"
             hud.near.Text=s.archiveProgress and (s.archiveProgress>=1 and "F   Сохранить запись" or "Расшифровка  "..math.floor(s.archiveProgress*100).."%") or (s.speed>A.surveySpeed and "X   Остановитесь у метки" or "F   Исследовать архив")
         end
+        local note=A.neutralAt(p,s.mode,s.pos)
+        if note and not phase then
+            hud.job.Text="Пыль и следы  /  "..note.name
+            hud.near.Text=s.neutralProgress and (s.neutralProgress>=1 and "F   Сохранить наблюдение" or "Наблюдение   "..math.floor(s.neutralProgress*100).."%")
+                or (s.speed>A.surveySpeed and "X   Остановитесь у точки" or "F   Начать наблюдение")
+        end
         if (s.switchIn or 0)>4 then hud.tips.Text="Щит / тяга / огонь     "..power.split end
     end
     if onAmber then
@@ -1864,6 +1924,14 @@ function UI.render(cam,contacts)
         mark("sample",pos,"Образец  "..math.floor((pos-s.pos).Magnitude).." м",amber,true,cam,w,h)
         blip("sample",pos,amber)
     elseif s.mode=="space" then
+        local note=A.neutralNext(s.p)
+        if note and note.system==system.id and not s.nav then
+            local dist=(note.pos-s.pos).Magnitude
+            if neutralTracking or dist<850 then
+                blip(note.id,note.pos,ice)
+                mark(note.id,note.pos,"Наблюдение  "..lengthText(dist),ice,neutralTracking,cam,w,h)
+            end
+        end
         local signal=system.courses[selected]
         local rare=A.rareEvents[s.rareEvent or 0]
         if rare and validObject(rare.site,s) and (not signal or signal.id~=rare.id) and (s.pos-rare.pos).Magnitude<1300 then

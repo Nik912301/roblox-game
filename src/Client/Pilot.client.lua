@@ -23,6 +23,7 @@ local contacts,others={},{}
 local queued,cut
 local drag,firing=false,false
 local helm,unfocused=false,false
+local controlsActive=false
 local receivedAt=0
 local mx,my=0,0
 local function send(cmd,arg) remote:FireServer(cmd,arg) end
@@ -41,6 +42,7 @@ task.spawn(function()
 end)
 
 local function release()
+    controlsActive=false
     if helm then UI.steering(false) end
     helm=false
     firing,drag=false,false
@@ -341,7 +343,10 @@ Run:BindToRenderStep("PerigeeCamera",Enum.RenderPriority.Camera.Value+5,function
     cam.CameraType=Enum.CameraType.Scriptable
     if not snap or not ship then UI.render(cam,contacts) return end
     local active=not queued and (mode=="space" or mode=="surface") and not UI.isMap() and not blocked()
-    if not active and (drag or helm or firing) then release() end
+    -- A HUD button can open a panel without an InputBegan release.
+    -- Cancel previously sent keyboard input as soon as the panel blocks flight.
+    if not active and (controlsActive or drag or helm or firing) then release() end
+    controlsActive=active
     if helm then
         Input.MouseBehavior=Enum.MouseBehavior.LockCenter
         Input.MouseIconEnabled=false

@@ -855,7 +855,14 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
                 verify()["Стыковка"]()
                 assert(issued=="use")
                 issued=nil
+                -- Turn toward another marker instead of cycling across a whole screen.
+                local priorView=camera.WorldToViewportPoint
+                local sys=A.systems[profile.system]
+                camera.WorldToViewportPoint=function(self,pos)
+                    return {X=self.ViewportSize.X*(pos==sys.byId.gate.pos and .5 or .8),Y=self.ViewportSize.Y/2,Z=2},pos==sys.byId.gate.pos or pos==sys.byId.port.pos
+                end
                 b["N  Объект"]()
+                camera.WorldToViewportPoint=priorView
                 assert(not issued)
                 verify()["Проложить курс"]()
                 local site=A.systems[profile.system].sites[index]
@@ -882,6 +889,35 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
                         UI.go()
                         assert(issued=="nav" and index==site.index,"G sent unrelated route")
                     end
+                    -- A fixed view can cycle overlapping markers, but never a distant screen neighbour.
+                    local sys=A.systems[profile.system]
+                    local port,gate,third=sys.byId.port,sys.byId.gate,sys.byId.belt or sys.byId.garden or sys.byId.echo
+                    s.pos=port.pos camera.CFrame.Position=port.pos+Vector3.new(0,0,100)
+                    s.nav="port" s.seq+=1 UI.update(s)
+                    local function aim(a,b,c)
+                        camera.WorldToViewportPoint=function(self,pos)
+                            local offset=pos==port.pos and a or pos==gate.pos and b or pos==third.pos and c
+                            return {X=self.ViewportSize.X/2+(offset or 0)*math.min(self.ViewportSize.X,self.ViewportSize.Y),Y=self.ViewportSize.Y/2,Z=2},offset~=false and offset~=nil
+                        end
+                    end
+                    local function pick(site)
+                        issued,index=nil,nil UI.pickObject()
+                        assert(not issued and s.nav=="port","N changed the active route")
+                        UI.go()
+                        assert(issued=="nav" and index==site.index,"G did not use aimed marker "..site.name)
+                    end
+                    aim(0,.01,.3)
+                    pick(port) pick(gate) pick(port)
+                    aim(.3,.25,0)
+                    pick(third) pick(third)
+                    -- Retarget inside a cluster; the closest must win before cycling resumes.
+                    aim(.02,0,.01)
+                    pick(gate) pick(third) pick(port) pick(gate)
+                    verify()["×"]()
+                    pick(gate)
+                    camera.WorldToViewportPoint=function() return {X=0,Y=0,Z=-1},false end
+                    issued,index=nil,nil UI.pickObject()
+                    assert(not verify()["×"] and not issued and s.nav=="port","empty view changed route")
                     local archive
                     for _,row in ipairs(A.archiveTrail) do
                         if row.system==profile.system then archive=row break end
