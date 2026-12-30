@@ -1,3 +1,16 @@
+PERIGEE DESIGN VI - PROGRAMMATIC QA 2026-12-30
+Reproducible build: PASS 18 scripts, 18 models (460 parts), 9 original WAV, --release MATCH.
+Integrated client compile + controls:
+PASS Luau compilation 38 files
+[Perigee] Client online
+[Perigee] Client mode	space	nacre
+[Perigee] Client mode	dock	nacre
+[Perigee] Client mode	space	nacre
+Controls PASS controls, dock, NPC visual and read-only shipyard preview lifecycle
+
+Targeted structural checks: regional dock color changes on 203 of 287 existing parts, 84 navigation lights unchanged, no geometry/material/server change, same-region zero redundant color writes. Lens: 8 depth-tested static SurfaceGui and 60 decorative lines, four client-only matte strips, 100 original geometric entries and 33 RNG calls unchanged; bounded distance. Haven: 6 SurfaceGui and 32 seams on 6 wall faces selected from actual dock camera visibility; 287 original parts unchanged and no duplication in lifecycle. No game balance or audio changes; no new BaseParts. Previous layout suite and live test not repeated. The new visual result in Studio is not yet verified.
+
+Previous Design V QA and live Design IV smoke test:
 PERIGEE DESIGN V - PROGRAMMATIC QA 2026-12-30
 Reproducible build: PASS 18 scripts, 18 models (460 parts), 9 original WAV, --release MATCH.
 Integrated client compile + controls + UI layout (135 scenarios, 11,669 views, 118,774 button bounds):

@@ -115,6 +115,31 @@ local function backdrop()
     end
 end
 
+-- Paint only the existing client-only laboratory surfaces, statically.
+-- SurfaceGui depth-tests normally and disappears beyond its own MaxDistance.
+local function scienceGrid(target,face,across,along,column)
+    local gui=Instance.new("SurfaceGui")
+    gui.Name=column and "LaboratorySeams" or "SolarCells"
+    gui.Face=face
+    gui.AlwaysOnTop=false
+    gui.LightInfluence=.65
+    gui.MaxDistance=900
+    gui.SizingMode=Enum.SurfaceGuiSizingMode.FixedSize
+    gui.CanvasSize=Vector2.new(column and 180 or 340,column and 1070 or 830)
+    gui.Parent=target
+    local function line(x,y,w,h)
+        local f=Instance.new("Frame")
+        f.BackgroundColor3=column and rgb(169,184,199) or rgb(126,161,182)
+        f.BackgroundTransparency=column and .38 or .22
+        f.BorderSizePixel=0
+        f.Position=UDim2.fromScale(x,y)
+        f.Size=UDim2.fromScale(w,h)
+        f.Parent=gui
+    end
+    for i=1,across do line(i/(across+1)-.004,0,.008,1) end
+    for i=1,along do line(0,i/(along+1)-.002,1,.004) end
+end
+
 local function outposts()
     local b=A.byId.belt.pos
     for i=1,9 do
@@ -137,7 +162,9 @@ local function outposts()
         part(space,section,V(length*1.01,14,9),joint and rgb(62,78,101) or rgb(142,164,183),joint and Enum.Material.DiamondPlate or Enum.Material.Metal)
     end
     ring(space,lab,76,2,2,24,cyan,neon,.21)
-    part(space,lab,V(18,107,18),rgb(83,104,128),Enum.Material.DiamondPlate)
+    local column=part(space,lab,V(18,107,18),rgb(83,104,128),Enum.Material.DiamondPlate)
+    scienceGrid(column,Enum.NormalId.Front,2,4,true)
+    scienceGrid(column,Enum.NormalId.Back,2,4,true)
     local optics=ball(space,lab.Position,40,rgb(87,155,185),Enum.Material.Glass)
     optics.Reflectance=.13
     for i=0,3 do
@@ -145,7 +172,11 @@ local function outposts()
         part(space,base*C(43,0,0),V(80,7,11),rgb(49,62,82),Enum.Material.DiamondPlate)
         local array=part(space,base*C(0,34,48),V(34,3,83),i%2==0 and rgb(49,92,136) or rgb(67,95,142),Enum.Material.Glass)
         array.Reflectance=.12
-        part(space,base*C(0,36,48),V(1,1,77),cyan,neon).Transparency=.23
+        -- All four lower faces read as photovoltaic cells from normal flight
+        -- approach. Two opposing top faces also show instrumented cell grids.
+        scienceGrid(array,Enum.NormalId.Bottom,3,5,false)
+        if i%2==0 then scienceGrid(array,Enum.NormalId.Top,3,5,false) end
+        part(space,base*C(0,36,48),V(1,1,77),rgb(155,182,193),Enum.Material.Metal).Transparency=.12
     end
     local wreck=C(A.byId.wreck.pos)*R(.34,1.8,.72)
     Detail.discovery(space,"wreck",wreck)
@@ -413,8 +444,86 @@ function Scene.build()
     surface()
 end
 
+-- Haven is a shared server collision model. Only its local client colours
+-- change with the region: never modify Material, collision, shape or position.
+-- Keep navigation Beacons, Guides and Edges at their original signal colours.
+local havenPalette={
+    thalas={shadow=rgb(40,61,52),frame=rgb(111,107,79),trim=rgb(181,158,111),lamp=rgb(115,224,153),window=rgb(236,165,94)},
+    rune={shadow=rgb(45,42,64),frame=rgb(84,91,117),trim=rgb(170,183,208),lamp=rgb(178,150,231),window=rgb(162,186,225)},
+}
+local havenMetal={Inset="shadow",Spine="shadow",Habitat="shadow",Keel="shadow",Apron="shadow",Dock="frame",Bay="frame",Panel="frame"}
+local havenParts,havenRegion
+-- Dock camera looks toward +X: embellish only the five inner Bay faces and
+-- the inner face of the right-hand Spine, not every surface of the station.
+-- These neutral, nonemissive seams stay legible in all three liveries.
+local function detailHavenFace(p)
+    local spine=p.Name=="Spine"
+    if p.Position.X<=0 or (not spine and p.Name~="Bay") or p:FindFirstChild("Perigee_HavenSeams") then return end
+    local gui=Instance.new("SurfaceGui")
+    gui.Name="Perigee_HavenSeams"
+    gui.Face=Enum.NormalId.Left
+    gui.AlwaysOnTop=false
+    gui.LightInfluence=.82
+    gui.MaxDistance=280
+    gui.SizingMode=Enum.SurfaceGuiSizingMode.FixedSize
+    gui.CanvasSize=Vector2.new(spine and 980 or 160,spine and 270 or 190)
+    gui.Parent=p
+    local function seam(x,y,w,h)
+        local f=Instance.new("Frame")
+        f.Name="TechnologySeam"
+        f.BackgroundColor3=rgb(153,168,173)
+        f.BackgroundTransparency=.45
+        f.BorderSizePixel=0
+        f.Position=UDim2.fromScale(x,y)
+        f.Size=UDim2.fromScale(w,h)
+        f.Parent=gui
+    end
+    if spine then
+        for i=1,5 do seam(i/6-.0015,.08,.003,.84) end
+        seam(.02,.10,.96,.012)
+        seam(.02,.88,.96,.012)
+    else
+        -- Recessed service door outline, away from the original upper lamps.
+        seam(.12,.22,.018,.65)
+        seam(.862,.22,.018,.65)
+        seam(.12,.22,.76,.018)
+        seam(.12,.852,.76,.018)
+        seam(.18,.61,.64,.012)
+    end
+end
+
+local function retintHaven(id)
+    if havenRegion==id then return end
+    if not havenParts then
+        local model=workspace:FindFirstChild("Haven")
+        if not model then return end
+        havenParts={}
+        local brightRib=rgb(172,198,213)
+        for _,p in ipairs(model:GetChildren()) do
+            if p:IsA("BasePart") then
+                local role
+                if p.Material==neon then
+                    role=p.Name=="Lamp" and "lamp" or p.Name=="Window" and "window" or nil
+                else
+                    role=havenMetal[p.Name]
+                    if p.Name=="Rib" then role=p.Color==brightRib and "trim" or "frame" end
+                end
+                if role then table.insert(havenParts,{part=p,original=p.Color,role=role}) end
+                detailHavenFace(p)
+            end
+        end
+    end
+    local palette=havenPalette[id]
+    for _,row in ipairs(havenParts) do
+        local color=palette and palette[row.role] or row.original
+        if row.part.Color~=color then row.part.Color=color end
+    end
+    havenRegion=id
+end
+
 local sceneId,sceneSurface
 function Scene.setLocation(id,active)
+    retintHaven(id)
     -- Dock, space and recovery share the same orbital scene. No detach/re-add
     -- of the cached environment or lighting changes on camera-only mode changes.
     if id==sceneId and active==sceneSurface then return end
