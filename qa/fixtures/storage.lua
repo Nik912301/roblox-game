@@ -59,14 +59,18 @@ again.system="thalas"
 Profile.loadCargo(again,"silk",1,27)
 again.system="nacre"
 assert(Storage.save(player,again,false))
+local silkQuote=modules.Atlas.marketQuote(again,3,os.time())
+local staleQuote=silkQuote+4
+assert(Storage.port(player,again,"sellGoods",staleQuote,"dock",Vector3.zero):find("Цена изменилась"))
+assert(again.credits==220 and again.silk==1 and not again.chapter2.done.C05)
 locked=true
-Storage.port(player,again,"sellGoods",3,"dock",Vector3.zero)
+Storage.port(player,again,"sellGoods",silkQuote,"dock",Vector3.zero)
 assert(again.credits==220 and again.silk==1 and not again.chapter2.done.C05)
 locked=false lost=true
-Storage.port(player,again,"sellGoods",3,"dock",Vector3.zero)
+Storage.port(player,again,"sellGoods",silkQuote,"dock",Vector3.zero)
 lost=false
 assert(again.chapter2.done.C05 and again.credits==267 and again.silk==0)
-Storage.port(player,again,"sellGoods",3,"dock",Vector3.zero)
+Storage.port(player,again,"sellGoods",silkQuote,"dock",Vector3.zero)
 local lab=modules.Atlas.byId.lab.pos
 Storage.port(player,again,"ward",61,"space",lab)
 Storage.port(player,again,"ward",62,"space",lab)
@@ -74,7 +78,7 @@ assert(again.credits==267 and again.chapter2.choice=="artel" and again.rep["До
 assert(Storage.save(player,again,true))
 again=Storage.load(player)
 assert(again.chapter2.choice=="artel" and again.chapter2.done.C06 and again.credits==267)
-print("PASS chapter sale, rejection, readback, duplicate C06 choice and rejoin")
+print("PASS packed market quote C05, stale quote, rejection, readback, duplicate C06 choice and rejoin")
 local salvage=modules.Atlas.byId.beltOuter.pos
 assert(again.system=="nacre")
 locked=true
@@ -157,6 +161,69 @@ do
     end
     assert(again.credits==cash+185 and again.cells==1)
     print("PASS 4 faction commissions, reputation gates, cargo provenance, wrong port, conflict, failed write, rejoin and replay")
+end
+do
+    local A=modules.Atlas
+    assert(#A.archiveTrail==3)
+    local p=Profile.new()
+    p.seen.lab,p.seen.jade=true,true
+    local initial=p.credits
+    for i,row in ipairs(A.archiveTrail) do
+        local sys=A.systems[row.system]
+        assert(A.protected(sys,row.pos) and A.near(row.pos,sys)==nil and A.archiveNext(p)==row)
+        -- The whole interaction volume is outside the original anchor radius.
+        assert((row.pos-sys.byId[row.anchor].pos).Magnitude>row.radius+sys.byId[row.anchor].radius)
+        p.system=row.system
+        local w=modules.World.new(row.system)
+        local s=w:add(250+i,"ArchiveQA",p,"test")
+        w:command(s,"archiveRoute")
+        assert(s.mode=="space" and s.nav==row.id)
+        w:command(s,"archive",i)
+        assert(not p.completed[A.archiveKey(row)])
+        -- F at the original landmark remains its original interaction.
+        s.nav,s.pos,s.vel=nil,sys.byId[row.anchor].pos,Vector3.zero
+        local silk=p.silk
+        w:command(s,"use")
+        assert(not s.archiveScan and not p.completed[A.archiveKey(row)])
+        if row.anchor=="garden" then assert(p.silk==silk+1) end
+        s.nav,s.pos,s.vel=nil,row.pos,Vector3.zero
+        w:command(s,"use")
+        assert(s.archiveScan and s.archiveScan.index==i)
+        s.pos+=Vector3.new(0,row.radius+20,0)
+        w:step(1/30)
+        assert(not s.archiveScan and not p.completed[A.archiveKey(row)])
+        s.nav,s.pos,s.vel=nil,row.pos,Vector3.zero
+        w:command(s,"use")
+        w.time+=row.seconds+.05
+        w:command(s,"use")
+        assert(p.completed[A.archiveKey(row)] and not s.archiveScan)
+        w:command(s,"use")
+        assert(p.credits==initial+({5,15,30})[i])
+        p=Profile.read(p)
+    end
+    assert(not A.archiveNext(p) and p.credits==initial+30)
+    -- Old or out-of-order saves cannot skip the preceding clue.
+    local old=Profile.new()
+    old.completed[A.archiveKey(A.archiveTrail[3])]=true
+    assert(A.archiveNext(Profile.read(old))==A.archiveTrail[1])
+    local cash=again.credits
+    again.system="rune"
+    Storage.port(player,again,"archive",3,"space",A.archiveTrail[3].pos)
+    assert(again.credits==cash and not again.completed[A.archiveKey(A.archiveTrail[3])])
+    again.system="nacre"
+    locked=true
+    Storage.port(player,again,"archive",1,"space",A.archiveTrail[1].pos)
+    locked=false
+    assert(again.credits==cash and not again.completed[A.archiveKey(A.archiveTrail[1])])
+    lost=true
+    Storage.port(player,again,"archive",1,"space",A.archiveTrail[1].pos)
+    lost=false
+    assert(again.credits==cash+5 and again.completed[A.archiveKey(A.archiveTrail[1])])
+    assert(Storage.save(player,again,true))
+    again=Storage.load(player)
+    Storage.port(player,again,"archive",1,"space",A.archiveTrail[1].pos)
+    assert(again.credits==cash+5 and A.archiveNext(again)==A.archiveTrail[2])
+    print("PASS linked 3-system archive trail, protected sites, scan interruption, forged claim, old save, failed write and replay")
 end
 record.owner="different session"
 assert(not Storage.save(player,again,false))

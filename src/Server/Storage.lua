@@ -91,15 +91,21 @@ function Storage.save(player,p,release)
     return ok and saved
 end
 function Storage.port(player,p,cmd,index,mode,pos)
+    local pricedAt=os.time() -- one authoritative market quote for claim and execution
     local function apply(profile)
+        if cmd=="archive" then return Profile.archiveClaim(profile,index,mode,pos) end
         if cmd=="rare" then return Profile.encounter(profile,index,mode,pos) end
         if cmd=="find" then return Profile.find(profile,index,mode,pos,os.time()) end
         if cmd=="postal" then return Chapter.deliver(profile,mode,pos,index) end
         if cmd=="ward" then return Chapter.perform(profile,mode,pos,index) end
-        return Profile.port(profile,cmd,index)
+        return Profile.port(profile,cmd,index,pricedAt)
     end
     local claim
-    if cmd=="faction" then
+    if cmd=="archive" then
+        local row=A.archiveTrail[index]
+        if not row or A.archiveAt(p,mode,pos)~=row then return end
+        claim=A.archiveKey(row)
+    elseif cmd=="faction" then
         local row=A.factionContracts[index]
         if mode~="dock" or not row then return end
         claim=A.factionKey(row)
@@ -119,7 +125,7 @@ function Storage.port(player,p,cmd,index,mode,pos)
         local row=Chapter.list[math.floor(index/10)]
         if not row then return end
         claim=row.id
-    elseif cmd=="sellGoods" and index==3 and p.system=="nacre" and Chapter.active(p,Chapter.byId.C05) then
+    elseif cmd=="sellGoods" and A.marketIndex(p,index,pricedAt)==3 and p.system=="nacre" and Chapter.active(p,Chapter.byId.C05) then
         claim="C05"
     elseif cmd=="report" then claim="lights"
     elseif cmd=="record" then claim="return_log"
@@ -138,7 +144,12 @@ function Storage.port(player,p,cmd,index,mode,pos)
     lease.busy=true
     local ok,saved=pcall(commit,lease,candidate,false,claim)
     if ok and saved then
-        if cmd=="rare" then
+        if cmd=="archive" then
+            local row=A.archiveTrail[index]
+            p.rev=candidate.rev
+            p.completed[A.archiveKey(row)]=true
+            p.credits+=row.reward
+        elseif cmd=="rare" then
             local row=A.rareEvents[index]
             p.rev=candidate.rev
             p.completed["rare:"..row.id]=true

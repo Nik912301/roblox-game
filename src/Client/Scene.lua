@@ -318,6 +318,13 @@ local function sector(sys)
             Detail.pirateBase(space,C(zone.pos)*R(.18,.5,0),zone.name)
         end
     end
+    -- Geometry follows the authoritative archive coordinates; no extra target,
+    -- trigger or collision is created by the client.
+    for _,row in ipairs(A.archiveTrail or {}) do
+        if row.system==sys.id and row.site and row.site.archive then
+            Detail.archiveMarker(space,C(row.pos)*R(.18,.38,-.2),row.id)
+        end
+    end
     -- These are signs of local representatives/service, not ownership of free ports.
     local portLivery=({nacre="watch",thalas="artel",rune="spectrum"})[sys.id]
     Civil.place("Exchange",space,C(75,35,-8),4,portLivery,"Поручения")

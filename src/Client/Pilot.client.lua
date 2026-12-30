@@ -115,6 +115,7 @@ local function fittings(key,id)
     if n>=100000 then
         if id==3 then l.scanner=1 elseif id==4 then l.hold=4 elseif id==5 then l.hp=4 end
     end
+    l.rare=math.floor(n/100000)==2
     return l
 end
 local function vessel(id,hostile,courier,caravan,variant,fit)

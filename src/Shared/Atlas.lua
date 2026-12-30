@@ -207,6 +207,13 @@ function Atlas.stats(p)
         local mod=Atlas.special[p.ship]
         stats.speed-=mod.penalty or 0
         stats.armor+=mod.armor or 0
+        if Atlas.specialTier(p,p.ship)==2 then
+            local rare=mod.rare
+            stats.speed-=rare.penalty or 0
+            stats.turn-=rare.turn or 0
+            stats.shield+=rare.shield or 0
+            stats.armor+=rare.armor or 0
+        end
     end
     return stats
 end
@@ -321,12 +328,34 @@ for i,spec in ipairs(Atlas.enemies) do
 end
 Atlas.optionalEncounterCap=6
 Atlas.special={
-    [3]={name="Сканер",price=320,info="Быстрее исследует сигналы"},
-    [4]={name="Контейнеры",price=760,penalty=6,hold=10,info="+10 т, −6 м/с"},
-    [5]={name="Бронеплиты",price=620,penalty=6,armor=55,info="+55 брони, −6 м/с"},
+    [3]={name="Сканер",price=320,info="Быстрее исследует сигналы",
+        rare={name="Спектральный контур",price=480,faction="Спектр",rep=3,unlock="faction:spectrumAtlas",
+            requirement="Карта двух миров · Спектр 3",info="Радар 8 с · скан ×0.45 · −20 щита",shield=-20,scan=.45,warning=2}},
+    [4]={name="Контейнеры",price=760,penalty=6,hold=10,info="+10 т, −6 м/с",
+        rare={name="Караванный отсек",price=950,faction="Артель",rep=8,unlock="faction:artelSupply",
+            requirement="Поставка каравану · Артель 8",info="+8 т · −4 м/с · −0.15 поворот",hold=8,penalty=4,turn=.15}},
+    [5]={name="Бронеплиты",price=620,penalty=6,armor=55,info="+55 брони, −6 м/с",
+        rare={name="Страж эвакуации",price=700,faction="Дозор",rep=3,unlock="faction:watchRescue",
+            requirement="После сигнала SOS · Дозор 3",info="+45 брони · −5 м/с · −0.2 поворот",armor=45,penalty=5,turn=.2}},
 }
-function Atlas.specialized(p,id)
-    return p.special and p.special[tostring(id)]==true
+-- Old saves use true for the ordinary module. Rare is the numeric tier 2.
+-- No additional slot or profile field: the ordinary effects remain installed.
+function Atlas.specialTier(p,id)
+    if not Atlas.special[id] then return 0 end
+    local value=p.special and p.special[tostring(id)]
+    return value==2 and 2 or value==true and 1 or 0
+end
+function Atlas.specialized(p,id) return Atlas.specialTier(p,id)>0 end
+function Atlas.specialState(p,id)
+    local spec=Atlas.special[id]
+    if not spec or not p.owned or not p.owned[tostring(id)] then return "no" end
+    local tier=Atlas.specialTier(p,id)
+    if tier==0 then return "base" end
+    if tier==2 then return "done" end
+    local rare=spec.rare
+    if not p.completed or not p.completed[rare.unlock] then return "contract" end
+    if p.rep[rare.faction]<rare.rep then return "rep" end
+    return "ready"
 end
 Atlas.power={
     {name="Баланс",split="34/33/33",regen=1,accel=1,cost=4},
@@ -395,6 +424,38 @@ for i,row in ipairs(Atlas.rareEvents) do
     Atlas.rareById[row.id]=row
     Atlas.rareBySystem[row.system]=row
 end
+-- Optional archival route, unrelated to C/D deliveries or timed radio events.
+-- Three small signal points near protected landmarks, not new stations or gates.
+Atlas.archiveTrail={
+    {id="archiveLoom",system="nacre",anchor="lab",offset=V(0,480,0),name="Старый буфер Линзы",radius=175,stop=120,seconds=4,reward=5,
+        clue="Найдите заброшенный навигационный буфер над Линзой.",lore="До нынешних Врат три узла сети «Перигей» предупреждали пилотов о погоде и безопасных коридорах. След указывает на Талас."},
+    {id="archiveGarden",system="thalas",anchor="garden",offset=V(0,520,0),name="Забытый ретранслятор",radius=175,stop=120,seconds=5,reward=10,
+        clue="Прочтите отключённое реле над Садами.",lore="Сеть питали гражданские станции. Когда иссяк кристаллический преобразователь, пилоты сохранили карту в архиве Кромки."},
+    {id="archiveEcho",system="rune",anchor="echo",offset=V(0,500,0),name="Световая аномалия Эха",radius=175,stop=120,seconds=6,reward=15,
+        clue="Примите отражение сигнала над архивом Эхо.",lore="Перигей был общим путеводителем, а не тайным маршрутом. Последняя запись просит никогда не скрывать безопасные пути от других пилотов."},
+}
+Atlas.archiveById={}
+for i,row in ipairs(Atlas.archiveTrail) do
+    local sys=Atlas.systems[row.system]
+    row.index=i
+    row.pos=sys.byId[row.anchor].pos+row.offset
+    -- One reserved course index per system; the systems have separate tables.
+    row.site={id=row.id,index=127,pos=row.pos,radius=row.radius,stop=row.stop,tag="АРХИВ",name=row.name,archive=true}
+    sys.courses[row.site.index]=row.site
+    sys.byId[row.id]=row.site
+    Atlas.archiveById[row.id]=row
+end
+function Atlas.archiveKey(row) return "archive:"..row.id end
+function Atlas.archiveNext(p)
+    for i,row in ipairs(Atlas.archiveTrail) do
+        if not p.completed[Atlas.archiveKey(row)] then return row,i-1 end
+    end
+    return nil,#Atlas.archiveTrail
+end
+function Atlas.archiveAt(p,mode,pos)
+    local row=Atlas.archiveNext(p)
+    if row and p.system==row.system and mode=="space" and (pos-row.pos).Magnitude<=row.radius then return row end
+end
 function Atlas.rareWindow(row,now)
     local elapsed=(now-row.offset)%900
     return elapsed<240,elapsed<240 and 240-elapsed or 900-elapsed
@@ -417,7 +478,9 @@ function Atlas.available(row,now)
     return row.risk~=4 or Atlas.window(now)%4==0
 end
 function Atlas.duration(p,row)
-    return p.ship==3 and Atlas.specialized(p,3) and math.max(2,math.ceil(row.duration*.65)) or row.duration
+    if p.ship~=3 or not Atlas.specialized(p,3) then return row.duration end
+    if Atlas.specialTier(p,3)==2 then return math.max(1,math.ceil(row.duration*Atlas.special[3].rare.scan)) end
+    return math.max(2,math.ceil(row.duration*.65))
 end
 function Atlas.surveyAt(sys,pos)
     if sys.id~="nacre" then return end
@@ -468,7 +531,7 @@ end
 function Atlas.warning(p,pos,velocity,now)
     local sys=Atlas.systems[p.system]
     if not sys or Atlas.safeLane(sys,pos) then return end
-    local factor=p.ship==3 and 1.5 or 1
+    local factor=p.ship==3 and (Atlas.specialTier(p,3)==2 and Atlas.special[3].rare.warning or 1.5) or 1
     local closest,when,risk,seconds
     for _,z in ipairs(Atlas.patrols) do
         if z.system~=sys.id or (not z.optional and not Atlas.available(Atlas.signals[z.risk],now)) then continue end
@@ -493,7 +556,7 @@ function Atlas.loadout(p)
     for _,m in ipairs(Atlas.modules) do
         key=key*10+math.min(p.level[m.key],Atlas.maxLevel(m,p.ship))
     end
-    return key+(Atlas.specialized(p,p.ship) and 100000 or 0)
+    return key+Atlas.specialTier(p,p.ship)*100000
 end
 Atlas.goods={{key="ore",name="Кобальт"},{key="cells",name="Батареи"},{key="silk",name="Биошёлк"}}
 function Atlas.reserved(p)
@@ -584,7 +647,13 @@ function Atlas.maxLevel(m,ship)
 end
 function Atlas.capacity(p,ship)
     local spec=Atlas.ships[ship]
-    return spec.hold+math.min(spec.caps.hold,p.level.hold)*2+(ship==4 and Atlas.specialized(p,ship) and Atlas.special[4].hold or 0)
+    local extra=0
+    if ship==4 then
+        local tier=Atlas.specialTier(p,ship)
+        if tier>0 then extra=Atlas.special[4].hold end
+        if tier==2 then extra+=Atlas.special[4].rare.hold end
+    end
+    return spec.hold+math.min(spec.caps.hold,p.level.hold)*2+extra
 end
 function Atlas.hold(p,ship)
     return math.max(Atlas.capacity(p,ship),p.legacyHold or 0)

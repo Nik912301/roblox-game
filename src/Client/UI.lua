@@ -311,11 +311,19 @@ dockPage=function(s)
         end
         local mod=A.special[p.ship]
         if mod then
-            local price=mod.price-(p.survey.coupon and 60 or 0)
-            local has=A.specialized(p,p.ship)
-            label(body,0,257,260,22,mod.name.."   /   "..stats.name,16,ice,bold)
-            label(body,0,281,265,20,mod.info,13,steel)
-            button(body,280,260,128,36,has and "Установлен" or price.." кр.",function() send("special",p.ship) end,has,amber)
+            local tier=A.specialTier(p,p.ship)
+            local state=A.specialState(p,p.ship)
+            local rare=mod.rare
+            local offer=tier==0 and mod or rare
+            local price=tier==0 and mod.price-(p.survey.coupon and 60 or 0) or rare.price
+            label(body,0,257,275,22,offer.name..(tier>0 and " · II" or " · I"),16,ice,bold)
+            label(body,0,281,275,20,offer.info,13,steel)
+            label(body,0,301,408,14,tier==2 and "Редкий модуль установлен · базовый эффект сохранён" or "II: "..rare.requirement,12,steel)
+            local available=state=="base" or state=="ready"
+            local text=state=="done" and "Установлен" or not available and "Закрыт" or price.." кр."
+            button(body,280,260,128,36,text,function()
+                if available then send(tier==0 and "special" or "specialRare",p.ship) end
+            end,state=="done",available and p.credits>=price and amber or steel)
         else
             label(body,0,265,410,23,"Уровни общие. Предел зависит от корпуса.",14,ice)
             label(body,0,291,410,20,p.ship==1 and "Бесплатный ремонт  •  нет ракетных слотов" or "Скоростной корпус  •  трюм фиксирован",13,steel)
@@ -378,7 +386,26 @@ dockPage=function(s)
             line(body,y+66,408)
         end
         if opened==0 then label(body,0,0,408,27,"Все поручения фракций закрыты",18,ice,bold) end
-        label(body,0,295,408,19,"Разовые поручения  •  репутация определяет доступ",13,steel)
+        local _,done=A.archiveNext(p)
+        button(body,0,291,408,25,"Архив маршрутов  •  "..done.."/3",function() page=9 dockPage(snap) end,false,ice)
+    elseif page==9 then
+        local nextRow,done=A.archiveNext(p)
+        label(body,0,0,408,26,"Забытые маршруты   /   "..done.." из 3",18,ice,bold)
+        for i,row in ipairs(A.archiveTrail) do
+            local y=30+(i-1)*73
+            local read=p.completed[A.archiveKey(row)]
+            local active=nextRow==row
+            local color=read and ice or active and amber or steel
+            label(body,0,y,408,20,i.."  •  "..row.name.."  /  "..A.systems[row.system].name,14,color,bold)
+            local text=read and row.lore or active and row.clue or "Закрыто до предыдущей записи"
+            label(body,0,y+21,407,45,text,13,white).TextWrapped=true
+            line(body,y+66,408)
+        end
+        if nextRow then
+            button(body,0,255,408,38,"Вылет к следующему архиву",function() send("archiveRoute") end,true)
+        else
+            label(body,0,255,408,38,"Архив собран  •  свободные маршруты",15,ice,bold)
+        end
     else
         market(body,p,stats)
     end
@@ -441,7 +468,9 @@ local function drawGuide(panel)
     local guide=A.guides[guideRegion]
     local here=region==system
     local n,total=A.surveyProgress(snap.p)
-    label(panel,28,16,550,38,(n==total and "Атлас собран" or "Атлас открытий").."     "..n.."/"..total,24,white,bold)
+    label(panel,28,16,340,38,(n==total and "Атлас собран" or "Атлас открытий").."     "..n.."/"..total,24,white,bold)
+    local _,done=A.archiveNext(snap.p)
+    button(panel,385,18,185,32,"Архив  "..done.."/3",function() switchPage("archive") end,false,amber)
     button(panel,598,18,176,32,"К карте",function() switchPage(nil) end)
     for i,id in ipairs(A.guideOrder) do
         local title=A.systems[id].name.."    "..progress(id)
@@ -489,6 +518,34 @@ local function drawGuide(panel)
     end
 end
 
+local function drawArchive(panel)
+    local p=snap.p
+    local nextRow,done=A.archiveNext(p)
+    label(panel,28,16,510,38,"ЗАБЫТЫЕ МАРШРУТЫ     "..done.."/3",24,white,bold)
+    button(panel,598,18,176,32,"К атласу",function() switchPage(system.id) end,false,ice)
+    for i,row in ipairs(A.archiveTrail) do
+        local y=68+(i-1)*114
+        local read=p.completed[A.archiveKey(row)]
+        local color=read and ice or nextRow==row and amber or steel
+        local card=box(panel,28,y,880,98,shade)
+        box(card,0,0,3,98,color)
+        label(card,17,7,850,28,i.."  •  "..row.name.."   /   "..A.systems[row.system].name,19,color,bold)
+        label(card,17,37,850,52,read and row.lore or nextRow==row and row.clue or "Раскроется после предыдущей записи",16,white).TextWrapped=true
+    end
+    if nextRow then
+        local site=A.surveyLeg(p,nextRow.system,nextRow.id)
+        local hint=site.id==nextRow.id and "X   остановитесь у метки   /   F сканирование" or "Следующий участок  •  "..site.name
+        label(panel,28,440,550,42,hint,15,white,bold).TextWrapped=true
+        button(panel,612,438,296,48,"Курс  •  "..site.name,function() send("archiveRoute") UI.toggleMap() end,true)
+    else
+        label(panel,28,440,880,42,"Архив собран  •  записи доступны в любой момент",18,ice,bold)
+    end
+    refreshMap=function()
+        local _,current=A.archiveNext(snap.p)
+        if current~=done then switchPage("archive") end
+    end
+end
+
 drawMap=function()
     refreshMap=nil
     overlay:ClearAllChildren()
@@ -498,7 +555,7 @@ drawMap=function()
     mapScale=Instance.new("UIScale",panel)
     button(panel,793,18,116,32,"Закрыть  M",function() UI.toggleMap() end)
     if guideRegion then
-        drawGuide(panel)
+        if guideRegion=="archive" then drawArchive(panel) else drawGuide(panel) end
         refreshMap()
         return
     end
@@ -1143,7 +1200,9 @@ function UI.update(s)
     if s.nav and system.byId[s.nav] then selected=system.byId[s.nav].index end
     local selectedSite=system.courses[selected]
     local activeRare=A.rareEvents[s.rareEvent or 0]
+    local activeArchive=A.archiveNext(p)
     if not s.nav and selectedSite and selectedSite.rare and (not activeRare or activeRare.id~=selectedSite.id or s.rareStage=="return") then selected=1 end
+    if not s.nav and selectedSite and selectedSite.archive and (not activeArchive or activeArchive.id~=selectedSite.id) then selected=1 end
     local dest=s.nav and system.courses[selected] or courseChoice()
     local remaining,phase,eta,zoneHint=A.transit(s,stats)
     local distance=remaining or (dest.pos-s.pos).Magnitude
@@ -1196,6 +1255,11 @@ function UI.update(s)
                     hud.near.Text=s.rareProgress and (s.rareProgress>=1 and "F   Принять сигнал" or "Связь  "..math.floor(s.rareProgress*100).."%") or (s.speed>A.surveySpeed and "X   Остановитесь у сигнала" or "F   "..rare.action)
                 end
             end
+        end
+        local archive=A.archiveAt(p,s.mode,s.pos)
+        if archive and not phase then
+            hud.job.Text="Архив  /  "..archive.name.."  •  L журнал"
+            hud.near.Text=s.archiveProgress and (s.archiveProgress>=1 and "F   Сохранить запись" or "Расшифровка  "..math.floor(s.archiveProgress*100).."%") or (s.speed>A.surveySpeed and "X   Остановитесь у метки" or "F   Исследовать архив")
         end
         if (s.switchIn or 0)>4 then hud.tips.Text="Щит / тяга / огонь     "..power.split end
     end
@@ -1295,7 +1359,12 @@ function UI.render(cam,contacts)
             blip(rare.id,rare.pos,amber)
             mark(rare.id,rare.pos,rare.name.."  "..lengthText((rare.pos-s.pos).Magnitude),amber,false,cam,w,h)
         end
-        if signal and signal.index>100 and (not signal.rare or rare and rare.id==signal.id and s.rareStage~="return") then
+        local archive=A.archiveNext(s.p)
+        if archive and archive.system==system.id and (not signal or signal.id~=archive.id) and (s.pos-archive.pos).Magnitude<1300 then
+            blip(archive.id,archive.pos,ice)
+            mark(archive.id,archive.pos,archive.name.."  "..lengthText((archive.pos-s.pos).Magnitude),ice,false,cam,w,h)
+        end
+        if signal and signal.index>100 and (not signal.archive or archive and archive.id==signal.id) and (not signal.rare or rare and rare.id==signal.id and s.rareStage~="return") then
             blip(signal.id,signal.pos,amber)
             mark(signal.id,signal.pos,signal.name.."  "..lengthText((signal.pos-s.pos).Magnitude),amber,true,cam,w,h)
         end

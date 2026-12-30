@@ -64,6 +64,78 @@ do
     print("PASS 5 hulls, slot caps, forged actions, 3 special modules, saved cargo")
 end
 do
+    for id=3,5 do
+        local w,s,p=launch(id)
+        local mod=A.special[id]
+        local rare=mod.rare
+        p.credits=5000
+        w:dock(s)
+        w:command(s,"specialRare",id)
+        assert(p.credits==5000 and A.specialTier(p,id)==0,"Cannot skip ordinary slot")
+        w:command(s,"special",id)
+        local spent=p.credits
+        assert(spent==5000-mod.price and A.specialTier(p,id)==1 and p.special[tostring(id)]==true)
+        local ordinary=Profile.read(p)
+        assert(A.specialTier(ordinary,id)==1)
+        p.rep[rare.faction]=rare.rep
+        w:command(s,"specialRare",id)
+        assert(p.credits==spent and A.specialState(p,id)=="contract")
+        p.completed[rare.unlock]=true
+        p.rep[rare.faction]=rare.rep-1
+        w:command(s,"specialRare",id)
+        assert(p.credits==spent and A.specialState(p,id)=="rep")
+        p.rep[rare.faction]=rare.rep
+        w:command(s,"special",id) -- Replay cannot spend on rare tier.
+        w:command(s,"specialRare",id==5 and 3 or 5)
+        assert(p.credits==spent and A.specialTier(p,id)==1)
+        p.credits=rare.price-1
+        w:command(s,"specialRare",id)
+        assert(p.credits==rare.price-1 and A.specialTier(p,id)==1)
+        p.credits=spent
+        p.survey.coupon=true
+        w:command(s,"launch")
+        w:command(s,"specialRare",id)
+        assert(p.credits==spent and A.specialTier(p,id)==1)
+        w:dock(s)
+        w:command(s,"specialRare",id)
+        assert(p.credits==spent-rare.price and p.survey.coupon and A.specialTier(p,id)==2)
+        w:command(s,"specialRare",id) w:command(s,"special",id)
+        assert(p.credits==spent-rare.price and math.floor(A.loadout(p)/100000)==2)
+        assert(s.energy==100 and s.stats.rockets==A.ships[id].rockets)
+        if id==3 then
+            assert(s.stats.shield==95 and A.duration(p,A.signals[4])==3)
+            local probe=A.patrols[1].pos+V(0,0,2510)
+            assert(not A.warning(ordinary,probe,V(0,0,-300),3600) and A.warning(p,probe,V(0,0,-300),3600))
+        elseif id==4 then
+            assert(s.stats.hold==58 and s.stats.speed==68 and math.abs(s.stats.turn-.8)<.001)
+            p.cells=58
+        else
+            assert(s.stats.armor==275 and s.stats.speed==117 and math.abs(s.stats.turn-1.2)<.001)
+        end
+        p.rep[rare.faction]=-100
+        local loaded=Profile.read(p)
+        assert(A.specialTier(loaded,id)==2 and A.specialState(loaded,id)=="done" and loaded.credits==p.credits)
+        assert(A.loadout(loaded)==A.loadout(p) and A.stats(loaded).hold==s.stats.hold)
+        if id==4 then
+            assert(loaded.cells==58)
+            Profile.port(loaded,"ship",1)
+            assert(loaded.ship==4,"Cargo cannot shrink into a smaller ship")
+            loaded.cells=0
+        end
+        Profile.port(loaded,"ship",1)
+        assert(loaded.ship==1 and A.loadout(loaded)<100000 and A.stats(loaded).armor==0 and A.stats(loaded).rockets==0)
+        Profile.port(loaded,"ship",id)
+        assert(A.specialTier(loaded,id)==2 and math.floor(A.loadout(loaded)/100000)==2)
+        p.completed[rare.unlock]=nil
+        local bad=Profile.read(p)
+        assert(A.specialTier(bad,id)==1,"No rare tier without faction receipt")
+        p.owned[tostring(id)]=nil
+        bad=Profile.read(p)
+        assert(A.specialTier(bad,id)==0,"No module on an unowned hull")
+    end
+    print("PASS 3 rare modules: contracts, reputation, dock, price, replay, effects, old saves, fitting and hull switch")
+end
+do
     local w,s,p=launch()
     -- Light hulls launch bare; transport and heavy combat retain built-in armor.
     for id,base in ipairs({0,0,0,120,175}) do

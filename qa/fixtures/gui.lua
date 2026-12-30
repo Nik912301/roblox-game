@@ -146,6 +146,34 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             assert(buttons[tab],tab)()
             buttons=verify()
         end
+        if cases==1 then
+            -- Rare equipment: three visible states and distinct client command.
+            local priorSpecial,priorCredits=profile.special,profile.credits
+            profile.ship=3 profile.owned["3"]=true profile.special={["3"]=true}
+            profile.credits=5000
+            s.seq+=1 UI.update(s)
+            verify()["Модули"]()
+            local lockedModule=assert(verify()["Закрыт"])
+            issued,index=nil,nil
+            lockedModule()
+            assert(not issued,"locked rare module sent purchase")
+            profile.completed["faction:spectrumAtlas"]=true
+            profile.rep["Спектр"]=3
+            s.seq+=1 UI.update(s)
+            assert(verify()["480 кр."])()
+            assert(issued=="specialRare" and index==3)
+            profile.special["3"]=2
+            s.seq+=1 UI.update(s)
+            issued,index=nil,nil
+            assert(verify()["Установлен"])()
+            assert(not issued,"rare module sent duplicate purchase")
+            profile.ship=1 profile.owned["3"]=nil profile.special=priorSpecial
+            profile.credits=priorCredits profile.rep["Спектр"]=0
+            profile.completed["faction:spectrumAtlas"]=nil
+            s.seq+=1 UI.update(s)
+            verify()["База"]()
+            buttons=verify()
+        end
         -- Faction board: client displays locks and only sends a claim if ready at the right port.
         buttons["Фракции"]()
         local locked=verify()
@@ -167,6 +195,20 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
         end
         s.seq+=1 UI.update(s)
         buttons=verify()
+        if cases==1 then
+            assert(buttons["Архив маршрутов  •  0/3"])()
+            local archives=verify()
+            issued,index=nil,nil
+            assert(archives["Вылет к следующему архиву"])()
+            assert(issued=="archiveRoute","archive must be voluntary")
+            for _,row in ipairs(A.archiveTrail) do profile.completed[A.archiveKey(row)]=true end
+            s.seq+=1 UI.update(s)
+            assert(not verify()["Вылет к следующему архиву"],"completed archive kept course")
+            for _,row in ipairs(A.archiveTrail) do profile.completed[A.archiveKey(row)]=nil end
+            s.seq+=1 UI.update(s)
+            verify()["База"]()
+            buttons=verify()
+        end
         buttons["Рынок"]()
         if cases==1 then
             -- Re-price on the server snapshot boundary, without a new action/seq.

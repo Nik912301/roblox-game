@@ -23,9 +23,16 @@ function Profile.read(data)
     if data==nil then return p end
     assert(type(data)=="table" and (data.version==1 or data.version==2),"Unknown profile")
     p.rev=uint(data.rev,1e12)
-    for id in pairs(A.special) do
+    for id,spec in pairs(A.special) do
         local k=tostring(id)
-        if type(data.special)=="table" and data.special[k]==true and data.owned[k] then p.special[k]=true end
+        local value=type(data.special)=="table" and data.special[k]
+        if type(data.owned)=="table" and data.owned[k]==true and (value==true or value==2) then
+            -- Preserve paid ordinary modules in pre-tier saves. A rare tier
+            -- must have its persistent faction receipt; reputation may fall
+            -- after purchase without cancelling the earned specialization.
+            local earned=value==2 and type(data.completed)=="table" and data.completed[spec.rare.unlock]==true
+            p.special[k]=earned and 2 or true
+        end
     end
     local q=data.survey
     if type(q)=="table" then
@@ -106,6 +113,12 @@ function Profile.read(data)
             local key=A.factionKey(row)
             if data.completed[key]==true then p.completed[key]=true end
         end
+        -- Only a contiguous trail is valid. An old save has none and may begin.
+        for _,row in ipairs(A.archiveTrail) do
+            local key=A.archiveKey(row)
+            if data.completed[key]~=true then break end
+            p.completed[key]=true
+        end
         for i,job in ipairs(A.jobs) do
             if data.completed[job.id]==true then
                 p.completed[job.id]=true
@@ -135,6 +148,17 @@ function Profile.encounter(p,index,mode,pos)
     p.completed[key]=true
     p.credits+=row.reward
     return row.delivered.."  /  +"..row.reward.." кр."
+end
+
+-- The World scan timer (never a client field) authorizes this receipt.
+function Profile.archiveClaim(p,index,mode,pos)
+    local row=A.archiveTrail[index]
+    if not row or A.archiveAt(p,mode,pos)~=row then return end
+    local key=A.archiveKey(row)
+    if p.completed[key] then return "Запись уже сохранена" end
+    p.completed[key]=true
+    p.credits+=row.reward
+    return row.name.."  /  запись сохранена  +"..row.reward.." кр.  •  L архив"
 end
 
 function Profile.rep(p,f,delta)
@@ -254,13 +278,28 @@ function Profile.port(p,action,index,now)
         return "Гелиопарус установлен  /  +"..A.expeditionReward.." кр.  •  Спектр +5"
     elseif action=="special" then
         local spec=A.special[p.ship]
-        if not spec or index~=p.ship or A.specialized(p,p.ship) then return "Нет свободного профильного слота" end
+        if not spec or index~=p.ship or A.specialState(p,p.ship)~="base" then return "Нет свободного профильного слота" end
         local price=spec.price-(p.survey.coupon and 60 or 0)
         if p.credits<price then return "Не хватает кредитов" end
         p.credits-=price
         p.special[tostring(p.ship)]=true
         p.survey.coupon=false
         return spec.name.."  /  "..spec.info
+    elseif action=="specialRare" then
+        -- Distinct command: a replay of the ordinary purchase can never buy
+        -- the more expensive rare tier accidentally.
+        local spec=A.special[p.ship]
+        if not spec or index~=p.ship then return "Нет профильного слота" end
+        local state=A.specialState(p,p.ship)
+        if state~="ready" then
+            if state=="contract" or state=="rep" then return "Условие: "..spec.rare.requirement end
+            return state=="done" and "Редкий модуль уже установлен" or "Сначала установите обычный модуль"
+        end
+        local rare=spec.rare
+        if p.credits<rare.price then return "Не хватает кредитов" end
+        p.credits-=rare.price
+        p.special[tostring(p.ship)]=2
+        return rare.name.."  /  "..rare.info
     elseif action=="upgrade" then
         local m=A.modules[index]
         if not m or A.maxLevel(m,p.ship)==0 then return "Нет совместимого слота" end

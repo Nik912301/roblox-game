@@ -81,6 +81,41 @@ function D.ship(m,id,l,e)
         panel(m,axis*C(.31,0,0),V(.12,1+shield*.31,1+shield*.31),glow,neon,"disc")
         panel(m,axis*C(.4,0,0),V(.12,.75,.75),silver,nil,"disc")
     end
+    -- Tier 2 fittings are visible on local and remote ships using the same
+    -- existing fit key. No physical bounds or gameplay values change here.
+    if not e and l.rare then
+        local function rare(cf,size,color,material,shape)
+            local p=panel(m,cf,size,color,material,shape)
+            p.Name="RareEquipment"
+            return p
+        end
+        if id==3 then
+            -- Upgraded scanner: twin sensor dishes with distinct mast and rings.
+            local hue=rgb(195,153,248)
+            rare(C(0,2.4,-3.3),V(.22,1.35,.22),silver)
+            for _,side in ipairs({-1,1}) do
+                local cf=C(side*.72,2.82,-3.32)*R(0,math.pi/2,side*.33)
+                rare(cf,V(.19,1.02,1.02),silver,nil,"disc")
+                rare(cf*C(.11,0,0),V(.06,.68,.68),hue,neon,"disc")
+            end
+        elseif id==4 then
+            -- Expanded cargo bay: separate braced containers outside the doors.
+            for _,side in ipairs({-1,1}) do
+                local cf=C(side*5.7,-.15,1.15)
+                rare(cf,V(1.05,1.78,3.8),amber,Enum.Material.CorrodedMetal)
+                rare(cf*C(0,.82,0),V(1.12,.14,4.0),silver)
+                rare(cf*C(side*.54,.28,0),V(.06,.18,2.65),ice,neon)
+            end
+        elseif id==5 then
+            -- Reinforced shielded plating: dark layered shoulder armor.
+            for _,side in ipairs({-1,1}) do
+                local cf=C(side*4.68,1.7,-.6)*R(0,0,side*.15)
+                rare(cf,V(2.15,.42,3.7),silver,Enum.Material.DiamondPlate)
+                rare(cf*C(0,.27,0),V(1.68,.22,2.7),ink,Enum.Material.Metal)
+                rare(cf*C(side*.54,.41,0),V(.15,.08,2.36),amber,neon)
+            end
+        end
+    end
 end
 -- Local faction livery: art and signage only, no claim of sector ownership.
 local factionStyle={
@@ -212,6 +247,51 @@ function D.discovery(space,kind,cf)
             for k=1,i do panel(space,q*C((k-(i+1)/2)*2.4,0,4.2),V(1,5,1),violet,neon) end
         end
     end
+end
+-- Three abandoned relay fragments along the archive trail. Each reuses the
+-- existing non-colliding panel primitive; their extent stays below 25 m.
+function D.archiveMarker(parent,cf,key)
+    local model=Instance.new("Model")
+    model.Name="ResearchRelic_"..key
+    local violet,mint=rgb(191,152,246),rgb(101,221,183)
+    if key=="archiveLoom" then
+        -- An old navigation buffer: disconnected bus rails and a dim core.
+        panel(model,cf,V(8,6,9),ink,Enum.Material.CorrodedMetal)
+        panel(model,cf*C(0,0,-4.6),V(5,.8,.2),ice,neon).Transparency=.22
+        for _,side in ipairs({-1,1}) do
+            local rail=cf*C(side*7.4,0,0)*R(0,0,side*.42)
+            panel(model,rail,V(2.8,14,7),silver,Enum.Material.Metal)
+            panel(model,rail*C(0,0,-3.6),V(.45,11,.2),ice,neon).Transparency=.22
+        end
+        panel(model,cf*C(3.2,5.6,2.2)*R(.18,.46,.38),V(1.4,5.8,2.6),silver,Enum.Material.CorrodedMetal)
+    elseif key=="archiveGarden" then
+        -- Retired greenhouse relay: asymmetric folding panels and central mast.
+        panel(model,cf,V(7,7,7),ink,Enum.Material.Metal)
+        panel(model,cf*C(0,4.4,0),V(.85,3.6,.85),silver)
+        panel(model,cf*C(0,6.6,0)*R(.4,.1,.76),V(2.7,2.7,2.7),mint,neon).Transparency=.24
+        for _,side in ipairs({-1,1}) do
+            local wing=cf*C(side*8.2,0,side*1.1)*R(.1,side*.46,side*.12)
+            panel(model,wing,V(12,.65,6.7),ink,Enum.Material.Metal)
+            for j=-1,1 do
+                panel(model,wing*C(j*3.4,.4,0),V(2.55,.14,5.8),mint,Enum.Material.Glass).Transparency=.28
+            end
+        end
+    elseif key=="archiveEcho" then
+        -- Three floating mirror shards form a silent violet signal cradle.
+        local core=panel(model,cf*R(.31,.8,.45),V(5.5,9,5.5),violet,neon,"fin")
+        core.Transparency=.38
+        for i=0,2 do
+            local arc=cf*R(0,2*math.pi*i/3,0)*C(0,-2+i*2,11)*R(.4,.2,.3)
+            panel(model,arc,V(3.5,15,7),silver,Enum.Material.Glass,"fin").Transparency=.35
+            panel(model,arc*C(0,0,-3.8),V(.8,8,.35),violet,neon).Transparency=.35
+        end
+    else
+        model:Destroy()
+        return
+    end
+    model.WorldPivot=cf
+    model.Parent=parent
+    return model
 end
 -- A pirate base is a compact, unmistakable silhouette, sized to its
 -- server sphere (server movement, not these local parts, handles collisions).

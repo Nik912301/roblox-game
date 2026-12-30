@@ -48,6 +48,7 @@ function World:effect(kind,a,b)
 end
 
 function World:dock(s)
+    s.archiveScan=nil
     if s.mode=="down" then s.rare=nil end
     local paid=Profile.repair(s)
     Flight.reset(s)
@@ -79,7 +80,7 @@ local function jump(w,s,gate)
     dest.players[s.id]=s
     s.world,s.p.system=dest,gate.to
     s.target,s.track,s.lock,s.drive=nil,false,0,nil
-    s.research,s.rare,s.radioCheckAt=nil,nil,nil
+    s.research,s.rare,s.radioCheckAt,s.archiveScan=nil,nil,nil,nil
     s.p.crossed=true
     s.nextJump=dest.time+3
     s.vel,s.dir=Vector3.zero,-arrival.pos.Unit
@@ -109,6 +110,7 @@ end
 
 account=function(s,cmd,arg)
     if not s.port then
+        if cmd=="archive" then return Profile.archiveClaim(s.p,arg,s.mode,s.pos) end
         if cmd=="rare" then return Profile.encounter(s.p,arg,s.mode,s.pos) end
         if cmd=="find" then return Profile.find(s.p,arg,s.mode,s.pos,os.time()) end
         if cmd=="postal" then return Chapter.deliver(s.p,s.mode,s.pos,arg) end
@@ -157,6 +159,26 @@ local function rareInteract(w,s)
     return true
 end
 
+local function validArchiveScan(w,s,row)
+    return row and A.archiveAt(s.p,s.mode,s.pos)==row and not s.nav
+        and s.vel.Magnitude<=A.surveySpeed and A.protected(w.system,s.pos)
+end
+local function archiveInteract(w,s)
+    local row=A.archiveAt(s.p,s.mode,s.pos)
+    if not row then return false end
+    if not validArchiveScan(w,s,row) then w:note(s,"X   остановитесь у архивной метки") return true end
+    if not s.archiveScan or s.archiveScan.index~=row.index then
+        s.archiveScan={index=row.index,started=w.time}
+        w:note(s,"Расшифровка  /  удерживайте позицию "..row.seconds.." с")
+        return true
+    end
+    if w.time-s.archiveScan.started<row.seconds then return true end
+    local msg=account(s,"archive",row.index)
+    if s.p.completed[A.archiveKey(row)] then s.archiveScan=nil end
+    if msg then w:note(s,msg) end
+    return true
+end
+
 local function scanning(w,s,row)
     return row and s.mode=="space" and not s.nav and s.vel.Magnitude<=A.surveySpeed
         and A.available(row,os.time()) and A.surveyAt(w.system,s.pos)==row
@@ -199,6 +221,7 @@ function World:interact(s)
         self:note(s,"Во льду записан голос наставницы  /  H на орбиту")
         return
     end
+    if archiveInteract(self,s) then return end
     if rareInteract(self,s) then return end
     local row=A.surveyAt(self.system,s.pos)
     if row then research(self,s,row) return end
@@ -255,7 +278,7 @@ end
 function World:command(s,cmd,arg)
     if type(cmd)~="string" or s.mode=="down" or s.saving then return end
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg<1 or arg>128 then arg=0 end
-    if cmd=="find" or cmd=="rare" then return end -- internal claims, never accept a remote index
+    if cmd=="find" or cmd=="rare" or cmd=="archive" then return end -- internal claims, never accept a remote index
     if cmd=="faction" and s.mode~="dock" then return end
     if cmd=="power" then
         if s.mode~="space" or self.time<(s.switchAt or 0) then return end
@@ -285,6 +308,15 @@ function World:command(s,cmd,arg)
         if Chapter.here(s.p,row,s.mode,s.pos) then self:note(s,"На месте  /  K  Палата 7") return end
         if s.mode=="dock" then Flight.launch(s) end
         local site=self.system.byId[Chapter.nextSite(s.p,row)]
+        self:command(s,"nav",site.index)
+        return
+    elseif cmd=="archiveRoute" then
+        local row=A.archiveNext(s.p)
+        if not row then self:note(s,"Архив маршрутов собран") return end
+        if s.mode=="surface" then self:note(s,"H   сначала взлетите на орбиту") return end
+        local site=A.surveyLeg(s.p,row.system,row.id)
+        if not site then return end
+        if s.mode=="dock" then Flight.launch(s) end
         self:command(s,"nav",site.index)
         return
     elseif cmd=="expedition" then
@@ -334,6 +366,7 @@ function World:command(s,cmd,arg)
             local signal=A.signalById[site.id]
             if signal and not A.available(signal,os.time()) then self:note(s,"Аномалия пока закрыта") return end
             if site.rare and A.rareOpen(s.p,self:rareNow())~=A.rareById[site.id] then self:note(s,"Радиосигнал недоступен") return end
+            if site.archive and A.archiveNext(s.p)~=A.archiveById[site.id] then self:note(s,"Сначала предыдущая архивная запись") return end
             s.nav,s.track=site.id,false
             s.input={}
             self:note(s,"Автопилот  /  "..site.name.."  •  X отмена")
@@ -427,7 +460,7 @@ function World:step(dt)
     self.time+=dt
     for _,s in pairs(self.players) do
         if s.mode=="down" then
-            s.rare=nil
+            s.rare,s.archiveScan=nil,nil
             if self.time>=s.recover then self:dock(s) end
         elseif s.mode~="dock" then
             s.rescuedOre=s.p.ore
@@ -451,6 +484,10 @@ function World:step(dt)
             local from=s.pos
             local result=Flight.step(s,dt,self.time,self.enemies)
             result=Collisions.move(self,s,from) or result
+            if s.archiveScan and not validArchiveScan(self,s,A.archiveTrail[s.archiveScan.index]) then
+                s.archiveScan=nil
+                if s.mode=="space" then self:note(s,"Архивная расшифровка прервана") end
+            end
             if s.rare and s.rare.stage=="scan" and not validRareScan(self,s,A.rareEvents[s.rare.index]) then
                 s.rare=nil
                 if s.mode=="space" then self:note(s,"Связь с радиосигналом прервана") end
@@ -469,6 +506,8 @@ function World:step(dt)
                     Combat.select(self,s)
                     self:note(s,s.target and "Цель захвачена  /  держите ЛКМ или B для огня" or
                         (self.enemies[1].cleared and self.enemies[2].cleared) and "Патруль уничтожен  /  H домой" or "Патруль на подходе  /  Z при сближении")
+                elseif A.archiveAt(s.p,s.mode,s.pos) then
+                    self:note(s,"Архивная метка  /  F расшифровать")
                 elseif rare and (s.pos-rare.pos).Magnitude<=rare.radius then
                     self:note(s,"Радиосигнал  /  F исследовать  •  H уход")
                 elseif A.pirateAt(self.system,s.pos) then
@@ -486,7 +525,7 @@ function World:step(dt)
     Collisions.ships(self)
     for _,s in pairs(self.players) do
         if s.mode=="down" then
-            s.rare=nil
+            s.rare,s.archiveScan=nil,nil
             Flight.loss(s)
         elseif s.mode=="space" and not s.nav and s.vel.Magnitude<=A.surveySpeed then
             local site=A.near(s.pos,self.system)
@@ -545,6 +584,10 @@ function World:snapshot(s)
                 snap.rareProgress=math.clamp((self.time-state.started)/event.seconds,0,1)
             end
         end
+    end
+    if s.archiveScan then
+        local row=A.archiveTrail[s.archiveScan.index]
+        if validArchiveScan(self,s,row) then snap.archiveProgress=math.clamp((self.time-s.archiveScan.started)/row.seconds,0,1) end
     end
     snap.fit=A.loadout(s.p)
     snap.now=os.time()

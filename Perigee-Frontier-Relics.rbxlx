@@ -30441,6 +30441,7 @@ local function fittings(key,id)
     if n&gt;=100000 then
         if id==3 then l.scanner=1 elseif id==4 then l.hold=4 elseif id==5 then l.hp=4 end
     end
+    l.rare=math.floor(n/100000)==2
     return l
 end
 local function vessel(id,hostile,courier,caravan,variant,fit)
@@ -30953,6 +30954,13 @@ local function sector(sys)
             Detail.pirateBase(space,C(zone.pos)*R(.18,.5,0),zone.name)
         end
     end
+    -- Geometry follows the authoritative archive coordinates; no extra target,
+    -- trigger or collision is created by the client.
+    for _,row in ipairs(A.archiveTrail or {}) do
+        if row.system==sys.id and row.site and row.site.archive then
+            Detail.archiveMarker(space,C(row.pos)*R(.18,.38,-.2),row.id)
+        end
+    end
     -- These are signs of local representatives/service, not ownership of free ports.
     local portLivery=({nacre="watch",thalas="artel",rune="spectrum"})[sys.id]
     Civil.place("Exchange",space,C(75,35,-8),4,portLivery,"Поручения")
@@ -31414,11 +31422,19 @@ dockPage=function(s)
         end
         local mod=A.special[p.ship]
         if mod then
-            local price=mod.price-(p.survey.coupon and 60 or 0)
-            local has=A.specialized(p,p.ship)
-            label(body,0,257,260,22,mod.name.."   /   "..stats.name,16,ice,bold)
-            label(body,0,281,265,20,mod.info,13,steel)
-            button(body,280,260,128,36,has and "Установлен" or price.." кр.",function() send("special",p.ship) end,has,amber)
+            local tier=A.specialTier(p,p.ship)
+            local state=A.specialState(p,p.ship)
+            local rare=mod.rare
+            local offer=tier==0 and mod or rare
+            local price=tier==0 and mod.price-(p.survey.coupon and 60 or 0) or rare.price
+            label(body,0,257,275,22,offer.name..(tier&gt;0 and " · II" or " · I"),16,ice,bold)
+            label(body,0,281,275,20,offer.info,13,steel)
+            label(body,0,301,408,14,tier==2 and "Редкий модуль установлен · базовый эффект сохранён" or "II: "..rare.requirement,12,steel)
+            local available=state=="base" or state=="ready"
+            local text=state=="done" and "Установлен" or not available and "Закрыт" or price.." кр."
+            button(body,280,260,128,36,text,function()
+                if available then send(tier==0 and "special" or "specialRare",p.ship) end
+            end,state=="done",available and p.credits&gt;=price and amber or steel)
         else
             label(body,0,265,410,23,"Уровни общие. Предел зависит от корпуса.",14,ice)
             label(body,0,291,410,20,p.ship==1 and "Бесплатный ремонт  •  нет ракетных слотов" or "Скоростной корпус  •  трюм фиксирован",13,steel)
@@ -31481,7 +31497,26 @@ dockPage=function(s)
             line(body,y+66,408)
         end
         if opened==0 then label(body,0,0,408,27,"Все поручения фракций закрыты",18,ice,bold) end
-        label(body,0,295,408,19,"Разовые поручения  •  репутация определяет доступ",13,steel)
+        local _,done=A.archiveNext(p)
+        button(body,0,291,408,25,"Архив маршрутов  •  "..done.."/3",function() page=9 dockPage(snap) end,false,ice)
+    elseif page==9 then
+        local nextRow,done=A.archiveNext(p)
+        label(body,0,0,408,26,"Забытые маршруты   /   "..done.." из 3",18,ice,bold)
+        for i,row in ipairs(A.archiveTrail) do
+            local y=30+(i-1)*73
+            local read=p.completed[A.archiveKey(row)]
+            local active=nextRow==row
+            local color=read and ice or active and amber or steel
+            label(body,0,y,408,20,i.."  •  "..row.name.."  /  "..A.systems[row.system].name,14,color,bold)
+            local text=read and row.lore or active and row.clue or "Закрыто до предыдущей записи"
+            label(body,0,y+21,407,45,text,13,white).TextWrapped=true
+            line(body,y+66,408)
+        end
+        if nextRow then
+            button(body,0,255,408,38,"Вылет к следующему архиву",function() send("archiveRoute") end,true)
+        else
+            label(body,0,255,408,38,"Архив собран  •  свободные маршруты",15,ice,bold)
+        end
     else
         market(body,p,stats)
     end
@@ -31544,7 +31579,9 @@ local function drawGuide(panel)
     local guide=A.guides[guideRegion]
     local here=region==system
     local n,total=A.surveyProgress(snap.p)
-    label(panel,28,16,550,38,(n==total and "Атлас собран" or "Атлас открытий").."     "..n.."/"..total,24,white,bold)
+    label(panel,28,16,340,38,(n==total and "Атлас собран" or "Атлас открытий").."     "..n.."/"..total,24,white,bold)
+    local _,done=A.archiveNext(snap.p)
+    button(panel,385,18,185,32,"Архив  "..done.."/3",function() switchPage("archive") end,false,amber)
     button(panel,598,18,176,32,"К карте",function() switchPage(nil) end)
     for i,id in ipairs(A.guideOrder) do
         local title=A.systems[id].name.."    "..progress(id)
@@ -31592,6 +31629,34 @@ local function drawGuide(panel)
     end
 end
 
+local function drawArchive(panel)
+    local p=snap.p
+    local nextRow,done=A.archiveNext(p)
+    label(panel,28,16,510,38,"ЗАБЫТЫЕ МАРШРУТЫ     "..done.."/3",24,white,bold)
+    button(panel,598,18,176,32,"К атласу",function() switchPage(system.id) end,false,ice)
+    for i,row in ipairs(A.archiveTrail) do
+        local y=68+(i-1)*114
+        local read=p.completed[A.archiveKey(row)]
+        local color=read and ice or nextRow==row and amber or steel
+        local card=box(panel,28,y,880,98,shade)
+        box(card,0,0,3,98,color)
+        label(card,17,7,850,28,i.."  •  "..row.name.."   /   "..A.systems[row.system].name,19,color,bold)
+        label(card,17,37,850,52,read and row.lore or nextRow==row and row.clue or "Раскроется после предыдущей записи",16,white).TextWrapped=true
+    end
+    if nextRow then
+        local site=A.surveyLeg(p,nextRow.system,nextRow.id)
+        local hint=site.id==nextRow.id and "X   остановитесь у метки   /   F сканирование" or "Следующий участок  •  "..site.name
+        label(panel,28,440,550,42,hint,15,white,bold).TextWrapped=true
+        button(panel,612,438,296,48,"Курс  •  "..site.name,function() send("archiveRoute") UI.toggleMap() end,true)
+    else
+        label(panel,28,440,880,42,"Архив собран  •  записи доступны в любой момент",18,ice,bold)
+    end
+    refreshMap=function()
+        local _,current=A.archiveNext(snap.p)
+        if current~=done then switchPage("archive") end
+    end
+end
+
 drawMap=function()
     refreshMap=nil
     overlay:ClearAllChildren()
@@ -31601,7 +31666,7 @@ drawMap=function()
     mapScale=Instance.new("UIScale",panel)
     button(panel,793,18,116,32,"Закрыть  M",function() UI.toggleMap() end)
     if guideRegion then
-        drawGuide(panel)
+        if guideRegion=="archive" then drawArchive(panel) else drawGuide(panel) end
         refreshMap()
         return
     end
@@ -32246,7 +32311,9 @@ function UI.update(s)
     if s.nav and system.byId[s.nav] then selected=system.byId[s.nav].index end
     local selectedSite=system.courses[selected]
     local activeRare=A.rareEvents[s.rareEvent or 0]
+    local activeArchive=A.archiveNext(p)
     if not s.nav and selectedSite and selectedSite.rare and (not activeRare or activeRare.id~=selectedSite.id or s.rareStage=="return") then selected=1 end
+    if not s.nav and selectedSite and selectedSite.archive and (not activeArchive or activeArchive.id~=selectedSite.id) then selected=1 end
     local dest=s.nav and system.courses[selected] or courseChoice()
     local remaining,phase,eta,zoneHint=A.transit(s,stats)
     local distance=remaining or (dest.pos-s.pos).Magnitude
@@ -32299,6 +32366,11 @@ function UI.update(s)
                     hud.near.Text=s.rareProgress and (s.rareProgress&gt;=1 and "F   Принять сигнал" or "Связь  "..math.floor(s.rareProgress*100).."%") or (s.speed&gt;A.surveySpeed and "X   Остановитесь у сигнала" or "F   "..rare.action)
                 end
             end
+        end
+        local archive=A.archiveAt(p,s.mode,s.pos)
+        if archive and not phase then
+            hud.job.Text="Архив  /  "..archive.name.."  •  L журнал"
+            hud.near.Text=s.archiveProgress and (s.archiveProgress&gt;=1 and "F   Сохранить запись" or "Расшифровка  "..math.floor(s.archiveProgress*100).."%") or (s.speed&gt;A.surveySpeed and "X   Остановитесь у метки" or "F   Исследовать архив")
         end
         if (s.switchIn or 0)&gt;4 then hud.tips.Text="Щит / тяга / огонь     "..power.split end
     end
@@ -32398,7 +32470,12 @@ function UI.render(cam,contacts)
             blip(rare.id,rare.pos,amber)
             mark(rare.id,rare.pos,rare.name.."  "..lengthText((rare.pos-s.pos).Magnitude),amber,false,cam,w,h)
         end
-        if signal and signal.index&gt;100 and (not signal.rare or rare and rare.id==signal.id and s.rareStage~="return") then
+        local archive=A.archiveNext(s.p)
+        if archive and archive.system==system.id and (not signal or signal.id~=archive.id) and (s.pos-archive.pos).Magnitude&lt;1300 then
+            blip(archive.id,archive.pos,ice)
+            mark(archive.id,archive.pos,archive.name.."  "..lengthText((archive.pos-s.pos).Magnitude),ice,false,cam,w,h)
+        end
+        if signal and signal.index&gt;100 and (not signal.archive or archive and archive.id==signal.id) and (not signal.rare or rare and rare.id==signal.id and s.rareStage~="return") then
             blip(signal.id,signal.pos,amber)
             mark(signal.id,signal.pos,signal.name.."  "..lengthText((signal.pos-s.pos).Magnitude),amber,true,cam,w,h)
         end
@@ -32549,6 +32626,41 @@ function D.ship(m,id,l,e)
         panel(m,axis*C(.31,0,0),V(.12,1+shield*.31,1+shield*.31),glow,neon,"disc")
         panel(m,axis*C(.4,0,0),V(.12,.75,.75),silver,nil,"disc")
     end
+    -- Tier 2 fittings are visible on local and remote ships using the same
+    -- existing fit key. No physical bounds or gameplay values change here.
+    if not e and l.rare then
+        local function rare(cf,size,color,material,shape)
+            local p=panel(m,cf,size,color,material,shape)
+            p.Name="RareEquipment"
+            return p
+        end
+        if id==3 then
+            -- Upgraded scanner: twin sensor dishes with distinct mast and rings.
+            local hue=rgb(195,153,248)
+            rare(C(0,2.4,-3.3),V(.22,1.35,.22),silver)
+            for _,side in ipairs({-1,1}) do
+                local cf=C(side*.72,2.82,-3.32)*R(0,math.pi/2,side*.33)
+                rare(cf,V(.19,1.02,1.02),silver,nil,"disc")
+                rare(cf*C(.11,0,0),V(.06,.68,.68),hue,neon,"disc")
+            end
+        elseif id==4 then
+            -- Expanded cargo bay: separate braced containers outside the doors.
+            for _,side in ipairs({-1,1}) do
+                local cf=C(side*5.7,-.15,1.15)
+                rare(cf,V(1.05,1.78,3.8),amber,Enum.Material.CorrodedMetal)
+                rare(cf*C(0,.82,0),V(1.12,.14,4.0),silver)
+                rare(cf*C(side*.54,.28,0),V(.06,.18,2.65),ice,neon)
+            end
+        elseif id==5 then
+            -- Reinforced shielded plating: dark layered shoulder armor.
+            for _,side in ipairs({-1,1}) do
+                local cf=C(side*4.68,1.7,-.6)*R(0,0,side*.15)
+                rare(cf,V(2.15,.42,3.7),silver,Enum.Material.DiamondPlate)
+                rare(cf*C(0,.27,0),V(1.68,.22,2.7),ink,Enum.Material.Metal)
+                rare(cf*C(side*.54,.41,0),V(.15,.08,2.36),amber,neon)
+            end
+        end
+    end
 end
 -- Local faction livery: art and signage only, no claim of sector ownership.
 local factionStyle={
@@ -32680,6 +32792,51 @@ function D.discovery(space,kind,cf)
             for k=1,i do panel(space,q*C((k-(i+1)/2)*2.4,0,4.2),V(1,5,1),violet,neon) end
         end
     end
+end
+-- Three abandoned relay fragments along the archive trail. Each reuses the
+-- existing non-colliding panel primitive; their extent stays below 25 m.
+function D.archiveMarker(parent,cf,key)
+    local model=Instance.new("Model")
+    model.Name="ResearchRelic_"..key
+    local violet,mint=rgb(191,152,246),rgb(101,221,183)
+    if key=="archiveLoom" then
+        -- An old navigation buffer: disconnected bus rails and a dim core.
+        panel(model,cf,V(8,6,9),ink,Enum.Material.CorrodedMetal)
+        panel(model,cf*C(0,0,-4.6),V(5,.8,.2),ice,neon).Transparency=.22
+        for _,side in ipairs({-1,1}) do
+            local rail=cf*C(side*7.4,0,0)*R(0,0,side*.42)
+            panel(model,rail,V(2.8,14,7),silver,Enum.Material.Metal)
+            panel(model,rail*C(0,0,-3.6),V(.45,11,.2),ice,neon).Transparency=.22
+        end
+        panel(model,cf*C(3.2,5.6,2.2)*R(.18,.46,.38),V(1.4,5.8,2.6),silver,Enum.Material.CorrodedMetal)
+    elseif key=="archiveGarden" then
+        -- Retired greenhouse relay: asymmetric folding panels and central mast.
+        panel(model,cf,V(7,7,7),ink,Enum.Material.Metal)
+        panel(model,cf*C(0,4.4,0),V(.85,3.6,.85),silver)
+        panel(model,cf*C(0,6.6,0)*R(.4,.1,.76),V(2.7,2.7,2.7),mint,neon).Transparency=.24
+        for _,side in ipairs({-1,1}) do
+            local wing=cf*C(side*8.2,0,side*1.1)*R(.1,side*.46,side*.12)
+            panel(model,wing,V(12,.65,6.7),ink,Enum.Material.Metal)
+            for j=-1,1 do
+                panel(model,wing*C(j*3.4,.4,0),V(2.55,.14,5.8),mint,Enum.Material.Glass).Transparency=.28
+            end
+        end
+    elseif key=="archiveEcho" then
+        -- Three floating mirror shards form a silent violet signal cradle.
+        local core=panel(model,cf*R(.31,.8,.45),V(5.5,9,5.5),violet,neon,"fin")
+        core.Transparency=.38
+        for i=0,2 do
+            local arc=cf*R(0,2*math.pi*i/3,0)*C(0,-2+i*2,11)*R(.4,.2,.3)
+            panel(model,arc,V(3.5,15,7),silver,Enum.Material.Glass,"fin").Transparency=.35
+            panel(model,arc*C(0,0,-3.8),V(.8,8,.35),violet,neon).Transparency=.35
+        end
+    else
+        model:Destroy()
+        return
+    end
+    model.WorldPivot=cf
+    model.Parent=parent
+    return model
 end
 -- A pirate base is a compact, unmistakable silhouette, sized to its
 -- server sphere (server movement, not these local parts, handles collisions).
@@ -33479,6 +33636,13 @@ function Atlas.stats(p)
         local mod=Atlas.special[p.ship]
         stats.speed-=mod.penalty or 0
         stats.armor+=mod.armor or 0
+        if Atlas.specialTier(p,p.ship)==2 then
+            local rare=mod.rare
+            stats.speed-=rare.penalty or 0
+            stats.turn-=rare.turn or 0
+            stats.shield+=rare.shield or 0
+            stats.armor+=rare.armor or 0
+        end
     end
     return stats
 end
@@ -33593,12 +33757,34 @@ for i,spec in ipairs(Atlas.enemies) do
 end
 Atlas.optionalEncounterCap=6
 Atlas.special={
-    [3]={name="Сканер",price=320,info="Быстрее исследует сигналы"},
-    [4]={name="Контейнеры",price=760,penalty=6,hold=10,info="+10 т, −6 м/с"},
-    [5]={name="Бронеплиты",price=620,penalty=6,armor=55,info="+55 брони, −6 м/с"},
+    [3]={name="Сканер",price=320,info="Быстрее исследует сигналы",
+        rare={name="Спектральный контур",price=480,faction="Спектр",rep=3,unlock="faction:spectrumAtlas",
+            requirement="Карта двух миров · Спектр 3",info="Радар 8 с · скан ×0.45 · −20 щита",shield=-20,scan=.45,warning=2}},
+    [4]={name="Контейнеры",price=760,penalty=6,hold=10,info="+10 т, −6 м/с",
+        rare={name="Караванный отсек",price=950,faction="Артель",rep=8,unlock="faction:artelSupply",
+            requirement="Поставка каравану · Артель 8",info="+8 т · −4 м/с · −0.15 поворот",hold=8,penalty=4,turn=.15}},
+    [5]={name="Бронеплиты",price=620,penalty=6,armor=55,info="+55 брони, −6 м/с",
+        rare={name="Страж эвакуации",price=700,faction="Дозор",rep=3,unlock="faction:watchRescue",
+            requirement="После сигнала SOS · Дозор 3",info="+45 брони · −5 м/с · −0.2 поворот",armor=45,penalty=5,turn=.2}},
 }
-function Atlas.specialized(p,id)
-    return p.special and p.special[tostring(id)]==true
+-- Old saves use true for the ordinary module. Rare is the numeric tier 2.
+-- No additional slot or profile field: the ordinary effects remain installed.
+function Atlas.specialTier(p,id)
+    if not Atlas.special[id] then return 0 end
+    local value=p.special and p.special[tostring(id)]
+    return value==2 and 2 or value==true and 1 or 0
+end
+function Atlas.specialized(p,id) return Atlas.specialTier(p,id)&gt;0 end
+function Atlas.specialState(p,id)
+    local spec=Atlas.special[id]
+    if not spec or not p.owned or not p.owned[tostring(id)] then return "no" end
+    local tier=Atlas.specialTier(p,id)
+    if tier==0 then return "base" end
+    if tier==2 then return "done" end
+    local rare=spec.rare
+    if not p.completed or not p.completed[rare.unlock] then return "contract" end
+    if p.rep[rare.faction]&lt;rare.rep then return "rep" end
+    return "ready"
 end
 Atlas.power={
     {name="Баланс",split="34/33/33",regen=1,accel=1,cost=4},
@@ -33667,6 +33853,38 @@ for i,row in ipairs(Atlas.rareEvents) do
     Atlas.rareById[row.id]=row
     Atlas.rareBySystem[row.system]=row
 end
+-- Optional archival route, unrelated to C/D deliveries or timed radio events.
+-- Three small signal points near protected landmarks, not new stations or gates.
+Atlas.archiveTrail={
+    {id="archiveLoom",system="nacre",anchor="lab",offset=V(0,480,0),name="Старый буфер Линзы",radius=175,stop=120,seconds=4,reward=5,
+        clue="Найдите заброшенный навигационный буфер над Линзой.",lore="До нынешних Врат три узла сети «Перигей» предупреждали пилотов о погоде и безопасных коридорах. След указывает на Талас."},
+    {id="archiveGarden",system="thalas",anchor="garden",offset=V(0,520,0),name="Забытый ретранслятор",radius=175,stop=120,seconds=5,reward=10,
+        clue="Прочтите отключённое реле над Садами.",lore="Сеть питали гражданские станции. Когда иссяк кристаллический преобразователь, пилоты сохранили карту в архиве Кромки."},
+    {id="archiveEcho",system="rune",anchor="echo",offset=V(0,500,0),name="Световая аномалия Эха",radius=175,stop=120,seconds=6,reward=15,
+        clue="Примите отражение сигнала над архивом Эхо.",lore="Перигей был общим путеводителем, а не тайным маршрутом. Последняя запись просит никогда не скрывать безопасные пути от других пилотов."},
+}
+Atlas.archiveById={}
+for i,row in ipairs(Atlas.archiveTrail) do
+    local sys=Atlas.systems[row.system]
+    row.index=i
+    row.pos=sys.byId[row.anchor].pos+row.offset
+    -- One reserved course index per system; the systems have separate tables.
+    row.site={id=row.id,index=127,pos=row.pos,radius=row.radius,stop=row.stop,tag="АРХИВ",name=row.name,archive=true}
+    sys.courses[row.site.index]=row.site
+    sys.byId[row.id]=row.site
+    Atlas.archiveById[row.id]=row
+end
+function Atlas.archiveKey(row) return "archive:"..row.id end
+function Atlas.archiveNext(p)
+    for i,row in ipairs(Atlas.archiveTrail) do
+        if not p.completed[Atlas.archiveKey(row)] then return row,i-1 end
+    end
+    return nil,#Atlas.archiveTrail
+end
+function Atlas.archiveAt(p,mode,pos)
+    local row=Atlas.archiveNext(p)
+    if row and p.system==row.system and mode=="space" and (pos-row.pos).Magnitude&lt;=row.radius then return row end
+end
 function Atlas.rareWindow(row,now)
     local elapsed=(now-row.offset)%900
     return elapsed&lt;240,elapsed&lt;240 and 240-elapsed or 900-elapsed
@@ -33689,7 +33907,9 @@ function Atlas.available(row,now)
     return row.risk~=4 or Atlas.window(now)%4==0
 end
 function Atlas.duration(p,row)
-    return p.ship==3 and Atlas.specialized(p,3) and math.max(2,math.ceil(row.duration*.65)) or row.duration
+    if p.ship~=3 or not Atlas.specialized(p,3) then return row.duration end
+    if Atlas.specialTier(p,3)==2 then return math.max(1,math.ceil(row.duration*Atlas.special[3].rare.scan)) end
+    return math.max(2,math.ceil(row.duration*.65))
 end
 function Atlas.surveyAt(sys,pos)
     if sys.id~="nacre" then return end
@@ -33740,7 +33960,7 @@ end
 function Atlas.warning(p,pos,velocity,now)
     local sys=Atlas.systems[p.system]
     if not sys or Atlas.safeLane(sys,pos) then return end
-    local factor=p.ship==3 and 1.5 or 1
+    local factor=p.ship==3 and (Atlas.specialTier(p,3)==2 and Atlas.special[3].rare.warning or 1.5) or 1
     local closest,when,risk,seconds
     for _,z in ipairs(Atlas.patrols) do
         if z.system~=sys.id or (not z.optional and not Atlas.available(Atlas.signals[z.risk],now)) then continue end
@@ -33765,7 +33985,7 @@ function Atlas.loadout(p)
     for _,m in ipairs(Atlas.modules) do
         key=key*10+math.min(p.level[m.key],Atlas.maxLevel(m,p.ship))
     end
-    return key+(Atlas.specialized(p,p.ship) and 100000 or 0)
+    return key+Atlas.specialTier(p,p.ship)*100000
 end
 Atlas.goods={{key="ore",name="Кобальт"},{key="cells",name="Батареи"},{key="silk",name="Биошёлк"}}
 function Atlas.reserved(p)
@@ -33856,7 +34076,13 @@ function Atlas.maxLevel(m,ship)
 end
 function Atlas.capacity(p,ship)
     local spec=Atlas.ships[ship]
-    return spec.hold+math.min(spec.caps.hold,p.level.hold)*2+(ship==4 and Atlas.specialized(p,ship) and Atlas.special[4].hold or 0)
+    local extra=0
+    if ship==4 then
+        local tier=Atlas.specialTier(p,ship)
+        if tier&gt;0 then extra=Atlas.special[4].hold end
+        if tier==2 then extra+=Atlas.special[4].rare.hold end
+    end
+    return spec.hold+math.min(spec.caps.hold,p.level.hold)*2+extra
 end
 function Atlas.hold(p,ship)
     return math.max(Atlas.capacity(p,ship),p.legacyHold or 0)
@@ -34780,9 +35006,16 @@ function Profile.read(data)
     if data==nil then return p end
     assert(type(data)=="table" and (data.version==1 or data.version==2),"Unknown profile")
     p.rev=uint(data.rev,1e12)
-    for id in pairs(A.special) do
+    for id,spec in pairs(A.special) do
         local k=tostring(id)
-        if type(data.special)=="table" and data.special[k]==true and data.owned[k] then p.special[k]=true end
+        local value=type(data.special)=="table" and data.special[k]
+        if type(data.owned)=="table" and data.owned[k]==true and (value==true or value==2) then
+            -- Preserve paid ordinary modules in pre-tier saves. A rare tier
+            -- must have its persistent faction receipt; reputation may fall
+            -- after purchase without cancelling the earned specialization.
+            local earned=value==2 and type(data.completed)=="table" and data.completed[spec.rare.unlock]==true
+            p.special[k]=earned and 2 or true
+        end
     end
     local q=data.survey
     if type(q)=="table" then
@@ -34863,6 +35096,12 @@ function Profile.read(data)
             local key=A.factionKey(row)
             if data.completed[key]==true then p.completed[key]=true end
         end
+        -- Only a contiguous trail is valid. An old save has none and may begin.
+        for _,row in ipairs(A.archiveTrail) do
+            local key=A.archiveKey(row)
+            if data.completed[key]~=true then break end
+            p.completed[key]=true
+        end
         for i,job in ipairs(A.jobs) do
             if data.completed[job.id]==true then
                 p.completed[job.id]=true
@@ -34892,6 +35131,17 @@ function Profile.encounter(p,index,mode,pos)
     p.completed[key]=true
     p.credits+=row.reward
     return row.delivered.."  /  +"..row.reward.." кр."
+end
+
+-- The World scan timer (never a client field) authorizes this receipt.
+function Profile.archiveClaim(p,index,mode,pos)
+    local row=A.archiveTrail[index]
+    if not row or A.archiveAt(p,mode,pos)~=row then return end
+    local key=A.archiveKey(row)
+    if p.completed[key] then return "Запись уже сохранена" end
+    p.completed[key]=true
+    p.credits+=row.reward
+    return row.name.."  /  запись сохранена  +"..row.reward.." кр.  •  L архив"
 end
 
 function Profile.rep(p,f,delta)
@@ -35011,13 +35261,28 @@ function Profile.port(p,action,index,now)
         return "Гелиопарус установлен  /  +"..A.expeditionReward.." кр.  •  Спектр +5"
     elseif action=="special" then
         local spec=A.special[p.ship]
-        if not spec or index~=p.ship or A.specialized(p,p.ship) then return "Нет свободного профильного слота" end
+        if not spec or index~=p.ship or A.specialState(p,p.ship)~="base" then return "Нет свободного профильного слота" end
         local price=spec.price-(p.survey.coupon and 60 or 0)
         if p.credits&lt;price then return "Не хватает кредитов" end
         p.credits-=price
         p.special[tostring(p.ship)]=true
         p.survey.coupon=false
         return spec.name.."  /  "..spec.info
+    elseif action=="specialRare" then
+        -- Distinct command: a replay of the ordinary purchase can never buy
+        -- the more expensive rare tier accidentally.
+        local spec=A.special[p.ship]
+        if not spec or index~=p.ship then return "Нет профильного слота" end
+        local state=A.specialState(p,p.ship)
+        if state~="ready" then
+            if state=="contract" or state=="rep" then return "Условие: "..spec.rare.requirement end
+            return state=="done" and "Редкий модуль уже установлен" or "Сначала установите обычный модуль"
+        end
+        local rare=spec.rare
+        if p.credits&lt;rare.price then return "Не хватает кредитов" end
+        p.credits-=rare.price
+        p.special[tostring(p.ship)]=2
+        return rare.name.."  /  "..rare.info
     elseif action=="upgrade" then
         local m=A.modules[index]
         if not m or A.maxLevel(m,p.ship)==0 then return "Нет совместимого слота" end
@@ -35210,15 +35475,21 @@ function Storage.save(player,p,release)
     return ok and saved
 end
 function Storage.port(player,p,cmd,index,mode,pos)
+    local pricedAt=os.time() -- one authoritative market quote for claim and execution
     local function apply(profile)
+        if cmd=="archive" then return Profile.archiveClaim(profile,index,mode,pos) end
         if cmd=="rare" then return Profile.encounter(profile,index,mode,pos) end
         if cmd=="find" then return Profile.find(profile,index,mode,pos,os.time()) end
         if cmd=="postal" then return Chapter.deliver(profile,mode,pos,index) end
         if cmd=="ward" then return Chapter.perform(profile,mode,pos,index) end
-        return Profile.port(profile,cmd,index)
+        return Profile.port(profile,cmd,index,pricedAt)
     end
     local claim
-    if cmd=="faction" then
+    if cmd=="archive" then
+        local row=A.archiveTrail[index]
+        if not row or A.archiveAt(p,mode,pos)~=row then return end
+        claim=A.archiveKey(row)
+    elseif cmd=="faction" then
         local row=A.factionContracts[index]
         if mode~="dock" or not row then return end
         claim=A.factionKey(row)
@@ -35238,7 +35509,7 @@ function Storage.port(player,p,cmd,index,mode,pos)
         local row=Chapter.list[math.floor(index/10)]
         if not row then return end
         claim=row.id
-    elseif cmd=="sellGoods" and index==3 and p.system=="nacre" and Chapter.active(p,Chapter.byId.C05) then
+    elseif cmd=="sellGoods" and A.marketIndex(p,index,pricedAt)==3 and p.system=="nacre" and Chapter.active(p,Chapter.byId.C05) then
         claim="C05"
     elseif cmd=="report" then claim="lights"
     elseif cmd=="record" then claim="return_log"
@@ -35257,7 +35528,12 @@ function Storage.port(player,p,cmd,index,mode,pos)
     lease.busy=true
     local ok,saved=pcall(commit,lease,candidate,false,claim)
     if ok and saved then
-        if cmd=="rare" then
+        if cmd=="archive" then
+            local row=A.archiveTrail[index]
+            p.rev=candidate.rev
+            p.completed[A.archiveKey(row)]=true
+            p.credits+=row.reward
+        elseif cmd=="rare" then
             local row=A.rareEvents[index]
             p.rev=candidate.rev
             p.completed["rare:"..row.id]=true
@@ -35355,6 +35631,7 @@ function World:effect(kind,a,b)
 end
 
 function World:dock(s)
+    s.archiveScan=nil
     if s.mode=="down" then s.rare=nil end
     local paid=Profile.repair(s)
     Flight.reset(s)
@@ -35386,7 +35663,7 @@ local function jump(w,s,gate)
     dest.players[s.id]=s
     s.world,s.p.system=dest,gate.to
     s.target,s.track,s.lock,s.drive=nil,false,0,nil
-    s.research,s.rare,s.radioCheckAt=nil,nil,nil
+    s.research,s.rare,s.radioCheckAt,s.archiveScan=nil,nil,nil,nil
     s.p.crossed=true
     s.nextJump=dest.time+3
     s.vel,s.dir=Vector3.zero,-arrival.pos.Unit
@@ -35416,6 +35693,7 @@ end
 
 account=function(s,cmd,arg)
     if not s.port then
+        if cmd=="archive" then return Profile.archiveClaim(s.p,arg,s.mode,s.pos) end
         if cmd=="rare" then return Profile.encounter(s.p,arg,s.mode,s.pos) end
         if cmd=="find" then return Profile.find(s.p,arg,s.mode,s.pos,os.time()) end
         if cmd=="postal" then return Chapter.deliver(s.p,s.mode,s.pos,arg) end
@@ -35464,6 +35742,26 @@ local function rareInteract(w,s)
     return true
 end
 
+local function validArchiveScan(w,s,row)
+    return row and A.archiveAt(s.p,s.mode,s.pos)==row and not s.nav
+        and s.vel.Magnitude&lt;=A.surveySpeed and A.protected(w.system,s.pos)
+end
+local function archiveInteract(w,s)
+    local row=A.archiveAt(s.p,s.mode,s.pos)
+    if not row then return false end
+    if not validArchiveScan(w,s,row) then w:note(s,"X   остановитесь у архивной метки") return true end
+    if not s.archiveScan or s.archiveScan.index~=row.index then
+        s.archiveScan={index=row.index,started=w.time}
+        w:note(s,"Расшифровка  /  удерживайте позицию "..row.seconds.." с")
+        return true
+    end
+    if w.time-s.archiveScan.started&lt;row.seconds then return true end
+    local msg=account(s,"archive",row.index)
+    if s.p.completed[A.archiveKey(row)] then s.archiveScan=nil end
+    if msg then w:note(s,msg) end
+    return true
+end
+
 local function scanning(w,s,row)
     return row and s.mode=="space" and not s.nav and s.vel.Magnitude&lt;=A.surveySpeed
         and A.available(row,os.time()) and A.surveyAt(w.system,s.pos)==row
@@ -35506,6 +35804,7 @@ function World:interact(s)
         self:note(s,"Во льду записан голос наставницы  /  H на орбиту")
         return
     end
+    if archiveInteract(self,s) then return end
     if rareInteract(self,s) then return end
     local row=A.surveyAt(self.system,s.pos)
     if row then research(self,s,row) return end
@@ -35562,7 +35861,7 @@ end
 function World:command(s,cmd,arg)
     if type(cmd)~="string" or s.mode=="down" or s.saving then return end
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg&lt;1 or arg&gt;128 then arg=0 end
-    if cmd=="find" or cmd=="rare" then return end -- internal claims, never accept a remote index
+    if cmd=="find" or cmd=="rare" or cmd=="archive" then return end -- internal claims, never accept a remote index
     if cmd=="faction" and s.mode~="dock" then return end
     if cmd=="power" then
         if s.mode~="space" or self.time&lt;(s.switchAt or 0) then return end
@@ -35592,6 +35891,15 @@ function World:command(s,cmd,arg)
         if Chapter.here(s.p,row,s.mode,s.pos) then self:note(s,"На месте  /  K  Палата 7") return end
         if s.mode=="dock" then Flight.launch(s) end
         local site=self.system.byId[Chapter.nextSite(s.p,row)]
+        self:command(s,"nav",site.index)
+        return
+    elseif cmd=="archiveRoute" then
+        local row=A.archiveNext(s.p)
+        if not row then self:note(s,"Архив маршрутов собран") return end
+        if s.mode=="surface" then self:note(s,"H   сначала взлетите на орбиту") return end
+        local site=A.surveyLeg(s.p,row.system,row.id)
+        if not site then return end
+        if s.mode=="dock" then Flight.launch(s) end
         self:command(s,"nav",site.index)
         return
     elseif cmd=="expedition" then
@@ -35641,6 +35949,7 @@ function World:command(s,cmd,arg)
             local signal=A.signalById[site.id]
             if signal and not A.available(signal,os.time()) then self:note(s,"Аномалия пока закрыта") return end
             if site.rare and A.rareOpen(s.p,self:rareNow())~=A.rareById[site.id] then self:note(s,"Радиосигнал недоступен") return end
+            if site.archive and A.archiveNext(s.p)~=A.archiveById[site.id] then self:note(s,"Сначала предыдущая архивная запись") return end
             s.nav,s.track=site.id,false
             s.input={}
             self:note(s,"Автопилот  /  "..site.name.."  •  X отмена")
@@ -35734,7 +36043,7 @@ function World:step(dt)
     self.time+=dt
     for _,s in pairs(self.players) do
         if s.mode=="down" then
-            s.rare=nil
+            s.rare,s.archiveScan=nil,nil
             if self.time&gt;=s.recover then self:dock(s) end
         elseif s.mode~="dock" then
             s.rescuedOre=s.p.ore
@@ -35758,6 +36067,10 @@ function World:step(dt)
             local from=s.pos
             local result=Flight.step(s,dt,self.time,self.enemies)
             result=Collisions.move(self,s,from) or result
+            if s.archiveScan and not validArchiveScan(self,s,A.archiveTrail[s.archiveScan.index]) then
+                s.archiveScan=nil
+                if s.mode=="space" then self:note(s,"Архивная расшифровка прервана") end
+            end
             if s.rare and s.rare.stage=="scan" and not validRareScan(self,s,A.rareEvents[s.rare.index]) then
                 s.rare=nil
                 if s.mode=="space" then self:note(s,"Связь с радиосигналом прервана") end
@@ -35776,6 +36089,8 @@ function World:step(dt)
                     Combat.select(self,s)
                     self:note(s,s.target and "Цель захвачена  /  держите ЛКМ или B для огня" or
                         (self.enemies[1].cleared and self.enemies[2].cleared) and "Патруль уничтожен  /  H домой" or "Патруль на подходе  /  Z при сближении")
+                elseif A.archiveAt(s.p,s.mode,s.pos) then
+                    self:note(s,"Архивная метка  /  F расшифровать")
                 elseif rare and (s.pos-rare.pos).Magnitude&lt;=rare.radius then
                     self:note(s,"Радиосигнал  /  F исследовать  •  H уход")
                 elseif A.pirateAt(self.system,s.pos) then
@@ -35793,7 +36108,7 @@ function World:step(dt)
     Collisions.ships(self)
     for _,s in pairs(self.players) do
         if s.mode=="down" then
-            s.rare=nil
+            s.rare,s.archiveScan=nil,nil
             Flight.loss(s)
         elseif s.mode=="space" and not s.nav and s.vel.Magnitude&lt;=A.surveySpeed then
             local site=A.near(s.pos,self.system)
@@ -35852,6 +36167,10 @@ function World:snapshot(s)
                 snap.rareProgress=math.clamp((self.time-state.started)/event.seconds,0,1)
             end
         end
+    end
+    if s.archiveScan then
+        local row=A.archiveTrail[s.archiveScan.index]
+        if validArchiveScan(self,s,row) then snap.archiveProgress=math.clamp((self.time-s.archiveScan.started)/row.seconds,0,1) end
     end
     snap.fit=A.loadout(s.p)
     snap.now=os.time()

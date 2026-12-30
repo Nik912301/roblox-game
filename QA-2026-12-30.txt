@@ -1,4 +1,4 @@
-Frontier Factions — final programmatic QA (no Roblox Studio or live DataStore).
+Frontier Relics — final programmatic QA (no Roblox Studio or live DataStore).
 PASS Luau compilation 38 files
 Survey PASS Atlas: 6 routes, speed, range, manual stop, 1 notice, gate hints, profiles v1/v2, no quest or credit awards
 PASS manual flight: 5 ships, 41-42% in 0.30s, same coast and top speed, reverse, brake, rest
@@ -21,6 +21,7 @@ PASS Storage mock: rejected write, lost replies, receipt lookup, stale revision,
 PostalTrade PASS simulated ordinary cargo cycle: 3 cells out, 5 silk back, 100 -> 210, 57.7s, 114.5 credits/min incl. Lens, 83.2 trade only
 PASS simulated first hull upgrade 220 at 81.5s (second Thalas sale, 280 -> 60); no menu or loading time
 Frontier PASS 5 hulls, slot caps, forged actions, 3 special modules, saved cargo
+PASS 3 rare modules: contracts, reputation, dock, price, replay, effects, old saves, fitting and hull switch
 PASS distinct armor progression: zero light hulls, paid plating, caps, save
 PASS power: acceleration, regeneration, cost, cooldown and hull reset
 PASS safe lanes, 4/6 s warnings, two observers, inbound distance and cleanup
@@ -30,13 +31,14 @@ PASS 77 rocks and wreck fragments, protected lanes in 3 systems
 PASS seven optional pirate sectors, 18 slots, four roles, safe lanes, staggered groups, cap and cleanup
 PASS 3 rotating radio events, distinct safe returns, expired courses, interrupted scans, death and one-time rewards
 PASS pirate tiers: stationary starter P3 3.9s P4 3.4s; heavy P3 survived 20s; special alert, escape and damage
-Storage PASS chapter sale, rejection, readback, duplicate C06 choice and rejoin
+Storage PASS packed market quote C05, stale quote, rejection, readback, duplicate C06 choice and rejoin
 PASS salvage save rejection, lost reply and replay after rejoin
 PASS 4 faction commissions, reputation gates, cargo provenance, wrong port, conflict, failed write, rejoin and replay
+PASS linked 3-system archive trail, protected sites, scan interruption, forged claim, old save, failed write and replay
 PASS simulated UpdateAsync replay, failed writes, stale revision, session, readback and rejoin
-nacre PASS UI layout 45 scenarios 2837 views 28967 button bounds
-thalas PASS UI layout 45 scenarios 2657 views 23702 button bounds
-rune PASS UI layout 45 scenarios 2702 views 22804 button bounds
+nacre PASS UI layout 45 scenarios 2847 views 29570 button bounds
+thalas PASS UI layout 45 scenarios 2667 views 24395 button bounds
+rune PASS UI layout 45 scenarios 2712 views 23407 button bounds
 [Perigee] Client online
 [Perigee] Client mode	space	nacre
 [Perigee] Client mode	dock	nacre
@@ -69,4 +71,4 @@ PASS 248 routes, no damaging impacts, longest 30.4 s
 PASS 100 round-trip legs: all hulls, with and without sail, no forced encounters
 
 Verified all nine audio IDs unchanged; actual Studio playback untested.
-Release SHA-256 2b7e746ef9be5d5f29c7f44d3aeb62c98b1c79e462e6377a872aa964dee3d17d
+Release SHA-256 457052d8e966686c79acb841c52314d6d9e7656eb64c67a6a7ffddb883288f40
