@@ -147,3 +147,10 @@ Controls fixture extended for Atlas and damage lifecycle: PASS.
 FlightQA controls/hull/gate/collision/world PASS; all 248 routes, 100 round-trip legs PASS, ETA median 0.30s p90 0.67s worst 2.73s.
 Visual damage: 35 ship/variant/fitting fixtures PASS with exact previous geometry/materials/flags, clean initial colors, 3 marks at 65/35%, one low-rate emitter, reset/repair/clear; NPC/remote HP max filtering PASS.
 No new audio IDs, no live Studio, no production experience publication; actual appearance/audio/two-client smoke test remains unverified.
+
+FRONTIER COOP — 30.12.2026
+Build --release MATCH SHA256 f1160da63390c88535719440738ca925d18618eac784b9697ed7fd24044e37de; 40 Luau files compile PASS.
+Frontier 14 blocks PASS, including PvE weighted participation (4 profiles, budget caps, small contribution, inactive/stale/far, cooldown and token finish), multiplayer PvP, elite gates, armor progression.
+MultiplayerNPC PASS 1/2/4/8 pilots (2/3/5/8 enemies), cap 6/8/12/14, shared cap 12/14, oversubscribed 14/14 reserve 2+2+2.
+Layout 135 scenarios, 11804 views, 121213 bounds PASS. Actual contact-loop mock compared baseline: unchanged visibility/name/fade and 21 instances, distinct monochrome markers and radar shapes, no repeated shape writes, PvP red unchanged.
+Earlier FlightWear report retained as the tested baseline; no repeated route QA. Actual 2-client Studio/visual appearance still not verified. No Roblox experience publication or new audio IDs.

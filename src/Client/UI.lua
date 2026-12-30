@@ -65,6 +65,7 @@ local following=false
 local selected=2
 local signalsOpen=false
 local markers,dots,bars={},{},{}
+local dotRoles={}
 local lastMode,lastSeq,toastUntil,lastView
 local lastMarketQuote
 local mapOpen,wardOpen=false,false
@@ -1508,7 +1509,39 @@ function UI.update(s)
     if s.mode=="space" and s.pvp then hud.extra.Text="P  Игрок PvP  •  Z  NPC  •  H  Уход" end
 end
 
-local function mark(id,pos,txt,color,showOffscreen,cam,width,height)
+-- Existing contact information gets a non-colour cue even while the name
+-- is intentionally hidden by a selected target. No extra GUI instances.
+local contactShapes={
+    site={w=10,h=10,rotation=45,dw=6,dh=6,drot=0},
+    npc={w=10,h=10,rotation=45,dw=5,dh=5,drot=45},
+    player={w=12,h=12,rotation=0,dw=7,dh=7,drot=0},
+    courier={w=15,h=8,rotation=0,dw=9,dh=4,drot=0},
+}
+local function contactRole(e)
+    if e.courier then return "courier" end
+    return e.ship and "player" or "npc"
+end
+local function contactIcon(m,role)
+    role=role or "site"
+    if m.role==role then return end
+    local shape=contactShapes[role]
+    m.icon.Size=off(shape.w,shape.h)
+    m.icon.Position=off(-shape.w*.5,-shape.h*.5)
+    m.icon.Rotation=shape.rotation
+    m.role=role
+end
+local function contactDot(id,dot,role)
+    role=role or "site"
+    local shape=contactShapes[role]
+    if dotRoles[id]~=role then
+        dot.Size=off(shape.dw,shape.dh)
+        dot.Rotation=shape.drot
+        dotRoles[id]=role
+    end
+    -- Preserve the original six-pixel blip centre for all three shapes.
+    return (6-shape.dw)*.5,(6-shape.dh)*.5
+end
+local function mark(id,pos,txt,color,showOffscreen,cam,width,height,role)
     local m=markers[id]
     if not m then
         local f=box(flight,0,0,2,2,ink,1)
@@ -1519,9 +1552,10 @@ local function mark(id,pos,txt,color,showOffscreen,cam,width,height)
         stroke.Parent=icon
         local name=label(f,-113,12,226,20,"",14,color,bold,center)
         name.TextStrokeTransparency=.4
-        m={f=f,stroke=stroke,name=name}
+        m={f=f,icon=icon,stroke=stroke,name=name}
         markers[id]=m
     end
+    contactIcon(m,role)
     local p=cam:WorldToViewportPoint(pos)
     local x,y=p.X/scale.Scale-width*.5,p.Y/scale.Scale-height*.5
     if p.Z<0 then x,y=-x,-y end
@@ -1553,8 +1587,9 @@ function UI.render(cam,contacts)
     for _,dot in pairs(dots) do dot.Visible=false end
     if s.mode=="down" then return end
     local flat=Vector3.new(s.dir.X,0,s.dir.Z).Unit
-    local function blip(id,pos,color)
+    local function blip(id,pos,color,role)
         if not dots[id] then dots[id]=box(hud.radar,0,0,6,6,color) end
+        local dx,dy=contactDot(id,dots[id],role)
         local d=pos-s.pos
         local v=Vector2.new(d:Dot(flat:Cross(Vector3.yAxis)),-d:Dot(flat))/29
         -- Leave nearby contacts legible, compress distant bearings into the outer band.
@@ -1562,7 +1597,7 @@ function UI.render(cam,contacts)
             v=v.Unit*math.min(65,30+(v.Magnitude-30)/6)
         end
         dots[id].BackgroundColor3=color
-        dots[id].Position=off(71+v.X,71+v.Y)
+        dots[id].Position=off(71+v.X+dx,71+v.Y+dy)
         dots[id].Visible=true
     end
     if s.mode=="surface" and system.id=="rune" then
@@ -1605,14 +1640,15 @@ function UI.render(cam,contacts)
         if dist>2000 or e.id=="p"..Players.LocalPlayer.UserId or (e.mode or "space")~=s.mode then continue end
         local active=e.id==s.target or e.id==s.pvpTarget
         local color=e.ship and (active and s.pvpTarget and red or ice) or red
-        blip(e.id,e.pos,color)
+        local role=contactRole(e)
+        blip(e.id,e.pos,color,role)
         dots[e.id].BackgroundTransparency=math.clamp((dist-1550)/450,0,1)
         if dist<950 or active then
             local name=e.name or A.enemies[e.id].name
             local shown=e.ship and not e.courier and ("Игрок: "..name) or name
             local txt=(active and "[ "..shown.." ]" or shown).."  "..math.floor(dist).." м"
             if (s.target or s.pvpTarget) and not active then txt="" end
-            mark(e.id,e.pos,txt,color,active,cam,w,h)
+            mark(e.id,e.pos,txt,color,active,cam,w,h,role)
             local fade=active and 0 or math.clamp((dist-650)/300,0,1)
             markers[e.id].stroke.Transparency=fade
             markers[e.id].name.TextTransparency=fade

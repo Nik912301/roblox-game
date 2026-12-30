@@ -55,11 +55,15 @@ for index,n in ipairs({1,2,4,8}) do
         local function finish(e)
             -- Exercise the existing in-game server input and reward path;
             -- shorten the synthetic fight while leaving the bounty code real.
-            e.hp,e.shield,e.armor=1,0,0
+            e.hp,e.shield,e.armor=e.spec.hp,e.spec.shield,e.spec.armor
             e.pos=pilot.pos+V(0,0,40)
-            pilot.dir,pilot.fire,pilot.energy=Vector3.zAxis,0,100
-            w:input(pilot,{0,0,0,0,false,false,true})
-            Combat.fire(w,pilot)
+            pilot.dir=Vector3.zAxis
+            for _=1,100 do
+                if e.hp<=0 then break end
+                pilot.fire,pilot.energy=0,100
+                w:input(pilot,{0,0,0,0,false,false,true})
+                Combat.fire(w,pilot)
+            end
             w:input(pilot,{})
             assert(e.hp==0)
         end

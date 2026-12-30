@@ -231,17 +231,19 @@ do
     local function finish(i)
         local e=w.enemies[i]
         assert(e.hp>0)
-        e.hit,e.hp,e.shield,e.armor=w.time,1,0,0
+        e.hit,e.hp,e.shield,e.armor=w.time,e.spec.hp,e.spec.shield,e.spec.armor
         e.pos=s.pos+s.dir*55
-        e.attackers[other]=w.time
-        s.fire=0
-        w:input(s,{0,0,0,0,false,false,true})
-        Combat.fire(w,s)
+        for _=1,100 do
+                if e.hp<=0 then break end
+            s.fire,s.energy=0,100
+            w:input(s,{0,0,0,0,false,false,true})
+            Combat.fire(w,s)
+        end
         w:input(s,{})
         assert(e.cleared)
     end
     finish(1)
-    assert(p.progress==1 and p.credits==115 and other.p.credits==115)
+    assert(p.progress==1 and p.credits==130 and other.p.credits==100)
     tick(w,232)
     assert(w.enemies[2].hp==0)
     tick(w,12)
@@ -257,11 +259,11 @@ do
     s.pos,s.vel=A.byId.rift.pos,Vector3.zero
     tick(w,1)
     finish(1)
-    assert(p.credits==135 and p.progress==2)
+    assert(p.credits==170 and p.progress==2)
     w:dock(s)
     w:command(s,"job",1)
     w:command(s,"job",1)
-    assert(p.credits==230 and p.completed.hunt)
+    assert(p.credits==265 and p.completed.hunt)
     print("PASS staggered waves, shared budget, cooldown after reload, distinct hunt and one payout")
 end
 do
@@ -765,4 +767,81 @@ do
     -- Re-join ordinary flight through actual command; the starter worlds remain cooperative.
     assert(A.pvpSector(net.nacre.system,c.pos)==nil and A.pvpSector(net.thalas.system,Vector3.zero)==nil)
     print("PASS multiplayer same-world contacts and isolated profiles, explicit Rune PvP, safety, reconnect and zero rewards")
+end
+
+-- COOP PARTICIPATION: exercise the existing game command and HP accounting.
+do
+    local function team()
+        local w=World.new("nacre")
+        local pilots={}
+        for i=1,4 do
+            local s=w:add(i,"Fleet "..i,Profile.new(),"test")
+            w:command(s,"launch")
+            s.pos=A.enemies[1].home+V(0,0,-55)
+            s.dir=Vector3.zAxis
+            pilots[i]=s
+        end
+        w.time=100
+        return w,pilots
+    end
+    local function spawn(w)
+        local e=Combat.spawn(1,w.time)
+        w.enemies[1]=e
+        e.pos=A.enemies[1].home
+        return e
+    end
+    local function hit(w,s,n)
+        for _=1,n do
+            s.fire,s.energy=0,100
+            w:input(s,{0,0,0,0,false,false,true})
+            Combat.fire(w,s)
+        end
+        w:input(s,{})
+    end
+    local function earned(pilots)
+        local total=0
+        for _,s in ipairs(pilots) do total+=s.p.credits-100 end
+        return total
+    end
+    local w,p=team()
+    local e=spawn(w)
+    hit(w,p[1],4)
+    hit(w,p[2],4)
+    assert(e.hp==0 and p[1].p.credits==115 and p[2].p.credits==115 and earned(p)==30)
+    assert(p[1].p.progress==1 and p[2].p.progress==1 and p[3].p.progress==0)
+    local kills=p[1].p.kills
+    e=spawn(w)
+    hit(w,p[1],4)
+    hit(w,p[2],4)
+    assert(e.hp==0 and earned(p)==30 and p[1].p.kills==kills and p[1].p.progress==1,"cooldown farm")
+    w,p=team()
+    e=spawn(w)
+    hit(w,p[1],1)
+    hit(w,p[2],7)
+    assert(e.hp==0 and p[1].p.credits==104 and p[2].p.credits==126 and earned(p)==30,"weighted share")
+    w,p=team()
+    e=spawn(w)
+    hit(w,p[3],1)
+    hit(w,p[4],1)
+    p[3].mode="surface"
+    w:dock(p[4])
+    hit(w,p[1],3)
+    hit(w,p[2],3)
+    assert(e.hp==0 and p[3].p.credits==100 and p[4].p.credits==100)
+    assert(p[3].p.kills==0 and p[4].p.progress==0 and earned(p)==22,"inactive share redistributed")
+    w,p=team()
+    e=spawn(w)
+    hit(w,p[4],2)
+    w.time+=13
+    hit(w,p[3],2)
+    p[3].pos=e.pos+V(0,0,-2000)
+    hit(w,p[1],2)
+    hit(w,p[2],2)
+    assert(e.hp==0 and p[3].p.credits==100 and p[4].p.credits==100 and earned(p)==15,"stale/far")
+    w,p=team()
+    e=spawn(w)
+    e.hp,e.shield,e.armor=5,0,0
+    hit(w,p[1],1)
+    assert(e.hp==0 and earned(p)==0 and p[1].p.progress==0,"token finish collected bounty")
+    print("PASS PvE weighted participation: 4 profiles, exact capped budget, small contribution, inactive/stale/far, cooldown and token finish")
 end

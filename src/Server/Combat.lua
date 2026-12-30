@@ -15,12 +15,14 @@ end
 
 local function hurt(o,amount,t)
     o.hit=t
+    local initial=amount
     for _,field in ipairs({"shield","armor","hp"}) do
         local n=math.min(o[field],amount)
         o[field]-=n
         amount-=n
         if amount<=0 then break end
     end
+    return initial-amount
 end
 
 local function damage(w,s,e,amount)
@@ -49,35 +51,58 @@ local function damage(w,s,e,amount)
         w:note(s,"АРБИТР ПОВЕРЖЕН  /  знак Дозора в Ковчеге")
         return
     end
-    hurt(e,amount,w.time)
-    e.attackers[s]=w.time
+    local applied=hurt(e,amount,w.time)
+    local defense=e.spec.hp+e.spec.shield+e.spec.armor
+    local entry=e.attackers[s]
+    if not entry or w.time-entry.last>12 then entry={damage=0} end
+    entry.last=w.time
+    entry.damage=math.min(defense,entry.damage+applied)
+    e.attackers[s]=entry
     if e.hp>0 then return end
     e.respawn=w.time+32
     e.cleared,e.defeatedAt=true,w.time
     w:effect("boom",e.pos,e.pos)
-    local contributors={}
-    for pilot,t in pairs(e.attackers) do
-        if w.time-t<=12 and w.players[pilot.id]==pilot then table.insert(contributors,pilot) end
+    -- Actual game HP removed, not last-hit credit or a token tag. Never
+    -- redistribute an inactive, stale or cooldown-locked participant's share.
+    local contributors,total,eligible={},0,0
+    local threshold=math.max(8,math.ceil(defense*.1))
+    for pilot,entry in pairs(e.attackers) do
+        total+=entry.damage
+        if entry.damage>=threshold and w.time-entry.last<=12 and w.players[pilot.id]==pilot
+            and pilot.world==w and pilot.mode=="space" and pilot.hp>0 and (pilot.pos-e.pos).Magnitude<=1900 then
+            eligible+=entry.damage
+            table.insert(contributors,{pilot=pilot,damage=entry.damage})
+        end
     end
-    table.sort(contributors,function(a,b) return a.id<b.id end)
-    for rank,pilot in ipairs(contributors) do
-        local t=e.attackers[pilot]
-        if w.time-t<=12 and w.players[pilot.id]==pilot then
-            local p=pilot.p
-            local key=tostring(e.spec.bountyKey or e.id)
-            local now=os.time()
-            local reward=0
-            if (p.bounties[key] or 0)<=now then
-                reward=math.floor(e.spec.reward/#contributors)+(rank==1 and e.spec.reward%#contributors or 0)
-                p.bounties[key]=now+(e.spec.cooldown or A.payCooldown)
-                Profile.rep(p,"Дозор",1)
-                Profile.rep(p,"Пепел",-2)
-            end
+    total=math.max(defense,total)
+    local pool=math.floor(e.spec.reward*eligible/total)
+    local allocated=0
+    for _,row in ipairs(contributors) do
+        local exact=e.spec.reward*row.damage/total
+        row.reward=math.floor(exact)
+        row.remainder=exact-row.reward
+        allocated+=row.reward
+    end
+    table.sort(contributors,function(a,b)
+        if a.remainder==b.remainder then return a.pilot.id<b.pilot.id end
+        return a.remainder>b.remainder
+    end)
+    local now=os.time()
+    for rank,row in ipairs(contributors) do
+        local pilot,p=row.pilot,row.pilot.p
+        local key=tostring(e.spec.bountyKey or e.id)
+        local reward=row.reward+(rank<=pool-allocated and 1 or 0)
+        if (p.bounties[key] or 0)>now then reward=0 end
+        if reward>0 then
+            p.bounties[key]=now+(e.spec.cooldown or A.payCooldown)
             p.credits+=reward
             p.kills+=1
-            if e.id<=2 then Profile.progress(p,"hunt",1,e.id) end
-            w:note(pilot,e.spec.name.."  /  "..(reward>0 and "+"..reward.." кр." or "награда уже получена"))
+            Profile.rep(p,"Дозор",1)
+            Profile.rep(p,"Пепел",-2)
         end
+        -- Personal quest progress remains subject to its existing one-time event receipt.
+        if e.id<=2 then Profile.progress(p,"hunt",1,e.id) end
+        w:note(pilot,e.spec.name.."  /  "..(reward>0 and "+"..reward.." кр." or "награда уже получена"))
     end
     for _,pilot in pairs(w.players) do
         if pilot.target==e.id then pilot.target,pilot.track,pilot.lock=nil,false,0 end
