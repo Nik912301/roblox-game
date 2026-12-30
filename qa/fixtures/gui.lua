@@ -469,6 +469,13 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
                 end
         assert(b["M   Карта"])()
         UI.update(s)
+        if profile.system=="rune" then
+            local pvpMap=verify()
+            assert(pvpMap["P3 PvP"] and pvpMap["P4 PvP"],"Rune map missing PvP warning")
+        else
+            local pvpMap=verify()
+            assert(not pvpMap["P3 PvP"] and not pvpMap["P4 PvP"],"PvP warning on cooperative map")
+        end
         if cases==1 and profile.system=="rune" then
             local lockedBoss=assert(verify()["Элита: защита 250+"])
             issued,index=nil,nil

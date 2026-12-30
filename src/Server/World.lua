@@ -50,9 +50,9 @@ end
 function World:dock(s)
     s.archiveScan=nil
     if s.mode=="down" then s.rare=nil end
-    local paid=Profile.repair(s)
     Flight.reset(s)
-    self:note(s,paid>0 and ("Ремонт  −"..paid.." кр.  /  корабль готов") or "В доке  /  корабль готов")
+    local q=A.repairQuote(s.stats,s.hp,s.armor,s.p.credits)
+    self:note(s,q.total>0 and ("В доке  /  ремонт на базе "..q.total.." кр.") or "В доке  /  корабль готов")
     if s.rare and s.rare.stage=="return" and not s.saving then finishRare(self,s) end
 end
 
@@ -80,6 +80,7 @@ local function jump(w,s,gate)
     dest.players[s.id]=s
     s.world,s.p.system=dest,gate.to
     s.target,s.track,s.lock,s.drive=nil,false,0,nil
+    s.pvpTarget=nil
     s.research,s.rare,s.radioCheckAt,s.archiveScan=nil,nil,nil,nil
     s.p.crossed=true
     s.nextJump=dest.time+3
@@ -207,6 +208,39 @@ local function research(w,s,row)
     if msg then w:note(s,msg) end
 end
 
+-- Count each live pilot once for the global budget and once per nearby
+-- optional sector. Protected and docked players create no reserve demand.
+local function encounterDemand(w)
+    local counts,total={},0
+    for _,s in pairs(w.players) do
+        if s.mode~="space" or s.hp<=0 or A.protected(w.system,s.pos) then continue end
+        local nearby=false
+        for id,zone in ipairs(A.patrols) do
+            if zone.optional and zone.system==w.system.id and (s.pos-zone.pos).Magnitude<=zone.r+1400 then
+                counts[id]=(counts[id] or 0)+1
+                nearby=true
+            end
+        end
+        if nearby then total+=1 end
+    end
+    local cap=A.optionalCap(total)
+    local budget=cap-(w.bossOwner and 1 or 0)
+    for id in pairs(counts) do budget-=A.patrols[id].crewSize end
+    -- First reserve the original crews, then distribute remaining places
+    -- in rounds so one busy sector cannot monopolise all reinforcements.
+    local quota={}
+    for rank=1,A.optionalReserveCap do
+        for id,zone in ipairs(A.patrols) do
+            if budget<=0 then break end
+            if (counts[id] or 0)>rank and not (w.bossOwner and id==A.bossChallenge.zone) then
+                quota[id]=rank
+                budget-=1
+            end
+        end
+    end
+    return quota,cap
+end
+
 local function eliteInteract(w,s)
     local rules=A.bossChallenge
     if not A.bossAt(s.p,s.mode,s.pos) then return false end
@@ -216,15 +250,16 @@ local function eliteInteract(w,s)
     if w.bossOwner then w:note(s,w.bossOwner==s and "Испытание уже идёт" or "Испытание занято другим пилотом") return true end
     local elite=w.enemies[rules.id]
     if elite.hp>0 or w.time<(elite.respawn or 0) then w:note(s,"Арбитр ещё не готов  /  дождитесь ухода") return true end
+    local _,cap=encounterDemand(w)
     local active=0
     for _,other in ipairs(w.enemies) do
         if other.hp>0 and A.patrols[other.spec.zone].optional then active+=1 end
-        if other.spec.zone==rules.zone and not other.spec.boss and (not other.engaged or other.hp>0) then
+        if other.spec.zone==rules.zone and not other.spec.boss and (other.hp>0 or not other.spec.reserve and not other.engaged) then
             w:note(s,"Сначала зачистите обычный отряд P4")
             return true
         end
     end
-    if active>=A.optionalEncounterCap then w:note(s,"Сектор занят  /  освободите место для Арбитра") return true end
+    if active>=cap then w:note(s,"Сектор занят  /  освободите место для Арбитра") return true end
     w.bossOwner=s
     elite.engaged=false
     w:note(s,"Арбитр на подходе  /  щит, разряд, уязвимость")
@@ -302,12 +337,17 @@ end
 
 function World:command(s,cmd,arg)
     if type(cmd)~="string" or s.mode=="down" or s.saving then return end
+    if s.mode~="space" then s.pvpTarget=nil end
     -- Only market quotes use the wider numeric range. Navigation, quests,
     -- module purchases and all other commands retain the original limit.
-    local limit=(cmd=="buy" or cmd=="fill" or cmd=="sellGoods") and A.marketArgumentMax or 128
+    local limit=cmd=="repair" and 10000 or (cmd=="buy" or cmd=="fill" or cmd=="sellGoods") and A.marketArgumentMax or 128
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg<1 or arg>limit then arg=0 end
     if cmd=="find" or cmd=="rare" or cmd=="archive" then return end -- internal claims, never accept a remote index
     if cmd=="faction" and s.mode~="dock" then return end
+    if cmd=="pvp" then
+        if s.mode=="space" and A.pvpSector(self.system,s.pos) then Combat.pvpSelect(self,s) end
+        return
+    end
     if cmd=="power" then
         if s.mode~="space" or self.time<(s.switchAt or 0) then return end
         s.power=(s.power or 1)%#A.power+1
@@ -369,6 +409,11 @@ function World:command(s,cmd,arg)
         self:command(s,"nav",self.system.byId[goal].index)
         return
     end
+    if cmd=="repair" then
+        local msg=Profile.repair(s,arg)
+        if msg then self:note(s,msg) end
+        return
+    end
     if s.mode=="dock" then
         if cmd=="use" and finishRare(self,s) then return end
         if cmd=="launch" then
@@ -397,19 +442,21 @@ function World:command(s,cmd,arg)
             if site.archive and A.archiveNext(s.p)~=A.archiveById[site.id] then self:note(s,"Сначала предыдущая архивная запись") return end
             if site.boss and (not A.bossEligible(s.p) or s.p.completed[A.bossChallenge.receipt]) then self:note(s,"Элита: допуск от 250 защиты; одно прохождение") return end
             s.nav,s.track=site.id,false
+            s.pvpTarget=nil
             s.input={}
             self:note(s,"Автопилот  /  "..site.name.."  •  X отмена")
         end
     elseif cmd=="target" then Combat.select(self,s)
     elseif cmd=="track" then
+        s.pvpTarget=nil
         if s.target then s.track=not s.track s.nav=nil else Combat.select(self,s) end
-    elseif cmd=="rocket" then Combat.missile(self,s)
+    elseif cmd=="rocket" and not s.pvpTarget then Combat.missile(self,s)
     end
 end
 
 -- One bounded wave per visit. Empty slots are not contacts or colliders.
 -- A kill clears a slot until every player leaves and its cooldown expires.
-local function patrolSlot(w,i,e,dt)
+local function patrolSlot(w,i,e,dt,counts,cap)
     local zone=A.patrols[e.spec.zone]
     if zone.system~=w.system.id then return end
     local challenger
@@ -443,7 +490,7 @@ local function patrolSlot(w,i,e,dt)
             for _,other in ipairs(w.enemies) do
                 if other.hp>0 and A.patrols[other.spec.zone].optional then active+=1 end
             end
-            trigger=active<A.optionalEncounterCap
+            trigger=active<cap
         end
     elseif i==2 then
         local first=w.enemies[1]
@@ -451,6 +498,13 @@ local function patrolSlot(w,i,e,dt)
     elseif i==5 then
         trigger=trigger and A.available(A.signals[4],os.time()) and w.time<(w.guardUntil or 0)
     elseif zone.optional then
+        if e.spec.reserve then
+            local wanted=e.spec.reserve<=(counts[e.spec.zone] or 0)
+            trigger=trigger and wanted
+            -- A reserve retires visibly when the crowd shrinks; it cannot be
+            -- farmed by toggling demand while the encounter is still seen.
+            if not wanted and e.hp>0 then e.leaving=true end
+        end
         local leader=w.enemies[e.spec.leader]
         -- Reinforcements follow the leader's approach, not the player's kill.
         if e.spec.delay>0 then trigger=trigger and leader.startedAt~=nil and w.time>=leader.startedAt+e.spec.delay end
@@ -459,7 +513,7 @@ local function patrolSlot(w,i,e,dt)
             for _,other in ipairs(w.enemies) do
                 if other.hp>0 and A.patrols[other.spec.zone].optional then active+=1 end
             end
-            trigger=active<A.optionalEncounterCap
+            trigger=active<cap
         end
     end
     if e.crashed then
@@ -513,6 +567,7 @@ end
 function World:step(dt)
     self.time+=dt
     for _,s in pairs(self.players) do
+        if s.mode~="space" then s.pvpTarget=nil end
         if s.mode=="down" then
             s.rare,s.archiveScan=nil,nil
             if self.time>=s.recover then self:dock(s) end
@@ -572,11 +627,16 @@ function World:step(dt)
                     self:note(s,"На месте  /  F взаимодействие")
                 end
             end
-            if s.mode=="space" then Combat.fire(self,s) end
+            -- Fire after every pilot has moved; eligibility is evaluated at
+            -- the same authoritative frame, including a target crossing a boundary.
         end
     end
+    for _,s in pairs(self.players) do
+        if s.mode=="space" then Combat.fire(self,s) end
+    end
     Combat.ordnance(self,dt)
-    for i,e in ipairs(self.enemies) do patrolSlot(self,i,e,dt) end
+    local counts,cap=encounterDemand(self)
+    for i,e in ipairs(self.enemies) do patrolSlot(self,i,e,dt,counts,cap) end
     if self.system.peaceful then Collisions.traffic(self) end
     Collisions.ships(self)
     for _,s in pairs(self.players) do
@@ -606,7 +666,9 @@ function World:contacts()
     end
     for id,s in pairs(self.players) do
         if s.mode=="space" or s.mode=="surface" then
-            table.insert(list,{id="p"..id,name=s.name,pos=s.pos,dir=s.dir,ship=s.p.ship,fit=A.loadout(s.p),mode=s.mode})
+            table.insert(list,{id="p"..id,name=s.name,pos=s.pos,dir=s.dir,ship=s.p.ship,fit=A.loadout(s.p),mode=s.mode,
+                pvp=s.mode=="space" and A.pvpSector(self.system,s.pos)~=nil,state="Игрок",
+                hp=s.hp,armor=s.armor,shield=s.shield})
         end
     end
     return list
@@ -619,6 +681,10 @@ function World:snapshot(s)
     if s.mode=="space" then
         snap.zone,snap.danger,snap.risk,snap.etaRisk=A.warning(s.p,s.pos,s.vel,os.time())
         snap.safe=A.protected(self.system,s.pos)
+        local pocket=A.pvpSector(self.system,s.pos)
+        snap.pvp=pocket and pocket.name or nil
+        local other=s.pvpTarget
+        if Combat.pvpPair(self,s,other) and (other.pos-s.pos).Magnitude<=A.pvpReach then snap.pvpTarget="p"..other.id end
         if self.bossOwner==s then
             local elite=self.enemies[A.bossChallenge.id]
             snap.elitePhase,snap.eliteTimer=Combat.elitePhase(elite,self.time)

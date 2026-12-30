@@ -343,7 +343,7 @@ do
         end
     end
     for i,e in ipairs(A.enemies) do
-        if A.patrols[e.zone].optional and not e.boss then
+        if A.patrols[e.zone].optional and not e.boss and not e.reserve then
             allSlots+=1
             roles[e.role]=true
             assert(e.cooldown==900 and e.variant and e.leader<=i and e.home.Magnitude<A.systems[A.patrols[e.zone].system].edge)
@@ -401,7 +401,7 @@ do
     for _,e in ipairs(w.enemies) do
         if e.hp>0 and A.patrols[e.spec.zone].optional then live+=1 end
     end
-    assert(live==A.optionalEncounterCap)
+    assert(live>=A.optionalEncounterCap and live<=A.optionalCap(#slots))
     local p=Profile.new()
     p.bounties["6"]=os.time()+800
     local saved=Profile.read(p)
@@ -504,7 +504,7 @@ do
         w.time=12
         local group={}
         for i,spec in ipairs(A.enemies) do
-            if spec.zone==zoneId then
+            if spec.zone==zoneId and not spec.reserve then
                 local e=Combat.spawn(i,0)
                 e.pos=s.pos+V(#group*110-110,0,370)
                 w.enemies[i]=e
@@ -660,4 +660,109 @@ do
         assert(not test.bossOwner and not q.completed[rules.receipt] and q.credits==100 and actor.leaving)
     end
     print("PASS elite P4: explicit clearance, starter gate, capped inbound, shield/telegraph/weak, observer immunity, skilled synthetic victory, abort and no combat payout")
+end
+
+-- MULTIPLAYER/PVP: distinct profiles and shared worlds, no accidental friendly damage.
+do
+    local net=World.network()
+    local w=net.rune
+    local function pilot(id,sys)
+        local p=Profile.new()
+        p.system=sys
+        local s=net[sys]:add(id,"Pilot "..id,p,"test")
+        net[sys]:command(s,"launch")
+        s.grace=0
+        return s,p
+    end
+    local a,pa=pilot(201,"rune")
+    local b,pb=pilot(202,"rune")
+    local c,pc=pilot(203,"nacre")
+    local d,pd=pilot(204,"rune")
+    local priorCredits,priorKills=pa.credits,pa.kills
+    w.time=100
+    c.world.time=100
+    assert(pa~=pb and pa.completed~=pb.completed and pa.rep~=pb.rep)
+    pa.completed.temp=true assert(not pb.completed.temp)
+    local seen={}
+    for _,e in ipairs(w:contacts()) do seen[e.id]=e end
+    assert(seen.p201 and seen.p202 and seen.p204 and not seen.p203)
+    local port=w.system.byId.port
+    a.pos,b.pos=port.pos,port.pos
+    a.previous,b.previous=port.pos,port.pos
+    d.pos,d.previous,d.vel=port.pos+V(0,100,0),port.pos+V(0,100,0),Vector3.zero
+    a.vel,b.vel=V(100,0,0),V(-100,0,0)
+    local hp=b.hp+b.shield+b.armor
+    w:command(a,"pvp")
+    w:input(a,{0,0,0,0,false,false,true})
+    Combat.fire(w,a)
+    require(script.Parent.Collisions).ships(w)
+    assert(not a.pvpTarget and b.hp+b.shield+b.armor==hp,"friendly damage at port")
+    local zone=A.patrols[10]
+    assert(zone.system=="rune" and zone.risk==3 and A.pvpSector(w.system,zone.pos)==zone)
+    d.pos=port.pos
+    d.vel=Vector3.zero
+    a.pos,b.pos=zone.pos,zone.pos+V(0,80,0)
+    a.vel,b.vel=Vector3.zero,Vector3.zero
+    a.previous,b.previous=a.pos,b.pos
+    a.fire=0
+    w:command(a,"pvp")
+    assert(a.pvpTarget==b and w:snapshot(a).pvpTarget=="p202")
+    w:input(a,{0,0,0,0,false,false,true})
+    Combat.fire(w,a)
+    assert(b.hp+b.shield+b.armor<hp and pa.credits==priorCredits and pa.kills==priorKills)
+    hp=b.hp+b.shield+b.armor
+    b.pos=port.pos
+    w.time+=1
+    w:input(a,{0,0,0,0,false,false,true})
+    Combat.fire(w,a)
+    assert(not a.pvpTarget and b.hp+b.shield+b.armor==hp,"damage leaked into safety")
+    b.pos=A.patrols[11].pos
+    w:command(a,"pvp")
+    assert(not a.pvpTarget,"other pocket targeted")
+    b.pos=a.pos+V(0,80,0)
+    w:command(a,"pvp")
+    assert(a.pvpTarget==b)
+    w.bossOwner=b
+    w:input(a,{0,0,0,0,false,false,true})
+    Combat.fire(w,a)
+    assert(not a.pvpTarget and b.hp+b.shield+b.armor==hp,"boss challenge disrupted")
+    w.bossOwner=nil
+    w:command(a,"pvp")
+    local old=b
+    w.players[b.id]=nil
+    b,pb=pilot(202,"rune")
+    b.pos=old.pos b.grace=0
+    local newhp=b.hp+b.shield+b.armor
+    w.time+=1
+    w:input(a,{0,0,0,0,false,false,true})
+    Combat.fire(w,a)
+    assert(not a.pvpTarget and b.hp+b.shield+b.armor==newhp,"stale identity attacked reconnect")
+    w:command(a,"pvp")
+    assert(a.pvpTarget==b)
+    b.hp=1 b.armor=0 b.shield=0
+    w.time+=1
+    w:input(a,{0,0,0,0,false,false,true})
+    Combat.fire(w,a)
+    assert(b.mode=="down" and not a.pvpTarget and pa.credits==priorCredits and pa.kills==priorKills)
+    w:command(a,"pvp")
+    assert(not a.pvpTarget,"downed pilot can be farmed")
+    w.time=b.recover
+    w:step(1/30)
+    assert(b.mode=="dock" and not b.pvpTarget)
+    w:command(b,"launch")
+    assert(b.grace>w.time)
+    b.pos=a.pos+V(0,80,0)
+    w:command(a,"pvp")
+    assert(not a.pvpTarget,"respawn grace ignored")
+    b.grace=0
+    w:command(a,"pvp")
+    assert(a.pvpTarget==b)
+    b.mode="surface"
+    w:input(a,{0,0,0,0,false,false,true})
+    Combat.fire(w,a)
+    assert(not a.pvpTarget,"surface contact attacked")
+    b.mode="dock"
+    -- Re-join ordinary flight through actual command; the starter worlds remain cooperative.
+    assert(A.pvpSector(net.nacre.system,c.pos)==nil and A.pvpSector(net.thalas.system,Vector3.zero)==nil)
+    print("PASS multiplayer same-world contacts and isolated profiles, explicit Rune PvP, safety, reconnect and zero rewards")
 end

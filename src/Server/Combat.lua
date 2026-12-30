@@ -64,7 +64,7 @@ local function damage(w,s,e,amount)
         local t=e.attackers[pilot]
         if w.time-t<=12 and w.players[pilot.id]==pilot then
             local p=pilot.p
-            local key=tostring(e.id)
+            local key=tostring(e.spec.bountyKey or e.id)
             local now=os.time()
             local reward=0
             if (p.bounties[key] or 0)<=now then
@@ -86,6 +86,7 @@ local function damage(w,s,e,amount)
 end
 
 function Combat.select(w,s)
+    s.pvpTarget=nil
     local options={}
     for id,e in ipairs(w.enemies) do
         if e.hp>0 and (e.pos-s.pos).Magnitude<=1900 then table.insert(options,id) end
@@ -99,6 +100,7 @@ function Combat.select(w,s)
 end
 
 function Combat.fire(w,s)
+    if s.pvpTarget then Combat.pvpFire(w,s) return end
     local cost=A.power[s.power or 1].cost
     if not s.input.fire or w.time-s.input.time>.55 or w.time<s.fire or s.energy<cost then return end
     s.fire=w.time+.19
@@ -165,6 +167,56 @@ local function damagePilot(w,target,amount)
         target.vel=Vector3.zero
         w:effect("boom",target.pos,target.pos)
         w:note(target,"Катапультирование  /  потеряно 50% груза")
+    end
+end
+
+-- Explicitly selected, abstract PvP interaction. Both pilots must be active
+-- in the same announced pocket, outside protected corridors and boss trials.
+function Combat.pvpPair(w,a,b)
+    if not b or a==b or w.players[a.id]~=a or w.players[b.id]~=b or a.world~=w or b.world~=w
+        or a.mode~="space" or b.mode~="space" or a.hp<=0 or b.hp<=0
+        or w.bossOwner==a or w.bossOwner==b or w.time<(a.grace or 0) or w.time<(b.grace or 0) then return false end
+    local zone=A.pvpSector(w.system,a.pos)
+    return zone~=nil and A.pvpSector(w.system,b.pos)==zone
+end
+function Combat.pvpSelect(w,s)
+    local candidates={}
+    for id,pilot in pairs(w.players) do
+        if Combat.pvpPair(w,s,pilot) and (pilot.pos-s.pos).Magnitude<=A.pvpReach then table.insert(candidates,id) end
+    end
+    table.sort(candidates)
+    if #candidates==0 then
+        s.pvpTarget=nil
+        w:note(s,"PvP: в этой зоне нет доступных игроков")
+        return
+    end
+    local index=(s.pvpTarget and table.find(candidates,s.pvpTarget.id)) or 0
+    s.pvpTarget=w.players[candidates[index%#candidates+1]]
+    s.target,s.track,s.nav,s.lock=nil,false,nil,0
+    s.input={}
+    w:note(s,"PvP: "..s.pvpTarget.name.."  •  B / ЛКМ  •  Z отмена")
+end
+function Combat.pvpFire(w,s)
+    local other=s.pvpTarget
+    if not Combat.pvpPair(w,s,other) or (other.pos-s.pos).Magnitude>A.pvpReach then
+        s.pvpTarget=nil
+        return
+    end
+    local cost=A.power[s.power or 1].cost
+    if not s.input.fire or w.time-(s.input.time or -10)>.55 or w.time<s.fire or s.energy<cost then return end
+    s.fire=w.time+.65
+    s.energy-=cost
+    -- Fixed, capped game damage, no projectile or physical targeting.
+    hurt(other,math.min(s.stats.gun,25),w.time)
+    w:effect("impact",other.pos,other.pos)
+    if other.hp<=0 then
+        other.mode,other.recover="down",w.time+4
+        other.nav,other.target,other.track,other.pvpTarget,other.input=nil,nil,false,nil,{}
+        other.vel=Vector3.zero
+        w:effect("boom",other.pos,other.pos)
+        w:note(other,"PvP: корабль эвакуирован в порт")
+        s.pvpTarget=nil
+        w:note(s,"PvP: победа  •  без награды")
     end
 end
 

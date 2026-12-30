@@ -79,6 +79,13 @@ npc.pos=Z*180 sync()
 for _=1,12 do draw() end
 assert(graphics.highlight.OutlineTransparency<mid)
 press("V") assert(sent[#sent]=="power")
+local before=#sent
+press("P") assert(#sent==before,"PvP command in cooperative sector")
+snap.pvp="Дальний дозор"
+sync()
+press("P") assert(sent[#sent]=="pvp","PvP key did not invoke explicit command")
+snap.pvp=nil
+sync()
 press("C") draw()
 assert(input.MouseBehavior=="LockCenter" and not input.MouseIconEnabled and panel.enabled)
 input.InputChanged.fn({UserInputType="MouseMovement",Delta={X=12,Y=-8}})

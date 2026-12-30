@@ -351,11 +351,19 @@ dockPage=function(s)
         label(body,0,0,400,21,"ДОК  07     /     "..string.upper(stats.kind),13,steel,bold)
         label(body,0,24,300,48,stats.name,38,white,bold)
         label(body,215,23,194,44,stats.speed.." м/с",21,ice,mono,right)
-        label(body,0,79,408,20,"Щит "..stats.shield.."     Броня "..stats.armor.."     Корпус "..stats.hp.."     Урон "..stats.gun,15,steel)
-        line(body,118,408)
-        label(body,0,136,405,20,"КОНТРАКТ    /    "..(job and job.faction or "НЕТ АКТИВНЫХ"),13,amber,bold)
-        label(body,0,162,410,30,job and job.name or "Свободный полёт",21,white,bold)
-        label(body,0,196,410,20,job and (job.desc.."   "..p.progress.."/"..job.goal) or "Выберите задание во вкладке «Задания»",15,steel)
+        label(body,0,76,408,20,("Щит %d/%d   Броня %d/%d   Корпус %d/%d"):format(math.floor(s.shield),stats.shield,math.floor(s.armor),stats.armor,math.floor(s.hp),stats.hp),15,steel)
+        local repair=A.repairQuote(stats,s.hp,s.armor,p.credits)
+        if repair.total==0 then
+            label(body,0,100,408,33,"Корабль исправен  •  Урон "..stats.gun,14,ice)
+        elseif repair.paid>0 then
+            button(body,0,100,408,33,(repair.paid<repair.total and ("Частичный ремонт "..repair.paid.."/"..repair.total.." кр.") or ("Ремонт  "..repair.paid.." кр.")).."   •   1 кр./HP",function() send("repair",repair.paid) end,false,amber)
+        else
+            label(body,0,100,408,33,"Ремонт "..repair.total.." кр.  •  Нет средств",14,amber)
+        end
+        line(body,141,408)
+        label(body,0,148,405,20,"КОНТРАКТ    /    "..(job and job.faction or "НЕТ АКТИВНЫХ"),13,amber,bold)
+        label(body,0,170,410,30,job and job.name or "Свободный полёт",21,white,bold)
+        label(body,0,201,410,20,job and (job.desc.."   "..p.progress.."/"..job.goal) or "Выберите задание во вкладке «Задания»",15,steel)
         if job and p.progress>=job.goal then
             button(body,0,237,408,40,"Забрать награду   +"..job.reward.." кр.",function() send("job",p.job) end,true)
         else
@@ -395,13 +403,13 @@ dockPage=function(s)
             end,state=="done",available and p.credits>=price and amber or steel)
         else
             label(body,0,265,410,23,"Уровни общие. Предел зависит от корпуса.",14,ice)
-            label(body,0,291,410,20,p.ship==1 and "Бесплатный ремонт  •  нет ракетных слотов" or "Скоростной корпус  •  трюм фиксирован",13,steel)
+            label(body,0,291,410,20,p.ship==1 and "Платный ремонт  •  нет ракетных слотов" or "Скоростной корпус  •  трюм фиксирован",13,steel)
         end
     elseif page==3 then
         -- Select a comparison row without purchasing or changing the ship.
         shipyardChoice=shipyardChoice or p.ship
         local choices={}
-        local roles={"Учебный · бесплатный ремонт · без ракет", "Быстрые перелёты · малый трюм", "Исследование сигналов · ранний радар",
+        local roles={"Учебный · без ракет", "Быстрые перелёты · малый трюм", "Исследование сигналов · ранний радар",
             "Караваны · грузовой трюм · льгота закупки", "Бронированный тяжёлый · медленный поворот"}
         for i,ship in ipairs(A.ships) do
             local y=(i-1)*31
@@ -799,12 +807,13 @@ drawMap=function()
             local left,top=math.clamp(x-d/2,0,405-d),math.clamp(y-d/2,0,405-d)
             local threatColor=pirates.risk==2 and amber or red
             box(chart,left,top,d,d,threatColor,pirates.risk==4 and .62 or .82)
-            button(chart,math.clamp(x-16,0,373),math.clamp(y-12,0,381),32,24,"P"..pirates.risk,function() setCourse(pirates.site) end,false,threatColor)
+            local pvp=system.id=="rune" and pirates.risk>=3
+            button(chart,math.clamp(x-16,0,pvp and 347 or 373),math.clamp(y-12,0,381),pvp and 58 or 32,24,pvp and ("P"..pirates.risk.." PvP") or "P"..pirates.risk,function() setCourse(pirates.site) end,false,threatColor)
             label(chart,math.clamp(x-48,0,309),math.clamp(y+13,0,386),96,19,pirates.name,12,threatColor,bold,center)
         end
     end
     local rows={}
-    label(panel,26,489,406,20,"Ромб • вы  /  P3–4: усиленный корабль",14,amber)
+    label(panel,26,489,406,20,system.id=="rune" and "P3–4 PvP • игроки могут атаковать • H уход" or "Ромб • вы  /  P3–4: усиленный корабль",14,amber)
     for i,site in ipairs(system.sites) do
         local c=site.to and amber or (site.id=="rift" or site.id=="wreck") and red or ice
         local px,py=project(site.pos)
@@ -1344,7 +1353,11 @@ function UI.update(s)
     if s.zone then
         zone="Риск "..s.risk.."  /  "..s.zone..(s.danger and "  •  ОПАСНО" or (s.etaRisk and "  •  "..s.etaRisk.." с" or "").."  /  H  уход")
     end
-    hud.zone.TextColor3=s.danger and red or s.zone and amber or ice
+    if s.pvp then zone="PvP  •  "..s.pvp.."  /  P игрок  •  H уход"
+    elseif s.mode=="space" and system.id=="rune" and s.zone and (s.risk or 0)>=3 then
+        zone="PvP впереди  •  "..s.zone.."  /  H уход"
+    end
+    hud.zone.TextColor3=(s.pvp or s.danger) and red or s.zone and amber or ice
     hud.zone.Text=s.mode=="down" and "АВАРИЙНОЕ ВОЗВРАЩЕНИЕ" or zone
     hud.tip.Visible=s.mode~="down"
     hud.nav.Visible=hud.tip.Visible
@@ -1491,7 +1504,8 @@ function UI.update(s)
         hud.tips.Text="Высокий риск  /  Стриж: нужны улучшения"
     end
     if s.mode=="down" then hud.job.Text=system.byId.port.name.."   /   Возвращение через "..(s.recoverIn or 0).." с" end
-    hud.aim.Visible=s.mode=="space" and s.target~=nil
+    hud.aim.Visible=s.mode=="space" and (s.target~=nil or s.pvpTarget~=nil)
+    if s.mode=="space" and s.pvp then hud.extra.Text="P  Игрок PvP  •  Z  NPC  •  H  Уход" end
 end
 
 local function mark(id,pos,txt,color,showOffscreen,cam,width,height)
@@ -1547,6 +1561,7 @@ function UI.render(cam,contacts)
         if v.Magnitude>30 then
             v=v.Unit*math.min(65,30+(v.Magnitude-30)/6)
         end
+        dots[id].BackgroundColor3=color
         dots[id].Position=off(71+v.X,71+v.Y)
         dots[id].Visible=true
     end
@@ -1587,15 +1602,16 @@ function UI.render(cam,contacts)
     end
     for _,e in ipairs(contacts) do
         local dist=(e.pos-s.pos).Magnitude
-        if dist>2000 or e.id=="p"..Players.LocalPlayer.UserId then continue end
-        local active=e.id==s.target
-        local color=e.ship and ice or red
+        if dist>2000 or e.id=="p"..Players.LocalPlayer.UserId or (e.mode or "space")~=s.mode then continue end
+        local active=e.id==s.target or e.id==s.pvpTarget
+        local color=e.ship and (active and s.pvpTarget and red or ice) or red
         blip(e.id,e.pos,color)
         dots[e.id].BackgroundTransparency=math.clamp((dist-1550)/450,0,1)
         if dist<950 or active then
             local name=e.name or A.enemies[e.id].name
-            local txt=(active and "[ "..name.." ]" or name).."  "..math.floor(dist).." м"
-            if s.target and not active then txt="" end
+            local shown=e.ship and not e.courier and ("Игрок: "..name) or name
+            local txt=(active and "[ "..shown.." ]" or shown).."  "..math.floor(dist).." м"
+            if (s.target or s.pvpTarget) and not active then txt="" end
             mark(e.id,e.pos,txt,color,active,cam,w,h)
             local fade=active and 0 or math.clamp((dist-650)/300,0,1)
             markers[e.id].stroke.Transparency=fade
@@ -1604,7 +1620,7 @@ function UI.render(cam,contacts)
             if active then
                 hud.aim.Visible=true
                 hud.focus.Text=name.."   /   "..e.state.."   /   "..math.ceil(e.shield+e.armor+e.hp).." HP"
-                hud.range.Text=(s.track and "АВТО" or "РУЧНОЕ").."    "..(dist>A.range and "Вне дальности лазера" or "Лазер в зоне")..(A.ships[s.p.ship].rockets>0 and "    R  "..math.floor(s.lock*100).."%" or "")
+                hud.range.Text=s.pvpTarget and "PvP  •  B / ЛКМ  •  Z отмена" or (s.track and "АВТО" or "РУЧНОЕ").."    "..(dist>A.range and "Вне дальности лазера" or "Лазер в зоне")..(A.ships[s.p.ship].rockets>0 and "    R  "..math.floor(s.lock*100).."%" or "")
             end
         end
     end

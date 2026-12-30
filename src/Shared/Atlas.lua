@@ -217,6 +217,16 @@ function Atlas.stats(p)
     end
     return stats
 end
+-- One credit per whole HP (a fractional final point rounds up). The server and
+-- port card use this same quote; hull has priority when funds are limited.
+function Atlas.repairQuote(stats,hp,armor,credits)
+    local hull=math.max(0,math.ceil(stats.hp-hp))
+    local plating=math.max(0,math.ceil(stats.armor-armor))
+    local total=hull+plating
+    local paid=math.min(total,math.max(0,math.floor(credits)))
+    return {hull=hull,armor=plating,total=total,paid=paid,
+        restoreHull=math.min(hull,paid),restoreArmor=math.max(0,paid-hull)}
+end
 -- A permanent, small board of optional faction commissions. Their progress
 -- uses existing server-owned cargo origins, atlas visits and radio receipts.
 -- No additional repeatable income or compulsory story flags.
@@ -346,6 +356,31 @@ elite.pos=Atlas.patrols[elite.zone].pos+V(0,0,640)
 elite.site={id="eliteRune",index=128,pos=elite.pos,radius=180,stop=120,tag="ЭЛИТА P4",name=elite.name,boss=true}
 Atlas.enemies[elite.id]={name=elite.name,zone=elite.zone,hull=5,variant=5,boss=true,home=elite.pos,
     speed=90,hp=elite.hp,shield=0,armor=0,dmg=0,reward=0}
+-- Stable extra slots: existing bounty and boss identities never move.
+-- Reinforcements share their original crew member's reward cooldown.
+Atlas.optionalReserveCap=6
+function Atlas.optionalCap(pilots)
+    return Atlas.optionalEncounterCap+2*math.clamp(pilots-1,0,4)
+end
+for zoneId,zone in ipairs(Atlas.patrols) do
+    if not zone.optional then continue end
+    local crew={}
+    for id,spec in ipairs(Atlas.enemies) do
+        if spec.zone==zoneId and not spec.boss and not spec.reserve then table.insert(crew,id) end
+    end
+    zone.crewSize=#crew
+    for i=1,Atlas.optionalReserveCap do
+        local id=crew[(i-1)%#crew+1]
+        local spec=table.clone(Atlas.enemies[id])
+        local a=(i-.5)*2*math.pi/Atlas.optionalReserveCap
+        spec.reserve,spec.bountyKey=i,id
+        spec.home=zone.pos+V(math.cos(a)*730,(i-(Atlas.optionalReserveCap+1)/2)*65,math.sin(a)*730)
+        spec.name=spec.name.." + R"..i
+        spec.delay=10+i*5
+        spec.specialDamage,spec.specialCooldown,spec.specialWindup=nil,nil,nil
+        table.insert(Atlas.enemies,spec)
+    end
+end
 function Atlas.bossEligible(p)
     local stats=Atlas.stats(p)
     return p.ship~=1 and stats.hp+stats.armor+stats.shield>=elite.minimumDefense
@@ -554,6 +589,13 @@ function Atlas.protected(sys,pos)
     return true
 end
 
+-- Player combat is deliberately limited to the two announced Rune pockets.
+function Atlas.pvpSector(sys,pos)
+    if sys.id~="rune" or Atlas.protected(sys,pos) then return nil end
+    local zone=Atlas.pirateAt(sys,pos)
+    if zone and (zone.id=="runeWatch" or zone.id=="runeDen") then return zone end
+end
+Atlas.pvpReach=520 -- abstract gameplay interaction distance, not projectile physics
 -- Predict the closest point on the current velocity segment. Do not
 -- warn pilots flying parallel to, or away from, the danger area.
 function Atlas.warning(p,pos,velocity,now)

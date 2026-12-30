@@ -30433,6 +30433,7 @@ Input.InputBegan:Connect(function(input,used)
     elseif k==key.V and snap.mode=="space" then send("power")
     elseif k==key.H then release() send("home")
     elseif k==key.F then send("use")
+    elseif k==key.P and snap.pvp then send("pvp")
     elseif k==key.Tab or k==key.Z then send("target")
     elseif k==key.T then send("track")
     elseif k==key.R and (snap.ammo or 0)&gt;0 then send("rocket")
@@ -30574,7 +30575,7 @@ end
 local function apply(state,list,effects)
     snap,contacts=state,list
     receivedAt=os.clock()
-    Fx.state(state,list)
+    Fx.state(state,list,effects)
     local stamp=snap.fit or 0
     if shipId~=snap.p.ship or levelKey~=stamp then
         levelKey=stamp
@@ -31714,11 +31715,19 @@ dockPage=function(s)
         label(body,0,0,400,21,"ДОК  07     /     "..string.upper(stats.kind),13,steel,bold)
         label(body,0,24,300,48,stats.name,38,white,bold)
         label(body,215,23,194,44,stats.speed.." м/с",21,ice,mono,right)
-        label(body,0,79,408,20,"Щит "..stats.shield.."     Броня "..stats.armor.."     Корпус "..stats.hp.."     Урон "..stats.gun,15,steel)
-        line(body,118,408)
-        label(body,0,136,405,20,"КОНТРАКТ    /    "..(job and job.faction or "НЕТ АКТИВНЫХ"),13,amber,bold)
-        label(body,0,162,410,30,job and job.name or "Свободный полёт",21,white,bold)
-        label(body,0,196,410,20,job and (job.desc.."   "..p.progress.."/"..job.goal) or "Выберите задание во вкладке «Задания»",15,steel)
+        label(body,0,76,408,20,("Щит %d/%d   Броня %d/%d   Корпус %d/%d"):format(math.floor(s.shield),stats.shield,math.floor(s.armor),stats.armor,math.floor(s.hp),stats.hp),15,steel)
+        local repair=A.repairQuote(stats,s.hp,s.armor,p.credits)
+        if repair.total==0 then
+            label(body,0,100,408,33,"Корабль исправен  •  Урон "..stats.gun,14,ice)
+        elseif repair.paid&gt;0 then
+            button(body,0,100,408,33,(repair.paid&lt;repair.total and ("Частичный ремонт "..repair.paid.."/"..repair.total.." кр.") or ("Ремонт  "..repair.paid.." кр.")).."   •   1 кр./HP",function() send("repair",repair.paid) end,false,amber)
+        else
+            label(body,0,100,408,33,"Ремонт "..repair.total.." кр.  •  Нет средств",14,amber)
+        end
+        line(body,141,408)
+        label(body,0,148,405,20,"КОНТРАКТ    /    "..(job and job.faction or "НЕТ АКТИВНЫХ"),13,amber,bold)
+        label(body,0,170,410,30,job and job.name or "Свободный полёт",21,white,bold)
+        label(body,0,201,410,20,job and (job.desc.."   "..p.progress.."/"..job.goal) or "Выберите задание во вкладке «Задания»",15,steel)
         if job and p.progress&gt;=job.goal then
             button(body,0,237,408,40,"Забрать награду   +"..job.reward.." кр.",function() send("job",p.job) end,true)
         else
@@ -31758,13 +31767,13 @@ dockPage=function(s)
             end,state=="done",available and p.credits&gt;=price and amber or steel)
         else
             label(body,0,265,410,23,"Уровни общие. Предел зависит от корпуса.",14,ice)
-            label(body,0,291,410,20,p.ship==1 and "Бесплатный ремонт  •  нет ракетных слотов" or "Скоростной корпус  •  трюм фиксирован",13,steel)
+            label(body,0,291,410,20,p.ship==1 and "Платный ремонт  •  нет ракетных слотов" or "Скоростной корпус  •  трюм фиксирован",13,steel)
         end
     elseif page==3 then
         -- Select a comparison row without purchasing or changing the ship.
         shipyardChoice=shipyardChoice or p.ship
         local choices={}
-        local roles={"Учебный · бесплатный ремонт · без ракет", "Быстрые перелёты · малый трюм", "Исследование сигналов · ранний радар",
+        local roles={"Учебный · без ракет", "Быстрые перелёты · малый трюм", "Исследование сигналов · ранний радар",
             "Караваны · грузовой трюм · льгота закупки", "Бронированный тяжёлый · медленный поворот"}
         for i,ship in ipairs(A.ships) do
             local y=(i-1)*31
@@ -32162,12 +32171,13 @@ drawMap=function()
             local left,top=math.clamp(x-d/2,0,405-d),math.clamp(y-d/2,0,405-d)
             local threatColor=pirates.risk==2 and amber or red
             box(chart,left,top,d,d,threatColor,pirates.risk==4 and .62 or .82)
-            button(chart,math.clamp(x-16,0,373),math.clamp(y-12,0,381),32,24,"P"..pirates.risk,function() setCourse(pirates.site) end,false,threatColor)
+            local pvp=system.id=="rune" and pirates.risk&gt;=3
+            button(chart,math.clamp(x-16,0,pvp and 347 or 373),math.clamp(y-12,0,381),pvp and 58 or 32,24,pvp and ("P"..pirates.risk.." PvP") or "P"..pirates.risk,function() setCourse(pirates.site) end,false,threatColor)
             label(chart,math.clamp(x-48,0,309),math.clamp(y+13,0,386),96,19,pirates.name,12,threatColor,bold,center)
         end
     end
     local rows={}
-    label(panel,26,489,406,20,"Ромб • вы  /  P3–4: усиленный корабль",14,amber)
+    label(panel,26,489,406,20,system.id=="rune" and "P3–4 PvP • игроки могут атаковать • H уход" or "Ромб • вы  /  P3–4: усиленный корабль",14,amber)
     for i,site in ipairs(system.sites) do
         local c=site.to and amber or (site.id=="rift" or site.id=="wreck") and red or ice
         local px,py=project(site.pos)
@@ -32707,7 +32717,11 @@ function UI.update(s)
     if s.zone then
         zone="Риск "..s.risk.."  /  "..s.zone..(s.danger and "  •  ОПАСНО" or (s.etaRisk and "  •  "..s.etaRisk.." с" or "").."  /  H  уход")
     end
-    hud.zone.TextColor3=s.danger and red or s.zone and amber or ice
+    if s.pvp then zone="PvP  •  "..s.pvp.."  /  P игрок  •  H уход"
+    elseif s.mode=="space" and system.id=="rune" and s.zone and (s.risk or 0)&gt;=3 then
+        zone="PvP впереди  •  "..s.zone.."  /  H уход"
+    end
+    hud.zone.TextColor3=(s.pvp or s.danger) and red or s.zone and amber or ice
     hud.zone.Text=s.mode=="down" and "АВАРИЙНОЕ ВОЗВРАЩЕНИЕ" or zone
     hud.tip.Visible=s.mode~="down"
     hud.nav.Visible=hud.tip.Visible
@@ -32854,7 +32868,8 @@ function UI.update(s)
         hud.tips.Text="Высокий риск  /  Стриж: нужны улучшения"
     end
     if s.mode=="down" then hud.job.Text=system.byId.port.name.."   /   Возвращение через "..(s.recoverIn or 0).." с" end
-    hud.aim.Visible=s.mode=="space" and s.target~=nil
+    hud.aim.Visible=s.mode=="space" and (s.target~=nil or s.pvpTarget~=nil)
+    if s.mode=="space" and s.pvp then hud.extra.Text="P  Игрок PvP  •  Z  NPC  •  H  Уход" end
 end
 
 local function mark(id,pos,txt,color,showOffscreen,cam,width,height)
@@ -32910,6 +32925,7 @@ function UI.render(cam,contacts)
         if v.Magnitude&gt;30 then
             v=v.Unit*math.min(65,30+(v.Magnitude-30)/6)
         end
+        dots[id].BackgroundColor3=color
         dots[id].Position=off(71+v.X,71+v.Y)
         dots[id].Visible=true
     end
@@ -32950,15 +32966,16 @@ function UI.render(cam,contacts)
     end
     for _,e in ipairs(contacts) do
         local dist=(e.pos-s.pos).Magnitude
-        if dist&gt;2000 or e.id=="p"..Players.LocalPlayer.UserId then continue end
-        local active=e.id==s.target
-        local color=e.ship and ice or red
+        if dist&gt;2000 or e.id=="p"..Players.LocalPlayer.UserId or (e.mode or "space")~=s.mode then continue end
+        local active=e.id==s.target or e.id==s.pvpTarget
+        local color=e.ship and (active and s.pvpTarget and red or ice) or red
         blip(e.id,e.pos,color)
         dots[e.id].BackgroundTransparency=math.clamp((dist-1550)/450,0,1)
         if dist&lt;950 or active then
             local name=e.name or A.enemies[e.id].name
-            local txt=(active and "[ "..name.." ]" or name).."  "..math.floor(dist).." м"
-            if s.target and not active then txt="" end
+            local shown=e.ship and not e.courier and ("Игрок: "..name) or name
+            local txt=(active and "[ "..shown.." ]" or shown).."  "..math.floor(dist).." м"
+            if (s.target or s.pvpTarget) and not active then txt="" end
             mark(e.id,e.pos,txt,color,active,cam,w,h)
             local fade=active and 0 or math.clamp((dist-650)/300,0,1)
             markers[e.id].stroke.Transparency=fade
@@ -32967,7 +32984,7 @@ function UI.render(cam,contacts)
             if active then
                 hud.aim.Visible=true
                 hud.focus.Text=name.."   /   "..e.state.."   /   "..math.ceil(e.shield+e.armor+e.hp).." HP"
-                hud.range.Text=(s.track and "АВТО" or "РУЧНОЕ").."    "..(dist&gt;A.range and "Вне дальности лазера" or "Лазер в зоне")..(A.ships[s.p.ship].rockets&gt;0 and "    R  "..math.floor(s.lock*100).."%" or "")
+                hud.range.Text=s.pvpTarget and "PvP  •  B / ЛКМ  •  Z отмена" or (s.track and "АВТО" or "РУЧНОЕ").."    "..(dist&gt;A.range and "Вне дальности лазера" or "Лазер в зоне")..(A.ships[s.p.ship].rockets&gt;0 and "    R  "..math.floor(s.lock*100).."%" or "")
             end
         end
     end
@@ -33371,8 +33388,27 @@ for k,file in pairs(built) do
     backup[k]=voice(k,"rbxasset://sounds/"..file,loops[k])
 end
 for k,id in pairs(ids) do custom[k]=voice(k,"rbxassetid://"..id,loops[k]) end
+-- Independent cockpit voices: an impact cannot interrupt a menu click or
+-- the existing positional Bump. Use the already-authorized UI/Bump IDs;
+-- only these names may play a built-in fallback if an upload is unavailable.
+local cockpitSources={Radio="UI",RadioTail="UI",ShieldHit="Bump",HullHit="Bump"}
+local cockpitEQ={Radio={-15,1,-9},RadioTail={-15,0,-10},ShieldHit={-12,0,2},HullHit={2,0,-8}}
+local function filter(sound,k)
+    local gains=cockpitEQ[k]
+    local eq=Instance.new("EqualizerSoundEffect")
+    eq.LowGain,eq.MidGain,eq.HighGain=gains[1],gains[2],gains[3]
+    eq.Parent=sound
+end
+for k,from in pairs(cockpitSources) do
+    backup[k]=voice(k,"rbxasset://sounds/"..built[from],false)
+    filter(backup[k],k)
+    if ids[from] then
+        custom[k]=voice(k,"rbxassetid://"..ids[from],false)
+        filter(custom[k],k)
+    end
+end
 local function ready(k) return custom[k] and custom[k].IsLoaded end
-local function cue(k,v,pitch,cd)
+local function cue(k,v,pitch,cd,fallbackScale)
     local t=os.clock()
     if t-(last[k] or -10)&lt;cd then return end
     last[k]=t
@@ -33380,9 +33416,10 @@ local function cue(k,v,pitch,cd)
     local s=ok and custom[k] or backup[k]
     if not s then return end
     s:Stop()
-    s.Volume=ok and v or v*.32
+    s.Volume=ok and v or v*(fallbackScale or .32)
     s.PlaybackSpeed=pitch
     s:Play()
+    return true
 end
 function Fx.click() cue("UI",.35,1,.14) end
 function Fx.hit(d) cue("Bump",.34*math.clamp(1-d/900,0,1),.93,.35) end
@@ -33414,15 +33451,102 @@ local function blend(s,target,dt,tau)
     if target==0 and s.Volume&lt;.001 and s.IsPlaying then s:Stop() end
 end
 local alarm,dockAt,boost,prevMode=0,-10,false,nil
-function Fx.state(s,list)
+local previousVitals
+local nearLatched,attackLatched,rocketLatched=false,false,false
+local nearAt,shotAt,lastRadio,lastDamage=-math.huge,-math.huge,-math.huge,-math.huge
+local radioEpoch=0
+local function hostile(e)
+    return type(e.id)=="number" and type(e.hull)=="number" and type(e.hp)=="number" and e.hp&gt;0 and not e.ship and not e.courier and e.pos~=nil
+end
+local function radio(attack,t)
+    if t-lastRadio&lt;(attack and 2.5 or 5) then return end
+    lastRadio=t
+    local epoch=radioEpoch
+    -- Deliberate two-beep radio rhythm, not a loud siren. The second tone
+    -- is cancelled on a jump/dock so an old packet cannot sound in a new scene.
+    if cue("Radio",attack and .42 or .36,attack and 1.48 or 1.32,0,.62) then
+        task.delay(.20,function()
+            if radioEpoch==epoch and prevMode=="space" then
+                cue("RadioTail",attack and .32 or .25,attack and 1.12 or .88,0,.62)
+            end
+        end)
+    end
+end
+local function damageCue(s,t,system,ship)
+    local p=previousVitals
+    if p and p.system==system and p.ship==ship and p.fit==s.fit
+        and (p.mode=="space" or p.mode=="surface") and (s.mode==p.mode or s.mode=="down")
+        and type(s.hp)=="number" and type(s.armor)=="number" and type(s.shield)=="number" then
+        local hull=p.hp-s.hp&gt;.05 or p.armor-s.armor&gt;.05
+        local shield=p.shield-s.shield&gt;.05
+        if (hull or shield) and t-lastDamage&gt;=.72 then
+            lastDamage=t
+            if hull then cue("HullHit",.46,.86,0,.62)
+            else cue("ShieldHit",.43,1.48,0,.62) end
+        end
+    end
+    if type(s.hp)=="number" and type(s.armor)=="number" and type(s.shield)=="number" then
+        previousVitals={system=system,ship=ship,fit=s.fit,mode=s.mode,hp=s.hp,armor=s.armor,shield=s.shield}
+    else previousVitals=nil end
+end
+function Fx.state(s,list,effects)
+    local t=os.clock()
+    local system=s.p and s.p.system
+    local ship=s.p and s.p.ship
     if prevMode and s.mode=="dock" and prevMode~="dock" then
-        dockAt=os.clock()
+        dockAt=t
         cue("Dock",.38,1,2)
     end
-    prevMode=s.mode
-    for _,e in ipairs(list) do
-        if not e.ship and s.mode=="space" and (e.pos-s.pos).Magnitude&lt;850 then alarm=os.clock()+4 break end
+    local changed=not previousVitals or previousVitals.system~=system or prevMode~=s.mode
+    if changed then
+        radioEpoch+=1
+        nearLatched,attackLatched,rocketLatched=false,false,false
+        nearAt,shotAt=-math.huge,-math.huge
     end
+    damageCue(s,t,system,ship)
+    prevMode=s.mode
+    -- Protected lanes never announce a nearby threat: NPCs cannot attack there.
+    if s.mode~="space" or s.safe==true then
+        if nearLatched or attackLatched or rocketLatched then radioEpoch+=1 end
+        nearLatched,attackLatched,rocketLatched=false,false,false
+        nearAt,shotAt=-math.huge,-math.huge
+        return
+    end
+    local close,within,nearby=false,false,{}
+    for _,e in ipairs(list or {}) do
+        if hostile(e) then
+            local dist=(e.pos-s.pos).Magnitude
+            if dist&lt;850 then alarm=t+4 end
+            if dist&lt;=1500 then
+                table.insert(nearby,e)
+                if e.state~="Отход" then
+                    within=true
+                    if dist&lt;=1150 then close=true end
+                end
+            end
+        end
+    end
+    if within then nearAt=t elseif t-nearAt&gt;=3 then nearLatched=false end
+    local entered=close and not nearLatched
+    if close then nearLatched=true end
+    -- Effects describe shot origin and endpoint, not target ID. Treat only
+    -- a verified enemy's shot ending within 65 m as incoming nearby fire.
+    local incoming=false
+    for _,event in ipairs(effects or {}) do
+        if event[1]=="enemy" and event[2] and event[3] and (event[3]-s.pos).Magnitude&lt;=65 then
+            for _,e in ipairs(nearby) do
+                if (event[2]-e.pos).Magnitude&lt;=180 then incoming=true break end
+            end
+        end
+        if incoming then break end
+    end
+    if incoming then shotAt=t elseif t-shotAt&gt;=3 then attackLatched=false end
+    local attack=incoming and not attackLatched
+    if incoming then attackLatched=true end
+    local rocket=type(s.rocketAlert)=="number" and s.rocketAlert&gt;0
+    attack=attack or (rocket and not rocketLatched)
+    rocketLatched=rocket
+    if attack then radio(true,t) elseif entered then radio(false,t) end
 end
 local started,gui,wash,lines,rings=-10,nil,nil,{},{}
 function Fx.jump()
@@ -34132,6 +34256,16 @@ function Atlas.stats(p)
     end
     return stats
 end
+-- One credit per whole HP (a fractional final point rounds up). The server and
+-- port card use this same quote; hull has priority when funds are limited.
+function Atlas.repairQuote(stats,hp,armor,credits)
+    local hull=math.max(0,math.ceil(stats.hp-hp))
+    local plating=math.max(0,math.ceil(stats.armor-armor))
+    local total=hull+plating
+    local paid=math.min(total,math.max(0,math.floor(credits)))
+    return {hull=hull,armor=plating,total=total,paid=paid,
+        restoreHull=math.min(hull,paid),restoreArmor=math.max(0,paid-hull)}
+end
 -- A permanent, small board of optional faction commissions. Their progress
 -- uses existing server-owned cargo origins, atlas visits and radio receipts.
 -- No additional repeatable income or compulsory story flags.
@@ -34261,6 +34395,31 @@ elite.pos=Atlas.patrols[elite.zone].pos+V(0,0,640)
 elite.site={id="eliteRune",index=128,pos=elite.pos,radius=180,stop=120,tag="ЭЛИТА P4",name=elite.name,boss=true}
 Atlas.enemies[elite.id]={name=elite.name,zone=elite.zone,hull=5,variant=5,boss=true,home=elite.pos,
     speed=90,hp=elite.hp,shield=0,armor=0,dmg=0,reward=0}
+-- Stable extra slots: existing bounty and boss identities never move.
+-- Reinforcements share their original crew member's reward cooldown.
+Atlas.optionalReserveCap=6
+function Atlas.optionalCap(pilots)
+    return Atlas.optionalEncounterCap+2*math.clamp(pilots-1,0,4)
+end
+for zoneId,zone in ipairs(Atlas.patrols) do
+    if not zone.optional then continue end
+    local crew={}
+    for id,spec in ipairs(Atlas.enemies) do
+        if spec.zone==zoneId and not spec.boss and not spec.reserve then table.insert(crew,id) end
+    end
+    zone.crewSize=#crew
+    for i=1,Atlas.optionalReserveCap do
+        local id=crew[(i-1)%#crew+1]
+        local spec=table.clone(Atlas.enemies[id])
+        local a=(i-.5)*2*math.pi/Atlas.optionalReserveCap
+        spec.reserve,spec.bountyKey=i,id
+        spec.home=zone.pos+V(math.cos(a)*730,(i-(Atlas.optionalReserveCap+1)/2)*65,math.sin(a)*730)
+        spec.name=spec.name.." + R"..i
+        spec.delay=10+i*5
+        spec.specialDamage,spec.specialCooldown,spec.specialWindup=nil,nil,nil
+        table.insert(Atlas.enemies,spec)
+    end
+end
 function Atlas.bossEligible(p)
     local stats=Atlas.stats(p)
     return p.ship~=1 and stats.hp+stats.armor+stats.shield&gt;=elite.minimumDefense
@@ -34469,6 +34628,13 @@ function Atlas.protected(sys,pos)
     return true
 end
 
+-- Player combat is deliberately limited to the two announced Rune pockets.
+function Atlas.pvpSector(sys,pos)
+    if sys.id~="rune" or Atlas.protected(sys,pos) then return nil end
+    local zone=Atlas.pirateAt(sys,pos)
+    if zone and (zone.id=="runeWatch" or zone.id=="runeDen") then return zone end
+end
+Atlas.pvpReach=520 -- abstract gameplay interaction distance, not projectile physics
 -- Predict the closest point on the current velocity segment. Do not
 -- warn pilots flying parallel to, or away from, the danger area.
 function Atlas.warning(p,pos,velocity,now)
@@ -35014,7 +35180,7 @@ local function damage(w,s,e,amount)
         local t=e.attackers[pilot]
         if w.time-t&lt;=12 and w.players[pilot.id]==pilot then
             local p=pilot.p
-            local key=tostring(e.id)
+            local key=tostring(e.spec.bountyKey or e.id)
             local now=os.time()
             local reward=0
             if (p.bounties[key] or 0)&lt;=now then
@@ -35036,6 +35202,7 @@ local function damage(w,s,e,amount)
 end
 
 function Combat.select(w,s)
+    s.pvpTarget=nil
     local options={}
     for id,e in ipairs(w.enemies) do
         if e.hp&gt;0 and (e.pos-s.pos).Magnitude&lt;=1900 then table.insert(options,id) end
@@ -35049,6 +35216,7 @@ function Combat.select(w,s)
 end
 
 function Combat.fire(w,s)
+    if s.pvpTarget then Combat.pvpFire(w,s) return end
     local cost=A.power[s.power or 1].cost
     if not s.input.fire or w.time-s.input.time&gt;.55 or w.time&lt;s.fire or s.energy&lt;cost then return end
     s.fire=w.time+.19
@@ -35115,6 +35283,56 @@ local function damagePilot(w,target,amount)
         target.vel=Vector3.zero
         w:effect("boom",target.pos,target.pos)
         w:note(target,"Катапультирование  /  потеряно 50% груза")
+    end
+end
+
+-- Explicitly selected, abstract PvP interaction. Both pilots must be active
+-- in the same announced pocket, outside protected corridors and boss trials.
+function Combat.pvpPair(w,a,b)
+    if not b or a==b or w.players[a.id]~=a or w.players[b.id]~=b or a.world~=w or b.world~=w
+        or a.mode~="space" or b.mode~="space" or a.hp&lt;=0 or b.hp&lt;=0
+        or w.bossOwner==a or w.bossOwner==b or w.time&lt;(a.grace or 0) or w.time&lt;(b.grace or 0) then return false end
+    local zone=A.pvpSector(w.system,a.pos)
+    return zone~=nil and A.pvpSector(w.system,b.pos)==zone
+end
+function Combat.pvpSelect(w,s)
+    local candidates={}
+    for id,pilot in pairs(w.players) do
+        if Combat.pvpPair(w,s,pilot) and (pilot.pos-s.pos).Magnitude&lt;=A.pvpReach then table.insert(candidates,id) end
+    end
+    table.sort(candidates)
+    if #candidates==0 then
+        s.pvpTarget=nil
+        w:note(s,"PvP: в этой зоне нет доступных игроков")
+        return
+    end
+    local index=(s.pvpTarget and table.find(candidates,s.pvpTarget.id)) or 0
+    s.pvpTarget=w.players[candidates[index%#candidates+1]]
+    s.target,s.track,s.nav,s.lock=nil,false,nil,0
+    s.input={}
+    w:note(s,"PvP: "..s.pvpTarget.name.."  •  B / ЛКМ  •  Z отмена")
+end
+function Combat.pvpFire(w,s)
+    local other=s.pvpTarget
+    if not Combat.pvpPair(w,s,other) or (other.pos-s.pos).Magnitude&gt;A.pvpReach then
+        s.pvpTarget=nil
+        return
+    end
+    local cost=A.power[s.power or 1].cost
+    if not s.input.fire or w.time-(s.input.time or -10)&gt;.55 or w.time&lt;s.fire or s.energy&lt;cost then return end
+    s.fire=w.time+.65
+    s.energy-=cost
+    -- Fixed, capped game damage, no projectile or physical targeting.
+    hurt(other,math.min(s.stats.gun,25),w.time)
+    w:effect("impact",other.pos,other.pos)
+    if other.hp&lt;=0 then
+        other.mode,other.recover="down",w.time+4
+        other.nav,other.target,other.track,other.pvpTarget,other.input=nil,nil,false,nil,{}
+        other.vel=Vector3.zero
+        w:effect("boom",other.pos,other.pos)
+        w:note(other,"PvP: корабль эвакуирован в порт")
+        s.pvpTarget=nil
+        w:note(s,"PvP: победа  •  без награды")
     end
 end
 
@@ -35296,6 +35514,7 @@ return Combat
 					<Content name="LinkedSource"><null></null></Content>
 					<ProtectedString name="Source">local A=require(game.ReplicatedStorage.Perigee.Atlas)
 local Obstacles=require(script.Parent.Obstacles)
+local Profile=require(script.Parent.Profile)
 local Flight={}
 local V=Vector3.new
 local zero=Vector3.zero
@@ -35312,14 +35531,20 @@ end
 function Flight.reset(s)
     Flight.loss(s)
     s.lossApplied=nil
+    Profile.remember(s)
     local stats=A.stats(s.p)
     s.stats=stats
-    s.shield,s.hp,s.armor=stats.shield,stats.hp,stats.armor
+    local wear=(s.p.wear or {})[tostring(s.p.ship)] or {}
+    -- Only the shield, power and emergency hull floor are serviced for free.
+    s.shield=stats.shield
+    s.hp=math.clamp(stats.hp-(wear.hp or 0),math.ceil(stats.hp*.25),stats.hp)
+    s.armor=math.clamp(stats.armor-(wear.armor or 0),0,stats.armor)
     s.energy,s.ammo=100,stats.rockets
     s.pos,s.vel,s.dir=zero,zero,front
     s.mode,s.nav,s.target,s.track="dock",nil,nil,false
     s.scan,s.research=nil,nil
     if s.hull~=s.p.ship then s.hull,s.power,s.switchAt=s.p.ship,1,0 end
+    Profile.remember(s)
     s.input={}
     s.hit,s.fire,s.rocket,s.lock=-100,0,0,0
     s.bank,s.yawRate,s.pitchRate=0,0,0
@@ -35489,6 +35714,7 @@ local root=game.ReplicatedStorage.Perigee
 local remote=root.Link
 local World=require(script.Parent.World)
 local Storage=require(script.Parent.Storage)
+local Profile=require(script.Parent.Profile)
 local worlds=World.network()
 local clockWorld=worlds[require(root.Atlas).active]
 local pending,clients={},{}
@@ -35517,6 +35743,7 @@ local function leave(player)
     clients[player]=nil
     c.pilot.world.players[player.UserId]=nil
     saves+=1
+    Profile.remember(c.pilot)
     if not Storage.save(player,c.pilot.p,true) then warn("[Perigee] Final save failed") end
     saves-=1
 end
@@ -35559,6 +35786,7 @@ Run.Heartbeat:Connect(function(dt)
         saveAt=clockWorld.time+55
         for player,c in pairs(clients) do
             task.spawn(function()
+                Profile.remember(c.pilot)
                 if not Storage.save(player,c.pilot.p,false) and clients[player] then
                     warn("[Perigee] Autosave failed")
                     c.pilot.world:note(c.pilot,"Сбой автосохранения  /  повтор через минуту")
@@ -35603,6 +35831,7 @@ function Profile.new()
         ship=1,owned={["1"]=true},credits=100,ore=0,cells=0,silk=0,system=A.active,beacons=0,sail=false,level={gun=0,shield=0,speed=0,hp=0,hold=0},
         rep={["Дозор"]=0,["Спектр"]=0,["Артель"]=0,["Пепел"]=0},seen={},completed={},kills=0,relic=false,job=1,progress=0}
     p.visits={}
+    p.wear={}
     p.bounties={}
     p.special={}
     p.survey={window=0,paid=0,found={},samples=0,pass=0}
@@ -35656,6 +35885,18 @@ function Profile.read(data)
         if data.owned[tostring(i)]==true then p.owned[tostring(i)]=true end
     end
     if p.owned[tostring(data.ship)] then p.ship=tonumber(data.ship) end
+    -- Optional in old profiles. Store missing HP separately for each owned ship.
+    if type(data.wear)=="table" then
+        for key in pairs(p.owned) do
+            local row=data.wear[key]
+            if type(row)=="table" then
+                local function deficit(v)
+                    return type(v)=="number" and v==v and math.clamp(v,0,10000) or 0
+                end
+                p.wear[key]={hp=deficit(row.hp),armor=deficit(row.armor)}
+            end
+        end
+    end
     for k in pairs(p.level) do p.level[k]=uint(data.level[k],4) end
     for k in pairs(p.rep) do p.rep[k]=math.clamp(tonumber(data.rep[k]) or 0,-100,100) end
     for _,system in pairs(A.systems) do
@@ -35782,12 +36023,25 @@ function Profile.loadCargo(p,k,n,cost)
     end
 end
 
-function Profile.repair(s)
-    if s.mode=="down" or s.mode=="dock" or s.p.ship==1 then return 0 end
-    local bill=math.ceil(.35*(s.stats.hp-s.hp)+.15*(s.stats.armor-s.armor))
-    local paid=math.clamp(bill,0,math.min(60,math.max(0,s.p.credits-30)))
-    s.p.credits-=paid
-    return paid
+function Profile.remember(s)
+    if not s.hull or not s.stats then return end
+    s.p.wear=s.p.wear or {}
+    s.p.wear[tostring(s.hull)]={hp=math.max(0,s.stats.hp-s.hp),
+        armor=math.max(0,s.stats.armor-s.armor)}
+end
+
+function Profile.repair(s,quoted)
+    if s.mode~="dock" then return end
+    local q=A.repairQuote(s.stats,s.hp,s.armor,s.p.credits)
+    if q.total==0 then return "Корабль уже исправен" end
+    if q.paid==0 then return "Не хватает кредитов на ремонт" end
+    -- Reject stale or fabricated quotes. A second click cannot repeat a charge.
+    if quoted~=q.paid then return "Цена ремонта изменилась. Проверьте стоимость." end
+    s.p.credits-=q.paid
+    s.hp=math.min(s.stats.hp,s.hp+q.restoreHull)
+    s.armor=math.min(s.stats.armor,s.armor+q.restoreArmor)
+    Profile.remember(s)
+    return (q.paid&lt;q.total and "Частичный ремонт" or "Ремонт завершён").."  −"..q.paid.." кр."
 end
 
 -- The scan timer lives on the server pilot. Only a completed scan can
@@ -36260,9 +36514,9 @@ end
 function World:dock(s)
     s.archiveScan=nil
     if s.mode=="down" then s.rare=nil end
-    local paid=Profile.repair(s)
     Flight.reset(s)
-    self:note(s,paid&gt;0 and ("Ремонт  −"..paid.." кр.  /  корабль готов") or "В доке  /  корабль готов")
+    local q=A.repairQuote(s.stats,s.hp,s.armor,s.p.credits)
+    self:note(s,q.total&gt;0 and ("В доке  /  ремонт на базе "..q.total.." кр.") or "В доке  /  корабль готов")
     if s.rare and s.rare.stage=="return" and not s.saving then finishRare(self,s) end
 end
 
@@ -36290,6 +36544,7 @@ local function jump(w,s,gate)
     dest.players[s.id]=s
     s.world,s.p.system=dest,gate.to
     s.target,s.track,s.lock,s.drive=nil,false,0,nil
+    s.pvpTarget=nil
     s.research,s.rare,s.radioCheckAt,s.archiveScan=nil,nil,nil,nil
     s.p.crossed=true
     s.nextJump=dest.time+3
@@ -36417,6 +36672,39 @@ local function research(w,s,row)
     if msg then w:note(s,msg) end
 end
 
+-- Count each live pilot once for the global budget and once per nearby
+-- optional sector. Protected and docked players create no reserve demand.
+local function encounterDemand(w)
+    local counts,total={},0
+    for _,s in pairs(w.players) do
+        if s.mode~="space" or s.hp&lt;=0 or A.protected(w.system,s.pos) then continue end
+        local nearby=false
+        for id,zone in ipairs(A.patrols) do
+            if zone.optional and zone.system==w.system.id and (s.pos-zone.pos).Magnitude&lt;=zone.r+1400 then
+                counts[id]=(counts[id] or 0)+1
+                nearby=true
+            end
+        end
+        if nearby then total+=1 end
+    end
+    local cap=A.optionalCap(total)
+    local budget=cap-(w.bossOwner and 1 or 0)
+    for id in pairs(counts) do budget-=A.patrols[id].crewSize end
+    -- First reserve the original crews, then distribute remaining places
+    -- in rounds so one busy sector cannot monopolise all reinforcements.
+    local quota={}
+    for rank=1,A.optionalReserveCap do
+        for id,zone in ipairs(A.patrols) do
+            if budget&lt;=0 then break end
+            if (counts[id] or 0)&gt;rank and not (w.bossOwner and id==A.bossChallenge.zone) then
+                quota[id]=rank
+                budget-=1
+            end
+        end
+    end
+    return quota,cap
+end
+
 local function eliteInteract(w,s)
     local rules=A.bossChallenge
     if not A.bossAt(s.p,s.mode,s.pos) then return false end
@@ -36426,15 +36714,16 @@ local function eliteInteract(w,s)
     if w.bossOwner then w:note(s,w.bossOwner==s and "Испытание уже идёт" or "Испытание занято другим пилотом") return true end
     local elite=w.enemies[rules.id]
     if elite.hp&gt;0 or w.time&lt;(elite.respawn or 0) then w:note(s,"Арбитр ещё не готов  /  дождитесь ухода") return true end
+    local _,cap=encounterDemand(w)
     local active=0
     for _,other in ipairs(w.enemies) do
         if other.hp&gt;0 and A.patrols[other.spec.zone].optional then active+=1 end
-        if other.spec.zone==rules.zone and not other.spec.boss and (not other.engaged or other.hp&gt;0) then
+        if other.spec.zone==rules.zone and not other.spec.boss and (other.hp&gt;0 or not other.spec.reserve and not other.engaged) then
             w:note(s,"Сначала зачистите обычный отряд P4")
             return true
         end
     end
-    if active&gt;=A.optionalEncounterCap then w:note(s,"Сектор занят  /  освободите место для Арбитра") return true end
+    if active&gt;=cap then w:note(s,"Сектор занят  /  освободите место для Арбитра") return true end
     w.bossOwner=s
     elite.engaged=false
     w:note(s,"Арбитр на подходе  /  щит, разряд, уязвимость")
@@ -36512,12 +36801,17 @@ end
 
 function World:command(s,cmd,arg)
     if type(cmd)~="string" or s.mode=="down" or s.saving then return end
+    if s.mode~="space" then s.pvpTarget=nil end
     -- Only market quotes use the wider numeric range. Navigation, quests,
     -- module purchases and all other commands retain the original limit.
-    local limit=(cmd=="buy" or cmd=="fill" or cmd=="sellGoods") and A.marketArgumentMax or 128
+    local limit=cmd=="repair" and 10000 or (cmd=="buy" or cmd=="fill" or cmd=="sellGoods") and A.marketArgumentMax or 128
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg&lt;1 or arg&gt;limit then arg=0 end
     if cmd=="find" or cmd=="rare" or cmd=="archive" then return end -- internal claims, never accept a remote index
     if cmd=="faction" and s.mode~="dock" then return end
+    if cmd=="pvp" then
+        if s.mode=="space" and A.pvpSector(self.system,s.pos) then Combat.pvpSelect(self,s) end
+        return
+    end
     if cmd=="power" then
         if s.mode~="space" or self.time&lt;(s.switchAt or 0) then return end
         s.power=(s.power or 1)%#A.power+1
@@ -36579,6 +36873,11 @@ function World:command(s,cmd,arg)
         self:command(s,"nav",self.system.byId[goal].index)
         return
     end
+    if cmd=="repair" then
+        local msg=Profile.repair(s,arg)
+        if msg then self:note(s,msg) end
+        return
+    end
     if s.mode=="dock" then
         if cmd=="use" and finishRare(self,s) then return end
         if cmd=="launch" then
@@ -36607,19 +36906,21 @@ function World:command(s,cmd,arg)
             if site.archive and A.archiveNext(s.p)~=A.archiveById[site.id] then self:note(s,"Сначала предыдущая архивная запись") return end
             if site.boss and (not A.bossEligible(s.p) or s.p.completed[A.bossChallenge.receipt]) then self:note(s,"Элита: допуск от 250 защиты; одно прохождение") return end
             s.nav,s.track=site.id,false
+            s.pvpTarget=nil
             s.input={}
             self:note(s,"Автопилот  /  "..site.name.."  •  X отмена")
         end
     elseif cmd=="target" then Combat.select(self,s)
     elseif cmd=="track" then
+        s.pvpTarget=nil
         if s.target then s.track=not s.track s.nav=nil else Combat.select(self,s) end
-    elseif cmd=="rocket" then Combat.missile(self,s)
+    elseif cmd=="rocket" and not s.pvpTarget then Combat.missile(self,s)
     end
 end
 
 -- One bounded wave per visit. Empty slots are not contacts or colliders.
 -- A kill clears a slot until every player leaves and its cooldown expires.
-local function patrolSlot(w,i,e,dt)
+local function patrolSlot(w,i,e,dt,counts,cap)
     local zone=A.patrols[e.spec.zone]
     if zone.system~=w.system.id then return end
     local challenger
@@ -36653,7 +36954,7 @@ local function patrolSlot(w,i,e,dt)
             for _,other in ipairs(w.enemies) do
                 if other.hp&gt;0 and A.patrols[other.spec.zone].optional then active+=1 end
             end
-            trigger=active&lt;A.optionalEncounterCap
+            trigger=active&lt;cap
         end
     elseif i==2 then
         local first=w.enemies[1]
@@ -36661,6 +36962,13 @@ local function patrolSlot(w,i,e,dt)
     elseif i==5 then
         trigger=trigger and A.available(A.signals[4],os.time()) and w.time&lt;(w.guardUntil or 0)
     elseif zone.optional then
+        if e.spec.reserve then
+            local wanted=e.spec.reserve&lt;=(counts[e.spec.zone] or 0)
+            trigger=trigger and wanted
+            -- A reserve retires visibly when the crowd shrinks; it cannot be
+            -- farmed by toggling demand while the encounter is still seen.
+            if not wanted and e.hp&gt;0 then e.leaving=true end
+        end
         local leader=w.enemies[e.spec.leader]
         -- Reinforcements follow the leader's approach, not the player's kill.
         if e.spec.delay&gt;0 then trigger=trigger and leader.startedAt~=nil and w.time&gt;=leader.startedAt+e.spec.delay end
@@ -36669,7 +36977,7 @@ local function patrolSlot(w,i,e,dt)
             for _,other in ipairs(w.enemies) do
                 if other.hp&gt;0 and A.patrols[other.spec.zone].optional then active+=1 end
             end
-            trigger=active&lt;A.optionalEncounterCap
+            trigger=active&lt;cap
         end
     end
     if e.crashed then
@@ -36723,6 +37031,7 @@ end
 function World:step(dt)
     self.time+=dt
     for _,s in pairs(self.players) do
+        if s.mode~="space" then s.pvpTarget=nil end
         if s.mode=="down" then
             s.rare,s.archiveScan=nil,nil
             if self.time&gt;=s.recover then self:dock(s) end
@@ -36782,11 +37091,16 @@ function World:step(dt)
                     self:note(s,"На месте  /  F взаимодействие")
                 end
             end
-            if s.mode=="space" then Combat.fire(self,s) end
+            -- Fire after every pilot has moved; eligibility is evaluated at
+            -- the same authoritative frame, including a target crossing a boundary.
         end
     end
+    for _,s in pairs(self.players) do
+        if s.mode=="space" then Combat.fire(self,s) end
+    end
     Combat.ordnance(self,dt)
-    for i,e in ipairs(self.enemies) do patrolSlot(self,i,e,dt) end
+    local counts,cap=encounterDemand(self)
+    for i,e in ipairs(self.enemies) do patrolSlot(self,i,e,dt,counts,cap) end
     if self.system.peaceful then Collisions.traffic(self) end
     Collisions.ships(self)
     for _,s in pairs(self.players) do
@@ -36816,7 +37130,9 @@ function World:contacts()
     end
     for id,s in pairs(self.players) do
         if s.mode=="space" or s.mode=="surface" then
-            table.insert(list,{id="p"..id,name=s.name,pos=s.pos,dir=s.dir,ship=s.p.ship,fit=A.loadout(s.p),mode=s.mode})
+            table.insert(list,{id="p"..id,name=s.name,pos=s.pos,dir=s.dir,ship=s.p.ship,fit=A.loadout(s.p),mode=s.mode,
+                pvp=s.mode=="space" and A.pvpSector(self.system,s.pos)~=nil,state="Игрок",
+                hp=s.hp,armor=s.armor,shield=s.shield})
         end
     end
     return list
@@ -36829,6 +37145,10 @@ function World:snapshot(s)
     if s.mode=="space" then
         snap.zone,snap.danger,snap.risk,snap.etaRisk=A.warning(s.p,s.pos,s.vel,os.time())
         snap.safe=A.protected(self.system,s.pos)
+        local pocket=A.pvpSector(self.system,s.pos)
+        snap.pvp=pocket and pocket.name or nil
+        local other=s.pvpTarget
+        if Combat.pvpPair(self,s,other) and (other.pos-s.pos).Magnitude&lt;=A.pvpReach then snap.pvpTarget="p"..other.id end
         if self.bossOwner==s then
             local elite=self.enemies[A.bossChallenge.id]
             snap.elitePhase,snap.eliteTimer=Combat.elitePhase(elite,self.time)
@@ -36993,6 +37313,9 @@ function Collisions.ships(w)
         for j=i+1,#list do
             local b=list[j]
             if (a.mode or "space")== (b.mode or "space") and (a.cargo or a.hp&gt;0) and (b.cargo or b.hp&gt;0) then
+                -- Player contact outside PvP must never grief cooperative
+                -- launch, landing or protected traffic. Ghost only this pair.
+                if a.p and b.p then continue end
                 pair(w,a,b)
             end
         end

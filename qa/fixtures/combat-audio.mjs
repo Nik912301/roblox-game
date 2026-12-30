@@ -1,0 +1,71 @@
+import {createRequire} from 'node:module';import {pathToFileURL} from 'node:url';import {readFileSync} from 'node:fs';
+const require=createRequire(import.meta.url);const {LuauState}=await import(pathToFileURL(require.resolve('luau-web')));const read=p=>readFileSync(new URL(p,import.meta.url),'utf8').replace(/\r\n/g,'\n');const source=read('../../src/Client/Fx.lua');const pilot=read('../../src/Client/Pilot.client.lua');const ids=JSON.parse(read('../../assets/audio/ids.json'));const config='local ids={'+Object.entries(ids).map(([k,v])=>k+'="'+v+'"').join(',')+'} -- CONFIG_IDS';
+const shim=String.raw`
+local t=0;local log={};local queue={};local audio={};local debris={AddItem=function()end};local game={GetService=function(_,k) return k=="SoundService" and audio or debris end}
+local function vec(x,y,z) return setmetatable({x=x,y=y,z=z},{__sub=function(a,b)return vec(a.x-b.x,a.y-b.y,a.z-b.z)end,__index=function(a,k) if k=="Magnitude" then return math.sqrt(a.x*a.x+a.y*a.y+a.z*a.z) end end})end
+local Instance={new=function(class)
+ local o={ClassName=class,IsPlaying=false,IsLoaded=true}
+ function o:Play() self.IsPlaying=true; table.insert(log,{name=self.Name,id=self.SoundId,vol=self.Volume,pitch=self.PlaybackSpeed,t=t}) end
+ function o:Stop()self.IsPlaying=false end
+ return o
+end}
+local task={delay=function(d,fn)table.insert(queue,{time=t+d,fn=fn})end}
+local os={clock=function()return t end}
+local function advance(now) t=now;local i=1;while i<=#queue do if queue[i].time<=t then local v=table.remove(queue,i);v.fn() else i+=1 end end end
+local Fx=(function()
+`;
+const tests=String.raw`
+end)()
+local function snapshot(mode,sys,ship,fit,hp,armor,shield,safe,rocket)
+ return {mode=mode,p={system=sys,ship=ship},fit=fit,hp=hp,armor=armor,shield=shield,safe=safe,rocketAlert=rocket,pos=vec(0,0,0)}
+end
+local function contact(dist,id,extra)
+ local e={id=id or 1,hull=2,hp=50,pos=vec(dist,0,0),state="Погоня"};for k,v in pairs(extra or {}) do e[k]=v end;return e
+end
+local function state(t,s,list,effects)advance(t);Fx.state(s,list or {},effects or {})end
+local function cnt(name) local count=0;for _,p in ipairs(log) do if p.name=="Perigee_"..name then count+=1 end end;return count end
+local function expect(name,n)assert(cnt(name)==n,name.." expected "..n.." got "..cnt(name))end
+local function space(hp,armor,shield,safe,rocket,fit,ship,sys)return snapshot("space",sys or "nacre",ship or 1,fit or 0,hp,armor,shield,safe,rocket)end
+-- First snapshot / mode entry / healing, fit changes, system changes: no false hit.
+state(0,space(78,0,28),{});expect("ShieldHit",0);expect("HullHit",0)
+state(.1,space(78,0,23),{});expect("ShieldHit",1)
+state(.2,space(78,0,21),{});expect("ShieldHit",1)
+state(.9,space(78,0,15),{});expect("ShieldHit",2)
+state(1.7,space(75,0,0),{});expect("HullHit",1)
+state(1.8,space(73,0,0),{});expect("HullHit",1)
+state(2.5,space(78,0,28),{});expect("HullHit",1)
+state(3.3,space(68,0,15,false,nil,100),{});expect("HullHit",1)
+state(4.1,space(60,0,12,false,nil,100,2,"thalas"),{});expect("HullHit",1)
+state(5,snapshot("surface","thalas",2,100,40,0,5),{});expect("HullHit",1)
+state(5.8,snapshot("surface","thalas",2,100,36,0,5),{});expect("HullHit",2)
+state(6.6,snapshot("down","thalas",2,100,0,0,0),{});expect("HullHit",3)
+state(7.4,snapshot("dock","thalas",2,100,40,0,5),{});expect("HullHit",3)
+-- Friends, remote contacts, dead enemies, safe routes and retreating ships do not announce.
+state(8.2,space(40,0,5,false,nil,100,2,"thalas"),{contact(400,1,{ship=2}),contact(400,"cargo1",{courier=true}),contact(2000,2),contact(200,3,{hp=0}),contact(300,4,{state="Отход"})});expect("Radio",0)
+state(9,space(40,0,5,true,nil,100,2,"thalas"),{contact(700)});expect("Radio",0)
+state(10,space(40,0,5,false,nil,100,2,"thalas"),{contact(1100)});expect("Radio",1)
+advance(10.21);expect("RadioTail",1)
+for i=1,5 do state(10.3+i*.3,space(40,0,5,false,nil,100,2,"thalas"),{contact(1000+i*20,1),contact(900,2)}) end
+expect("Radio",1)
+-- Shot ended near player, source matches live hostile; wrong endpoints/origins ignored.
+state(13.1,space(40,0,5,false,nil,100,2,"thalas"),{contact(650)},{{"enemy",vec(650,0,0),vec(200,0,0)},{"enemy",vec(2400,0,0),vec(5,0,0)}});expect("Radio",1)
+state(13.5,space(40,0,5,false,nil,100,2,"thalas"),{contact(650)},{{"enemy",vec(655,0,0),vec(20,0,0)}});expect("Radio",2)
+advance(13.71);expect("RadioTail",2)
+state(14,space(40,0,5,false,nil,100,2,"thalas"),{contact(630)},{{"enemy",vec(630,0,0),vec(0,0,0)}});expect("Radio",2)
+state(16.8,space(40,0,5,false,2,100,2,"thalas"),{contact(600)});expect("Radio",3)
+advance(17.01);expect("RadioTail",3)
+state(17.1,space(40,0,5,false,1,100,2,"thalas"),{contact(600)});expect("Radio",3)
+-- Clear outside hysteresis for 3s then enter again; cancel delayed tail on dock.
+state(18,space(40,0,5,false,nil,100,2,"thalas"),{contact(1600)})
+state(21.3,space(40,0,5,false,nil,100,2,"thalas"),{})
+state(22.1,space(40,0,5,false,nil,100,2,"thalas"),{contact(1000)});expect("Radio",4)
+state(22.2,snapshot("dock","thalas",2,100,40,0,5),{});advance(22.4);expect("RadioTail",3)
+for _,row in ipairs(log) do if row.name=="Perigee_ShieldHit" or row.name=="Perigee_HullHit" or row.name=="Perigee_Radio" or row.name=="Perigee_RadioTail" then assert(row.vol<=.48 and row.vol>0 and string.find(row.id,"rbxassetid://",1,true)) end end
+return "PASS snapshot damage / shields / armor / down, friends/far/dead/retreat/safe filtered, 4 radio and 3 tail events, incoming shot and rocket alert dedup, no tail after dock; authorized existing IDs and bounded gain."
+`;
+const fallbackTests=String.raw`
+end)()
+local e={id=1,hull=2,hp=50,pos=vec(500,0,0),state="Погоня"};local s={p={system="nacre",ship=1},fit=0,mode="space",pos=vec(0,0,0),hp=78,armor=0,shield=28,safe=false}
+Fx.state(s,{e});advance(.21);s.shield=20;advance(1);Fx.state(s,{e});s.hp=60;advance(2);Fx.state(s,{e});assert(#log==4,"fallback count");for _,row in ipairs(log) do assert(string.find(row.id,"rbxasset://sounds/",1,true) and row.vol<=.30 and row.vol>0) end;return "PASS no configured upload: existing built-in fallback radio, tail, shield and hull cues at bounded gain."
+`;
+const vm=await LuauState.createAsync();vm.loadstring(source,'Fx.lua',true);vm.loadstring(pilot,'Pilot.client.lua',true);const result=(await vm.loadstring(shim+source.replace('local ids={} -- CONFIG_IDS',config)+tests,'combat-audio-events',true)()).join('\n');console.log(result);const fallback=(await vm.loadstring(shim+source+fallbackTests,'combat-audio-fallback',true)()).join('\n');console.log(fallback);vm.destroy();

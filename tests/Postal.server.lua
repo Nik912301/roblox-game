@@ -95,7 +95,7 @@ w:step(1/30)
 assert(s.mode=="down" and s.hp==0,"planet impact")
 local balance=saved.credits
 for _=1,122 do w:step(1/30) end
-assert(s.mode=="dock" and s.hp==s.stats.hp and s.shield==s.stats.shield and s.armor==s.stats.armor)
+assert(s.mode=="dock" and s.hp==math.ceil(s.stats.hp*.25) and s.shield==s.stats.shield and s.armor==0)
 assert(A.cargo(saved)==12 and saved.ore==9 and saved.cells==1 and saved.credits==balance and A.reserved(saved)==2)
 w:command(s,"postal",30) w:command(s,"postal",30)
 assert(saved.credits==balance+90 and A.cargo(saved)==10 and saved.cells==1)

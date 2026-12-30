@@ -184,12 +184,49 @@ local function run()
     enter("thalas") port("mail") port("mail")
     enter("rune") port("mail")
     assert(p.credits==cash+45 and not p.mail)
-    local ship={p=p,stats={hp=150,armor=80},hp=50,armor=30,mode="space"}
-    assert(p.ship==1 and Profile.repair(ship)==0,"free starter repairs")
-    p.ship=2
-    for _,pair in ipairs({{0,0},{40,10},{200,43}}) do
-        p.credits=pair[1]
-        assert(Profile.repair(ship)==pair[2])
+    do
+        local W=require(game.ReplicatedStorage.Perigee.World)
+        local q=Profile.new()
+        local w=W.new(q.system)
+        local s=w:add(901,"Repair",q,"session")
+        assert(s.hp==78 and s.armor==0)
+        w:command(s,"launch")
+        s.hp=12
+        w:command(s,"repair",66)
+        assert(s.hp==12 and q.credits==100,"reject undocked repairs")
+        w:dock(s)
+        assert(s.hp==20 and s.shield==28 and s.energy==100 and q.credits==100)
+        w:command(s,"launch") w:dock(s)
+        assert(s.hp==20 and q.credits==100,"repeated dock cannot heal above the floor")
+        w:command(s,"repair",1)
+        assert(s.hp==20 and q.credits==100,"reject stale price")
+        w:command(s,"repair",58)
+        assert(s.hp==78 and q.credits==42,"full repair")
+        w:command(s,"repair",58)
+        assert(s.hp==78 and q.credits==42,"duplicate cannot charge")
+        q.owned["4"]=true
+        w:command(s,"ship",4)
+        w:command(s,"launch")
+        s.hp=100 s.armor=11 s.shield=0 s.energy=5
+        w:dock(s)
+        assert(s.hp==100 and s.armor==11 and s.shield==s.stats.shield and s.energy==100 and q.credits==42)
+        q.credits=10
+        w:command(s,"repair",10)
+        assert(s.hp==110 and s.armor==11 and q.credits==0,"partial hull repair")
+        w:command(s,"repair",10)
+        assert(s.hp==110 and s.armor==11 and q.credits==0)
+        w:command(s,"ship",1) w:command(s,"ship",4)
+        assert(s.hp==110 and s.armor==11,"swapping hulls cannot repair damage")
+        local saved=Profile.read(q)
+        local restored=W.new(saved.system):add(902,"Reload",saved,"session")
+        assert(restored.hp==110 and restored.armor==11,"damage persists through profile")
+        s.hp=s.stats.hp-.5 s.armor=s.stats.armor-1.5 q.credits=3
+        w:command(s,"repair",3)
+        assert(s.hp==s.stats.hp and s.armor==s.stats.armor and q.credits==0,"round and clamp fractional HP")
+        w:command(s,"launch")
+        s.hp,s.armor=0,0 s.mode="down"
+        w:dock(s)
+        assert(s.hp==math.ceil(s.stats.hp*.25) and s.armor==0 and q.credits==0,"emergency recovery only")
     end
     print("[Economy] PASS provenance, mail, repairs")
     p=Profile.new()

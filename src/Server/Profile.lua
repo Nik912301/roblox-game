@@ -7,6 +7,7 @@ function Profile.new()
         ship=1,owned={["1"]=true},credits=100,ore=0,cells=0,silk=0,system=A.active,beacons=0,sail=false,level={gun=0,shield=0,speed=0,hp=0,hold=0},
         rep={["Дозор"]=0,["Спектр"]=0,["Артель"]=0,["Пепел"]=0},seen={},completed={},kills=0,relic=false,job=1,progress=0}
     p.visits={}
+    p.wear={}
     p.bounties={}
     p.special={}
     p.survey={window=0,paid=0,found={},samples=0,pass=0}
@@ -60,6 +61,18 @@ function Profile.read(data)
         if data.owned[tostring(i)]==true then p.owned[tostring(i)]=true end
     end
     if p.owned[tostring(data.ship)] then p.ship=tonumber(data.ship) end
+    -- Optional in old profiles. Store missing HP separately for each owned ship.
+    if type(data.wear)=="table" then
+        for key in pairs(p.owned) do
+            local row=data.wear[key]
+            if type(row)=="table" then
+                local function deficit(v)
+                    return type(v)=="number" and v==v and math.clamp(v,0,10000) or 0
+                end
+                p.wear[key]={hp=deficit(row.hp),armor=deficit(row.armor)}
+            end
+        end
+    end
     for k in pairs(p.level) do p.level[k]=uint(data.level[k],4) end
     for k in pairs(p.rep) do p.rep[k]=math.clamp(tonumber(data.rep[k]) or 0,-100,100) end
     for _,system in pairs(A.systems) do
@@ -186,12 +199,25 @@ function Profile.loadCargo(p,k,n,cost)
     end
 end
 
-function Profile.repair(s)
-    if s.mode=="down" or s.mode=="dock" or s.p.ship==1 then return 0 end
-    local bill=math.ceil(.35*(s.stats.hp-s.hp)+.15*(s.stats.armor-s.armor))
-    local paid=math.clamp(bill,0,math.min(60,math.max(0,s.p.credits-30)))
-    s.p.credits-=paid
-    return paid
+function Profile.remember(s)
+    if not s.hull or not s.stats then return end
+    s.p.wear=s.p.wear or {}
+    s.p.wear[tostring(s.hull)]={hp=math.max(0,s.stats.hp-s.hp),
+        armor=math.max(0,s.stats.armor-s.armor)}
+end
+
+function Profile.repair(s,quoted)
+    if s.mode~="dock" then return end
+    local q=A.repairQuote(s.stats,s.hp,s.armor,s.p.credits)
+    if q.total==0 then return "Корабль уже исправен" end
+    if q.paid==0 then return "Не хватает кредитов на ремонт" end
+    -- Reject stale or fabricated quotes. A second click cannot repeat a charge.
+    if quoted~=q.paid then return "Цена ремонта изменилась. Проверьте стоимость." end
+    s.p.credits-=q.paid
+    s.hp=math.min(s.stats.hp,s.hp+q.restoreHull)
+    s.armor=math.min(s.stats.armor,s.armor+q.restoreArmor)
+    Profile.remember(s)
+    return (q.paid<q.total and "Частичный ремонт" or "Ремонт завершён").."  −"..q.paid.." кр."
 end
 
 -- The scan timer lives on the server pilot. Only a completed scan can

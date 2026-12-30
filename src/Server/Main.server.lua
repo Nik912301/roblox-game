@@ -5,6 +5,7 @@ local root=game.ReplicatedStorage.Perigee
 local remote=root.Link
 local World=require(script.Parent.World)
 local Storage=require(script.Parent.Storage)
+local Profile=require(script.Parent.Profile)
 local worlds=World.network()
 local clockWorld=worlds[require(root.Atlas).active]
 local pending,clients={},{}
@@ -33,6 +34,7 @@ local function leave(player)
     clients[player]=nil
     c.pilot.world.players[player.UserId]=nil
     saves+=1
+    Profile.remember(c.pilot)
     if not Storage.save(player,c.pilot.p,true) then warn("[Perigee] Final save failed") end
     saves-=1
 end
@@ -75,6 +77,7 @@ Run.Heartbeat:Connect(function(dt)
         saveAt=clockWorld.time+55
         for player,c in pairs(clients) do
             task.spawn(function()
+                Profile.remember(c.pilot)
                 if not Storage.save(player,c.pilot.p,false) and clients[player] then
                     warn("[Perigee] Autosave failed")
                     c.pilot.world:note(c.pilot,"Сбой автосохранения  /  повтор через минуту")

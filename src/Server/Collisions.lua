@@ -98,6 +98,9 @@ function Collisions.ships(w)
         for j=i+1,#list do
             local b=list[j]
             if (a.mode or "space")== (b.mode or "space") and (a.cargo or a.hp>0) and (b.cargo or b.hp>0) then
+                -- Player contact outside PvP must never grief cooperative
+                -- launch, landing or protected traffic. Ghost only this pair.
+                if a.p and b.p then continue end
                 pair(w,a,b)
             end
         end

@@ -58,7 +58,7 @@ local function run()
     step(118)
     assert(s.mode=="down")
     step(5)
-    assert(s.mode=="dock" and s.hp==s.stats.hp and s.shield==s.stats.shield and not s.nav and not s.recover)
+    assert(s.mode=="dock" and s.hp==math.ceil(s.stats.hp*.25) and s.shield==s.stats.shield and not s.nav and not s.recover)
     assert(p.ore==4 and p.cells==4 and p.silk==4 and p.completed.ore,"recovery")
     print("[FlightQA] PASS controls, hull, gate, rock, planet, recovery")
     local e=w.enemies[1]
@@ -75,8 +75,9 @@ local function run()
     w:command(other,"launch")
     other.pos,other.vel=V(20,800,400),V(-510,0,0)
     s.pos,s.vel=V(-20,800,400),V(510,0,0)
+    local hpA,hpB,armorA,armorB,shieldA,shieldB=s.hp,other.hp,s.armor,other.armor,s.shield,other.shield
     step()
-    assert(s.mode=="down" and other.mode=="down","crossing hulls")
+    assert(s.mode=="space" and other.mode=="space" and s.hp==hpA and other.hp==hpB and s.armor==armorA and other.armor==armorB and s.shield>=shieldA and other.shield>=shieldB,"cooperative crossing hulls must not cause damage")
     local t=World.new("thalas")
     local a=t:add(41,"test",Profile.new(),"test")
     a.p.system="thalas"
@@ -118,7 +119,7 @@ local function run()
                 net:step(1/30)
                 if not pilot.nav then break end
             end
-            assert(pilot.mode=="dock" and pilot.hp==pilot.stats.hp,"return "..site.id)
+            assert(pilot.mode=="dock" and pilot.hp>=math.ceil(pilot.stats.hp*.25),"return "..site.id)
         end
     end
     print("[FlightQA] PASS all port departures and returns")

@@ -86,6 +86,7 @@ Input.InputBegan:Connect(function(input,used)
     elseif k==key.V and snap.mode=="space" then send("power")
     elseif k==key.H then release() send("home")
     elseif k==key.F then send("use")
+    elseif k==key.P and snap.pvp then send("pvp")
     elseif k==key.Tab or k==key.Z then send("target")
     elseif k==key.T then send("track")
     elseif k==key.R and (snap.ammo or 0)>0 then send("rocket")
@@ -227,7 +228,7 @@ end
 local function apply(state,list,effects)
     snap,contacts=state,list
     receivedAt=os.clock()
-    Fx.state(state,list)
+    Fx.state(state,list,effects)
     local stamp=snap.fit or 0
     if shipId~=snap.p.ship or levelKey~=stamp then
         levelKey=stamp

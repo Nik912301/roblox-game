@@ -1,5 +1,6 @@
 local A=require(game.ReplicatedStorage.Perigee.Atlas)
 local Obstacles=require(script.Parent.Obstacles)
+local Profile=require(script.Parent.Profile)
 local Flight={}
 local V=Vector3.new
 local zero=Vector3.zero
@@ -16,14 +17,20 @@ end
 function Flight.reset(s)
     Flight.loss(s)
     s.lossApplied=nil
+    Profile.remember(s)
     local stats=A.stats(s.p)
     s.stats=stats
-    s.shield,s.hp,s.armor=stats.shield,stats.hp,stats.armor
+    local wear=(s.p.wear or {})[tostring(s.p.ship)] or {}
+    -- Only the shield, power and emergency hull floor are serviced for free.
+    s.shield=stats.shield
+    s.hp=math.clamp(stats.hp-(wear.hp or 0),math.ceil(stats.hp*.25),stats.hp)
+    s.armor=math.clamp(stats.armor-(wear.armor or 0),0,stats.armor)
     s.energy,s.ammo=100,stats.rockets
     s.pos,s.vel,s.dir=zero,zero,front
     s.mode,s.nav,s.target,s.track="dock",nil,nil,false
     s.scan,s.research=nil,nil
     if s.hull~=s.p.ship then s.hull,s.power,s.switchAt=s.p.ship,1,0 end
+    Profile.remember(s)
     s.input={}
     s.hit,s.fire,s.rocket,s.lock=-100,0,0,0
     s.bank,s.yawRate,s.pitchRate=0,0,0

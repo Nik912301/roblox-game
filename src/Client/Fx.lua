@@ -18,8 +18,27 @@ for k,file in pairs(built) do
     backup[k]=voice(k,"rbxasset://sounds/"..file,loops[k])
 end
 for k,id in pairs(ids) do custom[k]=voice(k,"rbxassetid://"..id,loops[k]) end
+-- Independent cockpit voices: an impact cannot interrupt a menu click or
+-- the existing positional Bump. Use the already-authorized UI/Bump IDs;
+-- only these names may play a built-in fallback if an upload is unavailable.
+local cockpitSources={Radio="UI",RadioTail="UI",ShieldHit="Bump",HullHit="Bump"}
+local cockpitEQ={Radio={-15,1,-9},RadioTail={-15,0,-10},ShieldHit={-12,0,2},HullHit={2,0,-8}}
+local function filter(sound,k)
+    local gains=cockpitEQ[k]
+    local eq=Instance.new("EqualizerSoundEffect")
+    eq.LowGain,eq.MidGain,eq.HighGain=gains[1],gains[2],gains[3]
+    eq.Parent=sound
+end
+for k,from in pairs(cockpitSources) do
+    backup[k]=voice(k,"rbxasset://sounds/"..built[from],false)
+    filter(backup[k],k)
+    if ids[from] then
+        custom[k]=voice(k,"rbxassetid://"..ids[from],false)
+        filter(custom[k],k)
+    end
+end
 local function ready(k) return custom[k] and custom[k].IsLoaded end
-local function cue(k,v,pitch,cd)
+local function cue(k,v,pitch,cd,fallbackScale)
     local t=os.clock()
     if t-(last[k] or -10)<cd then return end
     last[k]=t
@@ -27,9 +46,10 @@ local function cue(k,v,pitch,cd)
     local s=ok and custom[k] or backup[k]
     if not s then return end
     s:Stop()
-    s.Volume=ok and v or v*.32
+    s.Volume=ok and v or v*(fallbackScale or .32)
     s.PlaybackSpeed=pitch
     s:Play()
+    return true
 end
 function Fx.click() cue("UI",.35,1,.14) end
 function Fx.hit(d) cue("Bump",.34*math.clamp(1-d/900,0,1),.93,.35) end
@@ -61,15 +81,102 @@ local function blend(s,target,dt,tau)
     if target==0 and s.Volume<.001 and s.IsPlaying then s:Stop() end
 end
 local alarm,dockAt,boost,prevMode=0,-10,false,nil
-function Fx.state(s,list)
+local previousVitals
+local nearLatched,attackLatched,rocketLatched=false,false,false
+local nearAt,shotAt,lastRadio,lastDamage=-math.huge,-math.huge,-math.huge,-math.huge
+local radioEpoch=0
+local function hostile(e)
+    return type(e.id)=="number" and type(e.hull)=="number" and type(e.hp)=="number" and e.hp>0 and not e.ship and not e.courier and e.pos~=nil
+end
+local function radio(attack,t)
+    if t-lastRadio<(attack and 2.5 or 5) then return end
+    lastRadio=t
+    local epoch=radioEpoch
+    -- Deliberate two-beep radio rhythm, not a loud siren. The second tone
+    -- is cancelled on a jump/dock so an old packet cannot sound in a new scene.
+    if cue("Radio",attack and .42 or .36,attack and 1.48 or 1.32,0,.62) then
+        task.delay(.20,function()
+            if radioEpoch==epoch and prevMode=="space" then
+                cue("RadioTail",attack and .32 or .25,attack and 1.12 or .88,0,.62)
+            end
+        end)
+    end
+end
+local function damageCue(s,t,system,ship)
+    local p=previousVitals
+    if p and p.system==system and p.ship==ship and p.fit==s.fit
+        and (p.mode=="space" or p.mode=="surface") and (s.mode==p.mode or s.mode=="down")
+        and type(s.hp)=="number" and type(s.armor)=="number" and type(s.shield)=="number" then
+        local hull=p.hp-s.hp>.05 or p.armor-s.armor>.05
+        local shield=p.shield-s.shield>.05
+        if (hull or shield) and t-lastDamage>=.72 then
+            lastDamage=t
+            if hull then cue("HullHit",.46,.86,0,.62)
+            else cue("ShieldHit",.43,1.48,0,.62) end
+        end
+    end
+    if type(s.hp)=="number" and type(s.armor)=="number" and type(s.shield)=="number" then
+        previousVitals={system=system,ship=ship,fit=s.fit,mode=s.mode,hp=s.hp,armor=s.armor,shield=s.shield}
+    else previousVitals=nil end
+end
+function Fx.state(s,list,effects)
+    local t=os.clock()
+    local system=s.p and s.p.system
+    local ship=s.p and s.p.ship
     if prevMode and s.mode=="dock" and prevMode~="dock" then
-        dockAt=os.clock()
+        dockAt=t
         cue("Dock",.38,1,2)
     end
-    prevMode=s.mode
-    for _,e in ipairs(list) do
-        if not e.ship and s.mode=="space" and (e.pos-s.pos).Magnitude<850 then alarm=os.clock()+4 break end
+    local changed=not previousVitals or previousVitals.system~=system or prevMode~=s.mode
+    if changed then
+        radioEpoch+=1
+        nearLatched,attackLatched,rocketLatched=false,false,false
+        nearAt,shotAt=-math.huge,-math.huge
     end
+    damageCue(s,t,system,ship)
+    prevMode=s.mode
+    -- Protected lanes never announce a nearby threat: NPCs cannot attack there.
+    if s.mode~="space" or s.safe==true then
+        if nearLatched or attackLatched or rocketLatched then radioEpoch+=1 end
+        nearLatched,attackLatched,rocketLatched=false,false,false
+        nearAt,shotAt=-math.huge,-math.huge
+        return
+    end
+    local close,within,nearby=false,false,{}
+    for _,e in ipairs(list or {}) do
+        if hostile(e) then
+            local dist=(e.pos-s.pos).Magnitude
+            if dist<850 then alarm=t+4 end
+            if dist<=1500 then
+                table.insert(nearby,e)
+                if e.state~="Отход" then
+                    within=true
+                    if dist<=1150 then close=true end
+                end
+            end
+        end
+    end
+    if within then nearAt=t elseif t-nearAt>=3 then nearLatched=false end
+    local entered=close and not nearLatched
+    if close then nearLatched=true end
+    -- Effects describe shot origin and endpoint, not target ID. Treat only
+    -- a verified enemy's shot ending within 65 m as incoming nearby fire.
+    local incoming=false
+    for _,event in ipairs(effects or {}) do
+        if event[1]=="enemy" and event[2] and event[3] and (event[3]-s.pos).Magnitude<=65 then
+            for _,e in ipairs(nearby) do
+                if (event[2]-e.pos).Magnitude<=180 then incoming=true break end
+            end
+        end
+        if incoming then break end
+    end
+    if incoming then shotAt=t elseif t-shotAt>=3 then attackLatched=false end
+    local attack=incoming and not attackLatched
+    if incoming then attackLatched=true end
+    local rocket=type(s.rocketAlert)=="number" and s.rocketAlert>0
+    attack=attack or (rocket and not rocketLatched)
+    rocketLatched=rocket
+    if attack then radio(true,t) elseif entered then radio(false,t) end
 end
 local started,gui,wash,lines,rings=-10,nil,nil,{},{}
 function Fx.jump()
