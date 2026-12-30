@@ -85,8 +85,22 @@ function M.ship(parent,id,enemy,levels,variant)
     for _,side in ipairs({-1,1}) do
         local function at(x,y,z) return C(side*x,y,z) end
         local a=side*(enemy and -.68 or .55)
-        hull(at(span*.68,-.07,1.4)*R(0,-a,side*.075),V(span, .61,3.35),cargo and rgb(97,100,95) or (heavy and rgb(63,77,93) or body),nil,(cargo or heavy) and Enum.Material.DiamondPlate or nil)
-        hull(at(span*.67,.255,1.52)*R(0,-a,side*.075),V(span-.2,.09,racer and .39 or .67),survey and rgb(161,208,220) or (heavy and rgb(142,167,182) or trim),survey and "wedge" or nil,survey and Enum.Material.Glass or nil)
+        local wingLength,wingWidth=span,3.35
+        local wingZ=1.4
+        if starter or racer then
+            -- Preserve the old lateral envelope: solve the rotated rectangle's
+            -- X projection, rather than enlarging the client hull around its hitbox.
+            local sweep=starter and .22 or .86
+            local width=starter and 4.25 or 1.65
+            local roll=.075
+            local oldHalf=(math.cos(.55)*math.cos(roll)*span+math.cos(.55)*math.sin(roll)*.61+math.sin(.55)*3.35)*.5
+            wingLength=(2*oldHalf-math.cos(sweep)*math.sin(roll)*.61-math.sin(sweep)*width)/(math.cos(sweep)*math.cos(roll))
+            wingWidth=width
+            wingZ=racer and 1.65 or 1.4
+            a=side*sweep
+        end
+        hull(at(span*.68,-.07,wingZ)*R(0,-a,side*.075),V(wingLength,.61,wingWidth),cargo and rgb(97,100,95) or (heavy and rgb(63,77,93) or body),nil,(cargo or heavy) and Enum.Material.DiamondPlate or nil)
+        hull(at(span*.67,.255,(starter or racer) and (wingZ+.12) or 1.52)*R(0,-a,side*.075),V(wingLength-.2,.09,racer and .39 or .67),survey and rgb(161,208,220) or (heavy and rgb(142,167,182) or trim),survey and "wedge" or nil,survey and Enum.Material.Glass or nil)
         hull(at(span*1.05,.26,enemy and -.9 or 3.2),V(.73,.91,4),steel,"wedge")
         hull(at(span*1.05,.14,enemy and -1 or 3.35),V(.35,.25,3.6),light,nil,neon)
         hull(at(2.35,.04,.55),V(1.48,1.85,9.3),steel)

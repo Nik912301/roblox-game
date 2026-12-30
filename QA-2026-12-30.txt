@@ -1,8 +1,8 @@
-Visual-only Scene.lua update. Four batches verified exact geometry, centers, flags, counts and RNG: surface 114+4 civil; gates 109+1 and 133+1; science95+5 and trade67+5; anomaly49; archive rim146+2, caldera265 including three mock beacons; ice16 and gas112 (52 RNG calls). Models, hulls, nine audio IDs and gameplay byte-identical to Design II; compile and control suite passed; prior full gameplay suites not rerun. Studio actual rendering/audio not tested.
+Visual-only changes to Basalt, Glacier and FrostFan (47 parts, outer AABB, refs, names, flags preserved) and Strizh/Shilo silhouettes (185 fixture configurations, 54 changed, 33 base parts each, same envelope and module/equipment attachment points). Offline contact sheets use actual source geometry and approximate shading, not screenshots. Unchanged other models, scene, audio IDs, gameplay. Compile and controls passed; no further repeated full suites. Studio rendering, FPS and actual audio playback not tested.
 PASS Luau compilation 38 files
 [Perigee] Client online
 [Perigee] Client mode	space	nacre
 [Perigee] Client mode	dock	nacre
 Controls PASS input, toggle, mouse axes, no lift, map, object, chat, menu, focus, dock, NPC fade and outline
 
-Release SHA-256 508e323e5b6ecb913976cdfd4185b85bf9ec41f24544621531cb91e29cca3f51
+Release SHA-256 cd510ff49dc8535270a778514da8b79f3204ca0da5f3f4549f28beef50c79ca2
