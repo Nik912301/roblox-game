@@ -30,7 +30,7 @@ local UDim2={
     fromOffset=function(x,y) return {0,x,0,y} end,
     fromScale=function(x,y) return {x,0,y,0} end,
 }
-local Enum={TextXAlignment={},Font={},ZIndexBehavior={},HorizontalAlignment={Left="Left",Right="Right"}}
+local Enum={TextXAlignment={},Font={},ZIndexBehavior={},HorizontalAlignment={Left="Left",Right="Right"},ScrollingDirection={XY="XY"}}
 local Instance={}
 local methods={}
 function methods:GetChildren() return table.clone(self.children) end
@@ -69,6 +69,7 @@ local Chapter=(function()
             game.ReplicatedStorage.Perigee.Chapter=Chapter
             local function require(x) return x or A end
 local script={Parent={WaitForChild=function() return {click=function() end} end}}
+--TREE_MODULES--
 local UI=(function()
 --UI--
 end)()
@@ -84,7 +85,8 @@ local X,Y,left,top,right,bottom
 local seen,pages,cases=0,0,0
 local function verify()
     local buttons={}
-    local function walk(t,x,y,w,h,scale)
+    local navs={}
+    local function walk(t,x,y,w,h,scale,viewport)
         if not t.Visible or t.class=="UIScale" or t.class=="UIStroke" then return end
         local parentScale=scale
         for _,child in ipairs(t.children) do
@@ -94,15 +96,38 @@ local function verify()
         local a,b=w*size[1]+size[2]*scale,h*size[3]+size[4]*scale
         x+=p[1]*w+p[2]*parentScale-t.AnchorPoint.X*a
         y+=p[3]*h+p[4]*parentScale-t.AnchorPoint.Y*b
+        if t.class=="ScrollingFrame" and t.ScrollingEnabled then
+            assert(x>=0 and x+a<=X+.05 and y>=57 and y+b<=Y+.05,"scroll viewport offscreen")
+            if right>left then assert(x>=right or x+a<=left or y>=bottom or y+b<=top,"scroll viewport overlaps chat") end
+            viewport={x=x,y=y,w=a,h=b,cw=t.CanvasSize[2]*scale,ch=t.CanvasSize[4]*scale}
+            assert(viewport.w>=22 and viewport.h>=22,"scroll viewport unusable")
+        end
         if t.class=="TextButton" then
-            assert(x>=0 and x+a<=X+.02 and y>=57 and y+b<=Y+.02,t.Text.." offscreen "..x.." "..y)
-            if right>left then
-                assert(x>=right or x+a<=left or y>=bottom or y+b<=top,string.format("%s overlap at %dx%d (%.1f,%.1f + %.1fx%.1f) chat %.1f..%.1f %.1f..%.1f page %d",t.Text,X,Y,x,y,a,b,left,right,top,bottom,pages))
+            if viewport then
+                -- A scrollable target is reachable anywhere in its canvas.
+                assert(x>=viewport.x-.05 and y>=viewport.y-.05 and x+a<=viewport.x+viewport.cw+.05 and y+b<=viewport.y+viewport.ch+.05,t.Text.." outside scroll canvas")
+                assert(math.min(a,viewport.w)>=10 and math.min(b,viewport.h)>=10,t.Text.." unreachable in viewport")
+            else
+                assert(x>=0 and x+a<=X+.02 and y>=57 and y+b<=Y+.02,t.Text.." offscreen "..x.." "..y)
+                if right>left then
+                    assert(x>=right or x+a<=left or y>=bottom or y+b<=top,string.format("%s overlap at %dx%d (%.1f,%.1f + %.1fx%.1f) chat %.1f..%.1f %.1f..%.1f page %d",t.Text,X,Y,x,y,a,b,left,right,top,bottom,pages))
+                end
+            end
+            -- New two-row navigation must have readable targets and no sibling collisions.
+            if t.Text=="Полёт" or t.Text=="Корабль" or t.Text=="Торговля" or t.Text=="Задания"
+                or t.Text=="База" or t.Text=="Модули" or t.Text=="Верфь" or t.Text=="Контракты" or t.Text=="Трюм" or t.Text=="Рынок" or t.Text=="Фракции" or t.Text=="Назад" or t.Text=="K  Палата 7" then
+                if s.mode=="dock" then
+                    assert(t.TextSize*scale>=10 and math.min(a,viewport and viewport.w or X)>=22 and math.min(b,viewport and viewport.h or Y)>=22,t.Text.." small menu target")
+                    for _,q in ipairs(navs) do
+                        if q.parent==t.Parent then assert(x+a<=q.x+.05 or q.x+q.w<=x+.05 or y+b<=q.y+.05 or q.y+q.h<=y+.05,t.Text.." overlaps "..q.text) end
+                    end
+                    table.insert(navs,{parent=t.Parent,x=x,y=y,w=a,h=b,text=t.Text})
+                end
             end
             buttons[t.Text]=t.Activated.fn
             seen+=1
         end
-        for _,v in ipairs(t.children) do walk(v,x,y,a,b,scale) end
+        for _,v in ipairs(t.children) do walk(v,x,y,a,b,scale,viewport) end
     end
     walk(root,0,0,X,Y,1)
     assert(next(buttons))
@@ -110,6 +135,18 @@ local function verify()
     return buttons
 end
 
+local function dockTab(name)
+    local group=({["База"]="Полёт",["Помощь пилоту"]="Полёт",["Модули"]="Корабль",["Верфь"]="Корабль",
+        ["Рынок"]="Торговля",["Трюм"]="Торговля",["Фракции"]="Задания",["Журнал"]="Задания",["K  Палата 7"]="Задания"})[name]
+    local buttons=verify()
+    if not buttons[name] and group then
+        local before,prior=issued,index
+        assert(buttons[group],group)()
+        assert(issued==before and index==prior,"group navigation sent command")
+        buttons=verify()
+    end
+    assert(buttons[name],name)()
+end
 for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{640,360},{390,844},{844,390},{1366,768}}) do
     X,Y=unpack(size)
     root.AbsoluteSize,root.AbsolutePosition=vec(X,Y),vec(0,0)
@@ -143,8 +180,20 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
         if not baseline then assert(window.HorizontalAlignment=="Right") end
         local buttons=verify()
         issued,index=nil,nil
-        assert(buttons["Помощь пилоту"])()
+        if cases==1 then
+            -- Real shared helper is required, not the generic Atlas fallback.
+            assert(game.ReplicatedStorage.Perigee.UpgradeTree and game.ReplicatedStorage.Perigee.SettlementRules)
+            buttons["Корабль"]() verify()["Развитие"]()
+            assert(verify()[A.ships[1].name.." • Готово"] and not issued,"upgrade tree missing in generic layout")
+            dockTab("База")
+        end
+        dockTab("Помощь пилоту")
         local help=verify()
+        assert(help["Назад"] and help["Полёт"] and help["Корабль"] and help["Торговля"] and help["Задания"])
+        assert(not help["Верфь"] and not help["Рынок"],"unrelated options clutter the group")
+        help["Назад"]() assert(verify()["База"] and not issued)
+        dockTab("Помощь пилоту")
+        help=verify()
         assert(help["К контрактам"] and help["К модулям"] and not issued,"opening help sent command")
         local function hasLesson(item,text)
             if not item.Visible then return false end
@@ -154,7 +203,7 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
         end
         if cases==1 then assert(hasLesson(root,"ПЕРВЫЕ ШАГИ  •  0/5"),"unearned lessons") end
         help["К модулям"]()
-        verify()["Помощь пилоту"]()
+        dockTab("Помощь пилоту")
         verify()["К контрактам"]()
         if (profile.system=="thalas" or profile.system=="rune") and X==640 and Y==360 and kind=="none" then
             local sys=A.systems[profile.system]
@@ -194,7 +243,7 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             local priorJade=profile.seen.jade
             profile.completed={} profile.sail=false profile.ending=nil profile.seen.jade=true
             s.seq+=1 UI.update(s)
-            assert(verify()["Реле Арки"])()
+            dockTab("Журнал")
             assert(not issued,"opening the relay journal starts flight")
             assert(verify()["Связь Арки ≤13.5 с  •  Начать"])()
             assert(issued=="speedRelay")
@@ -204,7 +253,7 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             profile.chapter2=table.clone(priorChapter) profile.chapter2.done={C10=true}
             profile.postal={step=0}
             s.seq+=1 UI.update(s)
-            assert(verify()["Реле Арки"])()
+            dockTab("Журнал")
             assert(verify()["Связь Арки ≤13.5 с  •  Начать"] and not issued)
             profile.completed[A.speedRelay.receipt]=true
             s.seq+=1 UI.update(s)
@@ -283,9 +332,9 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             issued,index=nil,nil
             s.mode="dock" profile.job=2
             s.seq+=1 UI.update(s)
-            verify()["Помощь пилоту"]()
+            dockTab("Помощь пилоту")
             assert(hasLesson(root,"«Сырьё» уже принято. Вылет, G → Россыпь, F до 6 т, H домой — награда."),"new starter was told to cancel ore")
-            verify()["База"]()
+            dockTab("База")
             s.mode="space"
             s.seq+=1 UI.update(s)
             UI.go()
@@ -294,11 +343,11 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             s.mode="dock" profile.job=1
             s.seq+=1 UI.update(s)
         end
-        verify()["База"]()
+        dockTab("База")
         assert(not issued,"help navigation sent command")
         buttons=verify()
         for _,tab in ipairs({"Модули","Верфь","Задания","Трюм","Рынок","Фракции","База"}) do
-            assert(buttons[tab],tab)()
+            dockTab(tab)
             buttons=verify()
         end
         if cases==1 or (X==640 and Y==360 and kind=="none") then
@@ -318,7 +367,7 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             local heavy=A.shipPreview(profile,5)
             assert(heavy.boss==A.bossEligible(q) and heavy.stats.armor==A.stats(q).armor)
             assert(profile.ship==4 and profile.cells==20 and profile.special["4"]==2 and profile.credits==6000)
-            assert(verify()["Верфь"])()
+            dockTab("Верфь")
             local priorGun,priorRelic=profile.level.gun,profile.relic
             profile.level.gun,profile.relic=3,nil
             s.seq+=1 UI.update(s)
@@ -383,7 +432,7 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             profile.special,profile.credits=priorSpecial,priorCredits
             profile.owned["4"],profile.owned["5"]=priorBarge,priorHeavy
             s.seq+=1 UI.update(s)
-            verify()["База"]()
+            dockTab("База")
             assert(not UI.shipyardPreview(),"preview outside shipyard")
             buttons=verify()
         end
@@ -393,7 +442,7 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             profile.ship=3 profile.owned["3"]=true profile.special={["3"]=true}
             profile.credits=5000
             s.seq+=1 UI.update(s)
-            verify()["Модули"]()
+            dockTab("Модули")
             local lockedModule=assert(verify()["Закрыт"])
             issued,index=nil,nil
             lockedModule()
@@ -412,11 +461,11 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             profile.credits=priorCredits profile.rep["Спектр"]=0
             profile.completed["faction:spectrumAtlas"]=nil
             s.seq+=1 UI.update(s)
-            verify()["База"]()
+            dockTab("База")
             buttons=verify()
         end
         -- Faction board: client displays locks and only sends a claim if ready at the right port.
-        buttons["Фракции"]()
+        dockTab("Фракции")
         local locked=verify()
         assert(locked["Закрыто"])
         issued,index=nil,nil
@@ -517,10 +566,10 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             for _,row in ipairs(A.fieldRoute) do profile.completed[A.fieldKey(row)]=nil end
             for _,row in ipairs(A.archiveTrail) do profile.completed[A.archiveKey(row)]=nil end
             s.seq+=1 UI.update(s)
-            verify()["База"]()
+            dockTab("База")
             buttons=verify()
         end
-        buttons["Рынок"]()
+        dockTab("Рынок")
         if cases==1 then
             -- Re-price on the server snapshot boundary, without a new action/seq.
             local priorNow,priorRep=s.now,profile.rep["Артель"]
@@ -529,13 +578,13 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             local now=s.now
             local price=A.prices(profile,"cells",nil,now)
             local quote=A.marketQuote(profile,2,now)
-            assert(verify()["+1   "..price])()
+            assert(verify()["Купить 1 • "..price])()
             assert(issued=="buy" and index==quote,"UI displayed quote mismatch")
             issued,index=nil,nil
             s.now=now+1 UI.update(s)
             local nextPrice=A.prices(profile,"cells",nil,s.now)
             local nextQuote=A.marketQuote(profile,2,s.now)
-            assert(nextQuote~=quote and verify()["+1   "..nextPrice])()
+            assert(nextQuote~=quote and verify()["Купить 1 • "..nextPrice])()
             assert(issued=="buy" and index==nextQuote,"UI stale market after phase boundary")
             issued,index=nil,nil
             -- Exactly the same quote and tariff appear on the existing
@@ -547,13 +596,13 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             local retail=A.prices(profile,"cells",nil,s.now)
             assert(discount>0 and count>=A.freightThreshold and unit<retail)
             local discountedQuote=A.marketQuote(profile,2,s.now)
-            assert(verify()["+1   "..retail] and verify()["Все "..unit])()
+            assert(verify()["Купить 1 • "..retail] and verify()["Всё • "..unit])()
             assert(issued=="fill" and index==discountedQuote)
             issued,index=nil,nil
             profile.credits=unit*(A.freightThreshold-1)
             s.seq+=1 UI.update(s)
             assert(A.marketQuote(profile,2,s.now)~=discountedQuote)
-            assert(verify()["Все "..retail])()
+            assert(verify()["Всё • "..retail])()
             assert(issued=="fill" and index==A.marketQuote(profile,2,s.now))
             issued,index=nil,nil
             -- Whole sale displays the real grouped total and the explicit
@@ -589,7 +638,7 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
                 profile.sail=true profile.seen.echo=true
                 s.seq+=1 UI.update(s)
                 local archive=verify()
-                archive["K  Палата 7"]()
+                dockTab("K  Палата 7")
                 local ward=verify()
                 if profile.system=="rune" then
                     ward["Сверить список"]()
@@ -635,7 +684,7 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
                 -- Optional tracker is local, independent, and preserves every old HUD row.
                 issued,index=nil,nil
                 assert(verify()["Журнал"])()
-                assert(verify()["Помощь пилоту"])()
+                dockTab("Помощь пилоту")
                 assert(hasLesson(root,"✓  Первый вылет") and not issued)
                 if cases==1 then
                     assert(not hasLesson(root,"✓  Выбор объекта и курс"),"map browsing counted as course")
@@ -1114,15 +1163,15 @@ if profile.system=="nacre" then
         issued=nil
         s.seq+=1 UI.update(s) UI.render(camera,{}) UI.update(s)
         assert(has("Первый полёт: Enter — вылет") and not issued)
-        verify()["Помощь пилоту"]()
+        dockTab("Помощь пилоту")
         verify()["Скрыть подсказку"]()
         verify()["К контрактам"]()
-        verify()["База"]()
+        dockTab("База")
         assert(not has("Первый полёт: Enter — вылет") and not issued)
-        verify()["Помощь пилоту"]()
+        dockTab("Помощь пилоту")
         verify()["Вернуть подсказку"]()
         verify()["К контрактам"]()
-        verify()["База"]()
+        dockTab("База")
         assert(has("Первый полёт: Enter — вылет") and not issued)
         s.mode="space" s.seq+=1 UI.update(s) UI.update(s)
         assert(has("Первый полёт: G — курс к Россыпи") and not issued)

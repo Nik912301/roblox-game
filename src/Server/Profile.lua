@@ -23,7 +23,7 @@ function Profile.raidAccess(p)
     return A.raid and A.raid.enabled and p.system==A.raid.system and A.raidAccess(p)
 end
 function Profile.raidCanCredit(p,receipt)
-    if not Profile.raidAccess(p) or not Profile.raidReceipt(receipt) or p.completed[receipt] then return false end
+    if p.version==3 or not Profile.raidAccess(p) or not Profile.raidReceipt(receipt) or p.completed[receipt] then return false end
     local Rules=require(game.ReplicatedStorage.Perigee.PilotRaidRules)
     return Profile.raidCount(p)<Rules.containerCount and type(p.credits)=="number" and p.credits>=0 and p.credits%1==0 and p.credits<=1e9-Rules.containerPrice
 end
@@ -32,6 +32,45 @@ function Profile.raidCredit(p,receipt)
     local Rules=require(game.ReplicatedStorage.Perigee.PilotRaidRules)
     p.credits+=Rules.containerPrice; p.completed[receipt]=true
     return true
+end
+local function repeatRules() return require(game.ReplicatedStorage.Perigee.RaidRepeatPolicy) end
+function Profile.raidRepeatSnapshot(p,now)
+    local R=repeatRules()
+    if p.raidLedger then return R.snapshot(R.prune(p.raidLedger,now) or p.raidLedger,now) end
+    local ledger=R.migrate(p.completed,now)
+    return ledger and R.snapshot(ledger,now)
+end
+function Profile.raidRepeatStatus(p,receipt)
+    return p.raidLedger and repeatRules().status(p.raidLedger,receipt) or nil
+end
+-- Invoked only inside a newly acquired profile lease; old writer is fenced.
+function Profile.raidAcquireLease(p,now)
+    if not (A.raid and A.raid.repeatable) then return end
+    local R=repeatRules()
+    if p.raidLedger then
+        local next=R.orphans(p.raidLedger,now)
+        if next then p.raidLedger=next end
+    elseif Profile.raidCount(p)>0 then
+        local ledger=assert(R.migrate(p.completed,now))
+        p.raidLedger=ledger;p.version=3
+    end
+end
+function Profile.raidRepeatTransition(p,op,receipt,now)
+    if not (A.raid and A.raid.repeatable) or (op~="release" and not Profile.raidAccess(p)) then return nil,"unavailable" end
+    local R=repeatRules()
+    local ledger=p.raidLedger or R.migrate(p.completed,now)
+    if not ledger then return nil,"invalid_ledger" end
+    local status=R.status(ledger,receipt)
+    if op=="reserve" and status=="reserved" or op=="sell" and status=="paid" or op=="release" and status=="released" then return true,"already" end
+    local next,reason,amount
+    if op=="reserve" then next,reason=R.reserve(ledger,receipt,now)
+    elseif op=="sell" then next,reason,amount=R.sell(ledger,receipt,now)
+    elseif op=="release" then next,reason=R.release(ledger,receipt,now)
+    else return nil,"invalid_operation" end
+    if not next then return nil,reason end
+    if amount and (type(p.credits)~="number" or p.credits<0 or p.credits%1~=0 or p.credits>1e9-amount) then return nil,"credit_limit" end
+    p.raidLedger=next;p.version=3;p.credits+=amount or 0
+    return true,reason
 end
 local stationMarket={buy=true,fill=true,sellGoods=true,sell=true,mail=true,job=true,cancel=true,faction=true,record=true,report=true,ship=true,upgrade=true,special=true,specialRare=true}
 
@@ -56,7 +95,7 @@ end
 function Profile.read(data)
     local p=Profile.new()
     if data==nil then return p end
-    assert(type(data)=="table" and (data.version==1 or data.version==2),"Unknown profile")
+    assert(type(data)=="table" and (data.version==1 or data.version==2 or data.version==3),"Unknown profile")
     p.rev=uint(data.rev,1e12)
     for id,spec in pairs(A.special) do
         local k=tostring(id)
@@ -127,6 +166,12 @@ function Profile.read(data)
         p.seen.lab,p.seen.jade,p.seen.echo,p.beacons=true,true,true,#A.beacons
         if data.system~=stationSystem and data.system~=raidSystem and A.systems[data.system] then p.system=data.system end
     end
+    if data.version==3 then
+        assert(repeatRules().valid(data.raidLedger),"Invalid repeat raid ledger")
+        local first=data.raidLedger.firstReceipt
+        assert(not Profile.raidReceipt(first) or type(data.completed)=="table" and data.completed[first]==true,"Missing legacy paid receipt")
+        p.version=3;p.raidLedger=data.raidLedger
+    else assert(data.raidLedger==nil,"Unmigrated repeat raid ledger") end
     Chapter.restore(p,data.chapter2)
     Chapter.restorePost(p,data.postal)
     if stationSystem and data.system==stationSystem and A.systems[stationSystem] and A.settlementAccess(p) and stationRules().eligible(p) then p.system=stationSystem end
@@ -154,7 +199,7 @@ function Profile.read(data)
             end
         end
     end
-    p.job=data.version==2 and (A.jobIndex[data.jobId] or 0) or uint(data.job,#A.jobs)
+    p.job=data.version>=2 and (A.jobIndex[data.jobId] or 0) or uint(data.job,#A.jobs)
     if type(data.completed)=="table" then
         local raidCount=0
         for key,value in pairs(data.completed) do

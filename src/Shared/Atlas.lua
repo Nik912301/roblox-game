@@ -144,7 +144,7 @@ end
 -- lives here. Both flags must remain off until the server/UI/scene contracts
 -- and two-client containment tests have been integrated.
 local raid={
-    enabled=true,id="cinderReach",system="cinderReach",galaxy="ashFrontier",returnGate="gate",
+    enabled=true,id="cinderReach",repeatable=true,system="cinderReach",galaxy="ashFrontier",returnGate="gate",
     entry={id="raidGate",index=10,name="Угольный шлюз",tag="Окраина",pos=V(-12600,0,-6100),radius=240,stop=140,to="cinderReach",raid=true,
         desc="Пепельная окраина  •  после поручения C10"},
     safe={portRadius=1800,gateRadius=1500,corridorRadius=800},

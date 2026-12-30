@@ -1,5 +1,7 @@
 local A=require(game.ReplicatedStorage.Perigee.Atlas)
 local Chapter=require(game.ReplicatedStorage.Perigee.Chapter)
+local UpgradeTree=require(game.ReplicatedStorage.Perigee.UpgradeTree)
+local SettlementRules=require(game.ReplicatedStorage.Perigee.SettlementRules)
 local Players=game:GetService("Players")
 local textChat=game:GetService("TextChatService")
 local guiService=game:GetService("GuiService")
@@ -93,14 +95,53 @@ end
 local function inRaid(s)
     return raidEnabled(s) and s.p.system==A.raid.system and s.raid~=nil
 end
+-- V2 changes admission allowance, not the cargo banking deadline.
+local function repeatRaid(s)
+    if not raidEnabled(s) then return false end
+    if s.raid then return s.raid.repeatable==true end
+    return s.raidRepeatable==true or A.raid.repeatable==true
+end
+local function raidFrozen(q)
+    return q.clockBlocked==true or q.status=="frozen" or q.pendingReason=="frozen"
+end
+local function raidCanSell(q)
+    if q.pending or raidFrozen(q) or not (q.held and q.held[1]) then return false end
+    if q.repeatable==true then return q.canSell==true end
+    return q.sold<q.cap
+end
+local function raidWait(q)
+    if q.clockBlocked then return "Сохранение недоступно: сверка времени" end
+    if raidFrozen(q) then return "Груз заблокирован: сверка сохранения" end
+    if q.pendingReason=="reserve" then return "Подтверждение сбора • подождите" end
+    if q.pendingReason=="release" then return "Подтверждение выхода • подождите" end
+    if q.pendingReason=="orphan" then return "Сверка прежнего груза • подождите" end
+    return "Подтверждение продажи • подождите"
+end
+local function raidAvailability(q)
+    if raidFrozen(q) then return "Рейд: сверка сохранения" end
+    if q.ledgerFull then return "Сбор временно недоступен" end
+    if q.status=="disabled" then return "Рейд недоступен" end
+    if q.status=="cooldown" or q.status=="closed" then return "Следующий рейд пока закрыт" end
+    if q.status=="waiting" then return "Рейд: ожидается крейсер" end
+    if q.admissionOpen==false then return "Сбор закрыт • возврат в Шкалу" end
+    if q.status=="convoy" then return "Рейд: крейсер" end
+    if q.status=="cargo" then return "Рейд: груз доступен" end
+    return "Рейд"
+end
 local function raidDockKey(s)
     if not inRaid(s) then return nil end
     local q=s.raid
-    return tostring(q.pending)..":"..tostring(q.optIn)..":"..tostring(q.sold)..":"..table.concat(q.held or {},",")
+    local key=tostring(q.pending)..":"..tostring(q.optIn)..":"..tostring(q.sold)..":"..table.concat(q.held or {},",")
+    if q.repeatable==true then
+        key..=":"..tostring(q.remaining)..":"..tostring(q.reserved)..":"..tostring(q.status)..":"..tostring(q.pendingReason)..":"..tostring(q.canSell)..":"..tostring(q.admissionOpen)..":"..tostring(q.arenaCanLeave)..":"..tostring(q.blueprint)..":"..tostring(q.clockBlocked)..":"..tostring(q.ledgerFull)
+    end
+    return key
 end
 local function closestRaidLoot(s)
     if not inRaid(s) or s.mode~="space" or not s.raid.optIn or s.raid.pending then return end
-    if #(s.raid.held or {})>0 then return end
+    if s.raid.repeatable==true then
+        if raidFrozen(s.raid) or s.raid.ledgerFull or not s.raid.canPick or s.raid.admissionOpen~=true then return end
+    elseif #(s.raid.held or {})>0 then return end
     local best,d
     for _,m in ipairs(s.raid.markers or {}) do
         local dist=(m.pos-s.pos).Magnitude
@@ -127,7 +168,8 @@ local stationReasons={
 local function stationReason(key)
     return stationReasons[key] or "Действие пока недоступно"
 end
-local menuScale,mapPanel,mapScale
+local menuScale,mapPanel,mapScale,menuScroll,mapScroll
+local lastDockScrollPage
 local object,mouseMode,lastNav
 -- Local, non-interactive civilian radio on two charted protected legs.
 -- No contact, mission, command, sound, persistence or player information.
@@ -224,10 +266,44 @@ local function layoutPanels()
         end
         return
     end
-    local x,y,z=panelLayout(width,height,first,last,bottom,isDock,(inset.Y+8)/factor)
+    local top=(inset.Y+8)/factor
+    local x,y,z=panelLayout(width,height,first,last,bottom,isDock,top)
     local panel=isDock and menu or mapPanel
     local zoom=isDock and menuScale or mapScale
-    panel.Position=off(x,y)
+    local scroll=isDock and menuScroll or mapScroll
+    local w,h=isDock and 456 or 936,isDock and 530 or 528
+    local readable=.85
+    local left,upper,vw,vh=x-w*z/2,y-h*z/2,w*z,h*z
+    local overflow=factor*z<readable
+    if overflow then
+        z=readable/factor
+        local l,r,upperBound=14,width-14,top
+        if last>first then
+            local sl,sr=14,width-14
+            if first>=width-last then sr=first-12 else sl=last+12 end
+            local below=math.max(top,bottom+12)
+            local sideArea=math.max(0,sr-sl)*math.max(0,height-top-14)
+            local belowArea=(width-28)*math.max(0,height-below-14)
+            if belowArea>=sideArea and height-below-14>=54/factor then
+                upperBound=below
+            else
+                l,r=sl,sr
+            end
+        end
+        local availW=math.max(1,r-l)
+        local availH=math.max(1,height-upperBound-14)
+        vw,vh=math.min(w*z+12,availW),math.min(h*z+12,availH)
+        left=l+math.max(0,(availW-vw)/2)
+        upper=upperBound+math.max(0,(availH-vh)/2)
+    else
+        scroll.CanvasPosition=Vector2.new(0,0)
+    end
+    scroll.Position=off(left,upper)
+    scroll.Size=off(vw,vh)
+    scroll.CanvasSize=off(w*z+(overflow and 12 or 0),h*z+(overflow and 12 or 0))
+    scroll.ScrollingEnabled=overflow
+    scroll.ScrollBarThickness=overflow and 8 or 0
+    panel.Position=off(0,0)
     zoom.Scale=z
 end
 local function box(parent,x,y,w,h,color,alpha)
@@ -330,6 +406,18 @@ local function anchor(o,x,y,dx,dy)
     o.Position=UDim2.new(x,dx,y,dy)
     return o
 end
+local function menuViewport(parent)
+    local frame=Instance.new("ScrollingFrame")
+    frame.BackgroundTransparency=1
+    frame.BorderSizePixel=0
+    frame.ClipsDescendants=true
+    frame.ScrollingDirection=Enum.ScrollingDirection.XY
+    frame.ScrollBarImageColor3=ice
+    frame.ScrollBarThickness=0
+    frame.CanvasPosition=Vector2.new(0,0)
+    frame.Parent=parent
+    return frame
+end
 local function group(parent)
     local f=box(parent,0,0,0,0,ink,1)
     f.Size=UDim2.fromScale(1,1)
@@ -369,23 +457,23 @@ local function market(body,p,stats)
         period..=(" · до %02d:%02d UTC"):format(math.floor(nextAt/3600)%24,math.floor(nextAt/60)%60)
     end
     lastMarketQuote=A.marketQuote(p,1,now)
-    label(body,0,27,408,19,"За 1 т · "..period..(p.ship==4 and (" · Опт с "..A.freightThreshold.."т −"..A.freightDiscount(p).."%") or ""),13,steel)
+    label(body,0,27,408,19,"Покупка: цена за 1 т · "..period..(p.ship==4 and (" · Опт с "..A.freightThreshold.."т −"..A.freightDiscount(p).."%") or ""),13,steel)
     for i,good in ipairs(A.goods) do
         local y=58+(i-1)*65
         local buy,sell,abroad=A.prices(p,good.key,other.id,now)
         local quote=A.marketQuote(p,i,now)
         local stock=p[good.key]
-        label(body,0,y,151,22,good.name.."  ×"..stock,15,white,bold)
+        label(body,0,y,118,22,good.name.."  ×"..stock,15,white,bold)
         if buy>0 then
-            button(body,151,y,80,31,"+1   "..buy,function() send("buy",quote) end,false,ice)
+            button(body,120,y,95,31,"Купить 1 • "..buy,function() send("buy",quote) end,false,ice)
             local fillUnit=A.purchase(p,good.key,true,now)
-            button(body,235,y,65,31,"Все "..fillUnit,function() send("fill",quote) end,false,ice)
+            button(body,217,y,82,31,"Всё • "..fillUnit,function() send("fill",quote) end,false,ice)
         else
-            label(body,151,y,149,31,"Добыча в Россыпи",13,steel)
+            label(body,120,y,179,31,"Добыча в Россыпи",13,steel)
         end
         local total,markdown=A.saleQuote(p,good.key,now)
         local saleArg=A.saleArgument(p,i,now)
-        button(body,304,y,104,31,"Продать "..total,function() send("sellGoods",saleArg) end,false,stock>0 and amber or steel)
+        button(body,301,y,107,31,"Продать "..total,function() send("sellGoods",saleArg) end,false,stock>0 and amber or steel)
         local localState=A.marketStatus(p,good.key,system.id,now)
         local remoteState=A.marketStatus(p,good.key,other.id,now)
         local localText=phase<0 and "" or " ("..localState..")"
@@ -397,7 +485,7 @@ local function market(body,p,stats)
         button(body,0,259,407,36,p.mail and (system.id=="thalas" and "Сдать почту  /  +45 кр." or "Почта на борту  →  Прилив") or "Взять почту  →  Прилив  /  +45 кр.",function() send("mail") end,false,amber)
     else
         label(body,0,255,410,19,p.seen.lab and "Вылет → G → F для перехода" or "Откройте врата   /   Вылет → G к Линзе → F",14,amber,bold)
-        label(body,0,280,410,19,"Нажмите на маршрут для сравнения рынков.",13,steel)
+        label(body,0,280,410,19,"↻ Сравнить порт • «Всё» заполнит трюм; продажа целиком.",13,steel)
     end
 end
 
@@ -529,20 +617,22 @@ end
 local function drawRaidDock(body,s,stats)
     local q=s.raid
     local held=q.held or {}
-    label(body,0,0,408,26,"Первый рейд  •  "..q.sold.."/"..q.cap.." продано",21,ice,bold)
+    local repeatable=q.repeatable==true
+    label(body,0,0,408,26,repeatable and ("Рейд • продано "..q.sold.."/"..q.cap.." за 150 с") or ("Первый рейд  •  "..q.sold.."/"..q.cap.." продано"),21,ice,bold)
     label(body,0,29,408,22,"Груз временный: "..#held.."  •  при гибели теряется",15,white)
-    label(body,0,54,408,22,"За победу над игроком награды нет.",14,steel)
-    if q.pending then
-        label(body,0,84,408,35,"Подтверждение продажи • подождите",16,amber)
-    elseif held[1] and q.sold<q.cap then
+    label(body,0,54,408,22,repeatable and ("Слоты: "..q.remaining.." свободно • резерв "..q.reserved) or "За победу над игроком награды нет.",14,steel)
+    if q.pending or (repeatable and raidFrozen(q)) then
+        label(body,0,84,408,35,repeatable and raidWait(q) or "Подтверждение продажи • подождите",16,amber)
+    elseif raidCanSell(q) then
         local index=held[1]
         button(body,0,82,408,36,"Продать контейнер  •  +"..(q.purse/q.cap).." кр.",function()
-            if inRaid(snap) and snap.mode=="dock" and not snap.raid.pending and snap.raid.held[1]==index and snap.raid.sold<snap.raid.cap then
+            if inRaid(snap) and snap.mode=="dock" and raidCanSell(snap.raid) and snap.raid.held[1]==index then
                 send("raidSell",index)
             end
         end,true,amber)
     else
-        label(body,0,84,408,35,q.sold>=q.cap and "Лимит первого рейда исчерпан" or "Нет контейнера для продажи",15,steel)
+        local reason=repeatable and (held[1] and "Груз пока недоступен для продажи" or raidAvailability(q)) or (q.sold>=q.cap and "Лимит первого рейда исчерпан" or "Нет контейнера для продажи")
+        label(body,0,84,408,35,reason,15,steel)
     end
     label(body,0,126,408,22,q.blueprint and "Чертёж открыт" or "Чертёж: после первой продажи",15,ice)
     local repair=A.repairQuote(stats,s.hp,s.armor,s.p.credits)
@@ -556,15 +646,336 @@ local function drawRaidDock(body,s,stats)
     else
         label(body,0,156,408,36,repair.total==0 and "Корабль исправен" or "Ремонт: недостаточно кредитов",15,steel)
     end
-    if q.arenaCanLeave and not q.pending then
+    if q.arenaCanLeave and not q.pending and not raidFrozen(q) then
         button(body,0,204,408,36,"Выйти из рейда (сбросить груз)",function()
-            if inRaid(snap) and snap.mode=="dock" and snap.raid.arenaCanLeave and not snap.raid.pending then send("raidArena",2) end
+            if inRaid(snap) and snap.mode=="dock" and snap.raid.arenaCanLeave and not snap.raid.pending and not raidFrozen(snap.raid) then send("raidArena",2) end
         end,false,amber)
     end
     label(body,0,250,408,28,"Возврат: вылет → обратные врата → F.",14,steel)
     label(body,0,280,408,22,"Шкала: ремонт и сдача, без обычного рынка.",14,ice)
 end
+-- Mission tree is presentation only: all progression comes from the same
+-- server-owned profile, Chapter requirements, and Atlas eligibility.
+local treeSection,treeSelected=1,nil
+local treeStates={done="Готово",active="Активно",available="Открыто",locked="Закрыто"}
+local treeColors={done=ice,active=amber,available=ice,locked=steel}
+local function treeState(done,active,available)
+    return done and "done" or active and "active" or available and "available" or "locked"
+end
+local function treeLink(parent,a,b)
+    if a.y==b.y then
+        local x1,x2=math.min(a.x+a.w,b.x+b.w),math.max(a.x,b.x)
+        if x2>x1 then box(parent,x1,a.y+15,x2-x1,2,edge) end
+    else
+        local ax,bx=a.x+a.w/2,b.x+b.w/2
+        local ay,by=a.y+30,b.y
+        local mid=(ay+by)/2
+        box(parent,ax,math.min(ay,mid),2,math.abs(ay-mid),edge)
+        box(parent,math.min(ax,bx),mid,math.max(2,math.abs(ax-bx)),2,edge)
+        box(parent,bx,math.min(mid,by),2,math.abs(by-mid),edge)
+    end
+end
+local function missionTree(body,p)
+    local tabs={"Начало","Палата 7","Почта","Ветки","Фракции"}
+    for i,name in ipairs(tabs) do
+        button(body,(i-1)*82,0,78,28,name,function() treeSection=i treeSelected=nil dockPage(snap) end,treeSection==i,ice)
+    end
+    local nodes,byId={},{}
+    local function add(id,short,title,state,requires,detail,x,y,w)
+        local n={id=id,short=short,title=title,state=state,requires=requires,detail=detail,x=x,y=y,w=w}
+        table.insert(nodes,n)
+        byId[id]=n
+    end
+    if treeSection==1 then
+        local steps={
+            {"Линза","Изучите Линзу в Нейре. Открывает врата.",p.seen.lab},
+            {"Нефрит","Изучите Нефрит в Таласе. Открывает Руну.",p.seen.jade},
+            {"Янтарь","Восстановите все маяки на Янтаре: "..p.beacons.."/"..#A.beacons,p.beacons==#A.beacons},
+            {"Эхо","Прочтите архивный сигнал в Руне.",p.seen.echo},
+            {"Гелиопарус","Сдайте отчёт в Ковчеге. Открывает Палату 7.",p.sail},
+        }
+        local prev=true
+        for i,row in ipairs(steps) do
+            local state=treeState(row[3],not row[3] and prev,prev)
+            add("intro"..i,tostring(i),row[1],state,i>1 and {"intro"..(i-1)} or {},
+                state=="locked" and ("Сначала: "..steps[i-1][1]) or row[2],0,36+(i-1)*40,140)
+            prev=row[3]==true
+        end
+    elseif treeSection==2 then
+        -- Coordinates show the actual DAG; requirements are not duplicated.
+        local coords={{145,34,120},{0,72,122},{225,72,122},{141,110,126},{281,110,126},{225,148,126},{0,190,98},{103,190,98},{206,190,98},{309,190,98}}
+        for i,row in ipairs(Chapter.list) do
+            local done=p.chapter2.done[row.id]==true
+            local available=Chapter.active(p,row)
+            local state=treeState(done,available and p.chapter2.tracked==row.id,available)
+            local missing={}
+            for _,id in ipairs(row.requires) do
+                if id=="sail" then
+                    if not p.sail then table.insert(missing,"Гелиопарус") end
+                elseif not p.chapter2.done[id] then table.insert(missing,id) end
+            end
+            local detail=state=="locked" and ("Требуется: "..table.concat(missing," + ")) or row.objective
+            local pos=coords[i]
+            add(row.id,row.id,state=="locked" and row.id or row.title,state,row.requires,detail,pos[1],pos[2],pos[3])
+        end
+    elseif treeSection==3 then
+        local step=p.postal.step or 0
+        local open=p.chapter2.done.C10==true
+        local coords={{0,46},{140,46},{280,46},{280,104},{140,104},{0,104}}
+        for i,row in ipairs(Chapter.post) do
+            local done=open and step>=i
+            local active=open and step+1==i
+            local state=treeState(done,active,active)
+            local detail=not open and "Требуется: C10" or state=="locked" and ("Требуется: D"..(i-1)) or ("Точка: "..A.systems[row.system].name.." / "..A.systems[row.system].byId[row.site].name)
+            add(row.id,row.id,state=="locked" and row.id or row.title,state,i==1 and {"C10"} or {"D"..(i-1)},detail,coords[i][1],coords[i][2],128)
+        end
+        label(body,0,154,408,28,"Почта открывается после C10, этапы идут по очереди.",14,steel).TextWrapped=true
+    elseif treeSection==4 then
+        local job=A.jobs[p.job]
+        local allJobs=true
+        for _,row in ipairs(A.jobs) do if not p.completed[row.id] then allJobs=false end end
+        local function gate(flag,eligible,chapter)
+            if not flag then return "locked","Режим отключён в этой версии" end
+            if eligible then return "available","Вход через отдельные врата Нейры; требуется явный выбор" end
+            local missing={}
+            if not p.seen.lab then table.insert(missing,"Линза") end
+            if not p.seen.jade then table.insert(missing,"Нефрит") end
+            if not p.sail then table.insert(missing,"Гелиопарус") end
+            if not p.chapter2.done[chapter] then table.insert(missing,chapter) end
+            return "locked","Требуется: "..table.concat(missing," + ")
+        end
+        local st,sd=gate(A.settlement.enabled,A.settlementAccess(p),"C03")
+        local rt,rd=gate(A.raid and A.raid.enabled,A.raid and A.raidAccess(p),"C10")
+        local _,done=A.archiveNext(p)
+        local archiveState=treeState(done==#A.archiveTrail,done>0,true)
+        add("starter","Контракт","Стартовые контракты",allJobs and "done" or job and "active" or "available",{},job and (job.name.." • "..p.progress.."/"..job.goal) or "Необязательно для Гелиопаруса. Выбирайте в контрактах.",0,42,196)
+        add("archive","Архив","Забытые маршруты",archiveState,{},done.."/"..#A.archiveTrail.." • необязательные наблюдения",212,42,196)
+        add("station","Станция","Дальний рубеж",st,{"C03"},sd,0,85,196)
+        add("raid","Рейд","Пепельная окраина",rt,{"C10"},rd,212,85,196)
+        add("return","Отчёт","Возвращение с отчётом",treeState(p.completed.return_log,false,p.sail),{"intro5"},p.sail and "Необязательная запись после Гелиопаруса." or "Требуется: Гелиопарус",0,128,196)
+        add("relay","Реле","Реле Арки",treeState(p.completed[A.speedRelay.receipt],false,A.speedRelayReady(p)),{},p.completed[A.speedRelay.receipt] and "Испытание пройдено." or not p.seen.jade and "Требуется: Нефрит, затем Прилив." or p.system~=A.speedRelay.system and "Требуется: Прилив." or "Необязательное испытание в Приливе.",212,128,196)
+        label(body,0,172,408,44,"Боковые ветки не нужно выполнять для каждой основной миссии. Условия указаны отдельно.",14,steel).TextWrapped=true
+    else
+        local rows=A.factionContracts
+        for i,row in ipairs(rows) do
+            local fs=A.factionState(p,row)
+            local state=fs=="done" and "done" or (fs=="prereq" or fs=="rep") and "locked" or fs=="goal" and "active" or "available"
+            local req={}
+            if row.prior then table.insert(req,row.prior) end
+            local detail
+            if state=="locked" then
+                local missing={}
+                if row.prior and not p.completed[row.prior] then
+                    local name=row.prior=="archive:archiveEcho" and "Забытые маршруты" or row.hint
+                    for _,prior in ipairs(rows) do if A.factionKey(prior)==row.prior then name=prior.title end end
+                    table.insert(missing,name)
+                end
+                if p.rep[row.faction]<row.rep then table.insert(missing,row.faction.." реп. "..p.rep[row.faction].."/"..row.rep) end
+                detail="Требуется: "..table.concat(missing," + ")
+            else detail=row.objective.." • "..A.factionProgress(p,row).."/"..row.goal end
+            local x=(i-1)%4*103
+            local y=i<=4 and 52 or 117
+            add(A.factionKey(row),"П"..i,row.title,state,req,detail,x,y,98)
+        end
+        label(body,0,163,408,40,"П1–П8: необязательные поручения; линии соединяют требования.",14,steel).TextWrapped=true
+    end
+    for _,n in ipairs(nodes) do
+        for _,id in ipairs(n.requires) do if byId[id] then treeLink(body,byId[id],n) end end
+    end
+    local selected=byId[treeSelected]
+    if not selected then
+        for _,n in ipairs(nodes) do if n.state=="active" or n.state=="available" then selected=n break end end
+        selected=selected or nodes[1]
+    end
+    for _,n in ipairs(nodes) do
+        local target=n.id
+        local txt=treeSection==1 and (n.title.." • "..treeStates[n.state]) or (n.short.." • "..treeStates[n.state])
+        local btn=button(body,n.x,n.y,n.w,30,txt,function() treeSelected=target dockPage(snap) end,n==selected,treeColors[n.state])
+        btn.TextSize=treeSection==1 and 13 or 12
+    end
+    if selected then
+        local y=treeSection==1 and 36 or 232
+        local x=treeSection==1 and 155 or 0
+        local w=408-x
+        label(body,x,y,w,24,selected.title.." • "..treeStates[selected.state],16,treeColors[selected.state],bold).TextWrapped=true
+        label(body,x,y+27,w,treeSection==1 and 100 or 53,selected.detail,14,white).TextWrapped=true
+    end
+    if treeSection==1 then label(body,0,248,408,30,"Последовательность открытий. Выбор узла не выдаёт задание.",14,steel).TextWrapped=true end
+end
+
+-- Read-only upgrade viewer. The normal purchase and station menus retain
+-- every existing server command; selecting a node never spends credits.
+local upgradeCategory,upgradeModule,upgradeSelected=1,1,nil
+local upgradeStates={completed="Готово",available="Открыто",locked="Закрыто"}
+local upgradeColors={completed=ice,available=ice,locked=steel}
+local function upgradeTree(body,s)
+    local data=UpgradeTree.build(A,SettlementRules,s)
+    if not data.valid then label(body,0,20,408,45,data.reason or "Данные профиля недоступны",18,steel) return end
+    local branchById,nodeById={},{}
+    for _,branch in ipairs(data.branches) do
+        branchById[branch.id]=branch
+        for _,n in ipairs(branch.nodes) do nodeById[n.id]=n end
+    end
+    local tabs={"Корпуса","Уровни","Особые","Доступ","Станция"}
+    for i,name in ipairs(tabs) do
+        button(body,(i-1)*82,0,78,28,name,function() upgradeCategory=i upgradeSelected=nil dockPage(snap) end,upgradeCategory==i,ice)
+    end
+    local branchId=({"hulls","module:"..A.modules[upgradeModule].key,"special","access","station"})[upgradeCategory]
+    local branch=branchById[branchId]
+    if not branch then return end
+    if upgradeCategory==2 then
+        for i,m in ipairs(A.modules) do
+            local tab=button(body,(i-1)*82,32,78,27,m.name,function() upgradeModule=i upgradeSelected=nil dockPage(snap) end,i==upgradeModule,ice)
+            tab.TextSize=12 tab.TextWrapped=true
+        end
+    end
+    local nodes,positions={},{}
+    local function add(n,x,y,w,short)
+        local pos={id=n.id,n=n,x=x,y=y,w=w,short=short}
+        table.insert(nodes,pos)
+        positions[n.id]=pos
+    end
+    for i,n in ipairs(branch.nodes) do
+        if upgradeCategory==1 then
+            add(n,(i-1)%2*210,40+math.floor((i-1)/2)*38,198,n.title)
+        elseif upgradeCategory==2 then
+            local row=math.floor((i-1)/3)
+            local col=(i-1)%3
+            if row%2==1 then col=2-col end
+            add(n,col*140,68+row*40,128,"Ур. "..i)
+        elseif upgradeCategory==3 then
+            local row=math.floor((i-1)/2)
+            local id=tonumber(string.match(n.id,"special:(%d+):"))
+            add(n,(i-1)%2*210,40+row*38,198,A.ships[id].name..(i%2==1 and " I" or " II"))
+        elseif upgradeCategory==4 then
+            local names={"Линза","Нефрит","Парус","C03","C10","Станция","Рейд"}
+            if i<=5 then add(n,(i-1)*82,40,78,names[i])
+            else add(n,(i-6)*210,124,198,names[i]) end
+        else
+            local row=math.floor((i-1)/3)
+            local col=(i-1)%3
+            if row%2==1 then col=2-col end
+            local text=n.kind=="project" and ("Проект "..math.ceil(i/2)) or ("Этап "..math.ceil(i/2))
+            add(n,col*140,44+row*40,128,text)
+        end
+    end
+    for _,pos in ipairs(nodes) do
+        for _,id in ipairs(pos.n.requires or {}) do if positions[id] then treeLink(body,positions[id],pos) end end
+    end
+    local selected=positions[upgradeSelected]
+    if not selected then
+        for _,pos in ipairs(nodes) do if pos.n.active or pos.n.state=="available" then selected=pos break end end
+        selected=selected or nodes[1]
+    end
+    for _,pos in ipairs(nodes) do
+        local id=pos.id
+        local n=pos.n
+        local txt=pos.short.." • "..upgradeStates[n.state]
+        local b=button(body,pos.x,pos.y,pos.w,30,txt,function() upgradeSelected=id dockPage(snap) end,pos==selected,upgradeColors[n.state])
+        b.TextSize=13 b.TextWrapped=true
+    end
+    local hints={
+        "Корпуса покупаются независимо — не нужно покупать предыдущие.",
+        "Уровни общие; установленный корпус ограничивает совместимость.",
+        "Для II нужен I и указанное поручение/репутация.",
+        "Станция и рейд — разные ветки сюжета.",
+        "Уровни станции и проекты идут по очереди.",
+    }
+    label(body,0,170,408,30,"Обзор • "..hints[upgradeCategory],14,steel).TextWrapped=true
+    if selected then
+        local n=selected.n
+        local equipped=n.active and " • активен" or n.equipped and " • установлен" or ""
+        label(body,0,204,408,24,n.title..equipped..(n.price and " • "..n.price.." кр." or ""),15,upgradeColors[n.state],bold).TextWrapped=true
+        local details={}
+        if n.detail then table.insert(details,n.detail) end
+        if n.reason then table.insert(details,n.reason) end
+        if n.needsDistrict then table.insert(details,"Выберите район на станции.") end
+        if n.grantMissing and #n.grantMissing>0 then table.insert(details,"Грант: "..table.concat(n.grantMissing,", ")) end
+        local req={}
+        for _,id in ipairs(n.requires or {}) do table.insert(req,nodeById[id] and nodeById[id].title or id) end
+        if #req>0 then table.insert(details,"Требуется: "..table.concat(req," + ")) end
+        if n.state=="available" and not n.actionReady then table.insert(details,"Действие доступно в подходящем порту/корпусе.") end
+        -- Explicit link to the original purchase/equip screen. The tree
+        -- never submits a command; the canonical UI still shows its quote.
+        local nextPage,nextHull,cta
+        if not inOutlands(s) and not inRaid(s) then
+            if n.kind=="hull" then
+                nextPage,nextHull,cta=3,tonumber(string.match(n.id,"hull:(%d+)")),"К выбору корабля"
+            elseif n.kind=="module" then
+                nextPage,cta=2,"К установке модулей"
+            elseif n.kind=="special" then
+                local id=tonumber(string.match(n.id,"special:(%d+):"))
+                if id==s.p.ship then nextPage,cta=2,"К профильному модулю"
+                elseif id then nextPage,nextHull,cta=3,id,"К выбору корпуса" end
+            end
+        elseif inOutlands(s) and (n.kind=="station" or n.kind=="project") then
+            nextPage,cta=12,"К станции"
+        end
+        label(body,0,229,408,cta and 55 or 84,table.concat(details," • "),13,white).TextWrapped=true
+        if cta then
+            button(body,0,287,408,28,cta,function()
+                if not snap or snap.mode~="dock" then return end
+                if nextPage==12 then
+                    if not inOutlands(snap) then return end
+                elseif inOutlands(snap) or inRaid(snap) then return end
+                page=nextPage
+                if nextHull then shipyardChoice=nextHull end
+                dockPage(snap)
+            end,true,ice)
+        end
+    end
+end
+
+local dockGroups={
+    {name="Полёт",first=1,tabs={{1,"База"},{10,"Помощь пилоту"}}},
+    {name="Корабль",first=2,tabs={{2,"Модули"},{3,"Верфь"},{16,"Развитие"}}},
+    {name="Торговля",first=6,tabs={{6,"Рынок"},{5,"Трюм"}}},
+    {name="Задания",first=4,tabs={{4,"Контракты"},{8,"Фракции"},{7,"Журнал"}}},
+}
+local function dockGroup()
+    if page==1 or page==10 then return 1 end
+    if page==2 or page==3 or page==16 then return 2 end
+    if page==5 or page==6 then return 3 end
+    return 4 -- 4,7,8,9,11 (including nested archive/field notes)
+end
+local function chooseDockPage(section)
+    page=section
+    if section==3 then shipyardChoice=snap.p.ship end
+    if section==8 then advancedFactions=false end
+    if section==16 then upgradeCategory=1 upgradeModule=1 upgradeSelected=nil end
+    dockPage(snap)
+end
+local function drawDockNavigation(panel,p)
+    local group=dockGroup()
+    for i,entry in ipairs(dockGroups) do
+        local tab=button(panel,23+(i-1)*103,66,99,31,entry.name,function() chooseDockPage(entry.first) end,group==i,ice)
+        tab.TextSize=17
+    end
+    local tabs=table.clone(dockGroups[group].tabs)
+    if group==4 and p.sail then table.insert(tabs,{0,"K  Палата 7"}) end
+    if group~=1 or page~=1 then table.insert(tabs,{-1,"Назад"}) end
+    local width=math.floor((408-(#tabs-1)*4)/#tabs)
+    for i,entry in ipairs(tabs) do
+        local section,name=entry[1],entry[2]
+        local tab=button(panel,23+(i-1)*(width+4),101,width,29,name,function()
+            if section==0 then UI.ward()
+            elseif section==-1 then
+                if page==9 then chooseDockPage(8)
+                elseif page==11 then chooseDockPage(9)
+                elseif page==10 then chooseDockPage(1)
+                elseif page==15 then chooseDockPage(4)
+                elseif page==16 then chooseDockPage(2)
+                else chooseDockPage(1) end
+            else chooseDockPage(section) end
+        end,page==section,ice)
+        tab.TextSize=#tabs>=5 and 13 or 16
+    end
+end
 dockPage=function(s)
+    if lastDockScrollPage~=page then
+        menuScroll.CanvasPosition=Vector2.new(0,0)
+        lastDockScrollPage=page
+    end
     for _,child in ipairs(menu:GetChildren()) do
         if child~=menuScale then child:Destroy() end
     end
@@ -572,36 +983,28 @@ dockPage=function(s)
     local stats=A.stats(p)
     local panel=box(menu,0,0,456,530,ink,.055)
     box(panel,0,0,5,62,ice)
-    label(panel,24,12,320,19,"П Е Р И Г Е Й     /     "..system.name,14,ice,bold)
+    label(panel,24,12,320,19,"Система: "..system.name,14,ice,bold)
     label(panel,24,32,260,26,"Порт «"..system.byId.port.name.."»",22,white,bold)
     label(panel,265,14,165,36,p.credits.." кр.",20,amber,bold,right)
     if inRaid(s) then
         page=14
-        label(panel,23,80,408,34,"Первый рейд / безопасная гавань",17,ice,bold)
+        label(panel,23,80,408,34,repeatRaid(s) and "Рейд / безопасная гавань" or "Первый рейд / безопасная гавань",17,ice,bold)
     elseif inOutlands(s) then
-        if page~=13 then page=12 end
-        label(panel,23,80,408,34,"ЛИЧНАЯ СТАНЦИЯ  /  БЕЗОПАСНЫЙ ПОРТ",17,ice,bold)
-    else
-    for i,name in ipairs({"База","Модули","Верфь","Задания","Трюм","Рынок","Фракции"}) do
-        local section=i==7 and 8 or i -- journal remains page 7 via J
-        button(panel,22+(i-1)*59,78,56,34,name,function()
-            page=section
-            if section==3 then shipyardChoice=p.ship end
-            if section==8 then advancedFactions=false end
+        if page~=13 and page~=16 then page=12 end
+        label(panel,23,80,225,34,"Станция • развитие",17,ice,bold)
+        button(panel,252,80,180,34,page==16 and "Назад к станции" or "Дерево улучшений",function()
+            if page==16 then page=12 else page=16 upgradeCategory=5 upgradeSelected=nil end
             dockPage(snap)
-        end,page==section)
-    end
-    if p.sail then button(panel,221,16,92,32,"K  Палата 7",UI.ward,false,ice) end
-    button(panel,23,114,148,18,"Помощь пилоту",function() page=10 dockPage(snap) end,page==10,ice)
-    -- Journal can be opened locally even while J follows an active postal route.
-    if A.speedRelayReady(p) or p.completed[A.speedRelay.receipt] then
-        button(panel,179,114,148,18,"Реле Арки",function() page=7 dockPage(snap) end,page==7,ice)
-    end
+        end,false,ice)
+    else
+        drawDockNavigation(panel,p)
     end
     local body=box(panel,23,133,410,315,ink,1)
     local job=A.jobs[p.job]
     if inRaid(s) then
         drawRaidDock(body,s,stats)
+    elseif page==16 then
+        upgradeTree(body,s)
     elseif inOutlands(s) then
         drawSettlementDock(body,s,stats)
     elseif page==1 then
@@ -740,6 +1143,9 @@ dockPage=function(s)
         if visible==0 then label(body,0,0,410,24,"Все контракты закрыты",17,ice,bold) end
         local hint=job and (p.progress>=job.goal and "Сначала заберите награду." or "Сначала отмените текущий контракт.") or "Выберите один контракт."
         label(body,0,265,410,20,(system.peaceful and "Нейра: " or "")..hint,14,steel)
+        button(body,0,290,408,28,"Дерево миссий",function() page=15 treeSection=1 treeSelected=nil dockPage(snap) end,false,ice)
+    elseif page==15 then
+        missionTree(body,p)
     elseif page==5 then
         label(body,0,0,400,28,"Трюм    "..A.cargo(p).." / "..stats.hold.." т",21,white,bold)
         label(body,0,35,410,22,"Кобальт "..p.ore.."   Батареи "..p.cells.."   Биошёлк "..p.silk..(A.reserved(p)>0 and "   Почта 2 т" or ""),14,steel)
@@ -869,6 +1275,7 @@ end
 local driveNames={cruise="Крейсерский ход",boost="Форсаж",approach="Подход",maneuver="Манёвр"}
 
 local function switchPage(region)
+    if mapScroll then mapScroll.CanvasPosition=Vector2.new(0,0) end
     signalsOpen=false
     guideRegion=region
     drawMap()
@@ -892,12 +1299,13 @@ local function drawRaidConfirm(panel,kind)
             (entry and s.raidPortal and s.raidEnterReady or not entry and inRaid(s) and s.raid.arenaCanJoin)
     end
     local wasReady=ready(snap)
-    label(panel,28,65,880,34,entry and "Пепельная окраина • первый рейд" or "Добровольный рейд • PvP",24,amber,bold)
+    local repeatable=repeatRaid(snap)
+    label(panel,28,65,880,34,entry and (repeatable and "Пепельная окраина • рейды" or "Пепельная окраина • первый рейд") or "Добровольный рейд • PvP",24,amber,bold)
     label(panel,28,120,880,32,entry and "Вход в систему не включает PvP." or "После согласия другие участники могут атаковать.",19,white)
     label(panel,28,168,880,32,"Крейсер оставляет до четырёх контейнеров.",19,ice)
     label(panel,28,216,880,32,"Контейнеры временные: при гибели или выходе груз теряется.",18,amber)
-    label(panel,28,264,880,32,"В Шкале сдайте груз за 150 кр. Один аккаунт: до 4 продаж.",18,white)
-    label(panel,28,310,880,32,"Без награды за убийства. Без бесконечного повторения.",17,steel)
+    label(panel,28,264,880,32,repeatable and "В Шкале сдача по 150 кр. Лимит: 4 резерва/продажи за 150 с." or "В Шкале сдайте груз за 150 кр. Один аккаунт: до 4 продаж.",18,white)
+    label(panel,28,310,880,32,repeatable and "Без награды за убийства или ожидание. Сдача груза без таймера." or "Без награды за убийства. Без бесконечного повторения.",17,steel)
     if wasReady then
         button(panel,28,407,422,56,entry and "Подтвердить вход" or "Согласен: участвовать в рейде",function()
             if ready(snap) then send(entry and "raidEnter" or "raidArena",1) UI.toggleMap() end
@@ -907,7 +1315,7 @@ local function drawRaidConfirm(panel,kind)
     end
     button(panel,470,407,422,56,"Отмена / обратно",UI.toggleMap,false,ice)
     refreshMap=function()
-        if ready(snap)~=wasReady then drawMap() layoutPanels() end
+        if ready(snap)~=wasReady or repeatRaid(snap)~=repeatable then drawMap() layoutPanels() end
     end
 end
 local function drawSettlementConfirm(panel,kind)
@@ -959,6 +1367,21 @@ local function drawSettlementGuide(panel)
     end
 end
 
+local function drawRaidGuide(panel)
+    label(panel,28,16,650,38,"Рейд • безопасные маршруты",24,white,bold)
+    button(panel,598,18,176,32,"К карте",function() switchPage(nil) end,false,ice)
+    label(panel,28,78,880,34,"Шкала — безопасный порт: ремонт и сдача контейнеров.",21,ice,bold)
+    button(panel,28,132,425,48,"Курс к Шкале",function() setCourse(system.byId.port) end,true,ice)
+    button(panel,469,132,425,48,"Курс к обратным вратам",function() setCourse(system.byId.gate) end,false,ice)
+    label(panel,28,203,880,32,"H — возвращение в порт; F у обратных врат — домой.",18,white)
+    if system.byId.raidStage then
+        label(panel,28,263,880,32,"В рейд вступают отдельно: только после согласия на PvP.",18,amber)
+        button(panel,28,314,425,48,"Курс к точке входа",function() setCourse(system.byId.raidStage) end,false,amber)
+    end
+    label(panel,28,405,880,32,"Контейнеры временные. При гибели или выходе груз теряется.",18,amber)
+    label(panel,28,455,880,28,"Открытие карты и выбор курса сами по себе не включают PvP.",16,steel)
+    refreshMap=function() end
+end
 local function drawGuide(panel)
     local region=A.systems[guideRegion]
     local guide=A.guides[guideRegion]
@@ -1138,14 +1561,18 @@ end
 
 drawMap=function()
     refreshMap=nil
+    local prior=mapScroll and mapScroll.CanvasPosition
     overlay:ClearAllChildren()
+    mapScroll=nil
     if not mapOpen then return end
-    local panel=anchor(box(overlay,0,0,936,528,ink,.025),.5,.5,0,0)
+    mapScroll=menuViewport(overlay)
+    if prior then mapScroll.CanvasPosition=prior end
+    local panel=box(mapScroll,0,0,936,528,ink,.025)
     mapPanel=panel
     mapScale=Instance.new("UIScale",panel)
     button(panel,793,18,116,32,"Закрыть  M",function() UI.toggleMap() end)
     if guideRegion then
-        if guideRegion=="raidEntry" or guideRegion=="raidArena" then drawRaidConfirm(panel,guideRegion) elseif guideRegion=="settlementEntry" or guideRegion=="settlementArena" then drawSettlementConfirm(panel,guideRegion) elseif guideRegion=="outlands" and inOutlands(snap) then drawSettlementGuide(panel) elseif guideRegion=="archive" then drawArchive(panel) elseif guideRegion=="fieldNotes" then drawFieldNotes(panel) elseif guideRegion=="neutralNotes" then drawNeutralNotes(panel) elseif guideRegion=="jobs" then drawJobs(panel) elseif guideRegion=="help" then drawHelp(panel) else drawGuide(panel) end
+        if guideRegion=="raidEntry" or guideRegion=="raidArena" then drawRaidConfirm(panel,guideRegion) elseif guideRegion=="settlementEntry" or guideRegion=="settlementArena" then drawSettlementConfirm(panel,guideRegion) elseif guideRegion=="outlands" and inOutlands(snap) then drawSettlementGuide(panel) elseif inRaid(snap) and guideRegion==system.id then drawRaidGuide(panel) elseif guideRegion=="archive" then drawArchive(panel) elseif guideRegion=="fieldNotes" then drawFieldNotes(panel) elseif guideRegion=="neutralNotes" then drawNeutralNotes(panel) elseif guideRegion=="jobs" then drawJobs(panel) elseif guideRegion=="help" then drawHelp(panel) else drawGuide(panel) end
         refreshMap()
         return
     end
@@ -1249,7 +1676,7 @@ drawMap=function()
         local desc=unlocked and ("Открыт переход  →  "..A.systems[site.to].name) or site.desc
         if site.to=="rune" then desc=unlocked and "Открыто: Руна  •  P3/P4 PvP" or "Нужен Нефрит  •  Руна: P3/P4 PvP" end
         if site.id=="settlementGate" and settlementEnabled(snap) then desc=snap.stationAvailable and "Вход только после подтверждения" or stationReason(snap.station.gateReason) end
-        if site.id=="raidGate" and raidEnabled(snap) then desc=snap.raidAvailable and "Первый рейд • вход с подтверждением" or "Открывается после C10" end
+        if site.id=="raidGate" and raidEnabled(snap) then desc=snap.raidAvailable and (repeatRaid(snap) and "Рейд • вход с подтверждением" or "Первый рейд • вход с подтверждением") or "Открывается после C10" end
         if (inOutlands(snap) or inRaid(snap)) and site.id=="gate" then desc="Безопасный обратный переход • F" end
         label(panel,451,top+24,360,20,desc,13,steel)
         button(panel,816,top+4,93,36,"Курс",go,i==selected)
@@ -1273,7 +1700,7 @@ drawMap=function()
         end
         local x,y=project(snap.pos)
         ship.Position=off(x-5,y-5)
-        book.Text=inOutlands(snap) and "L   Проект" or "L   Атлас    "..progress()
+        book.Text=inOutlands(snap) and "L   Проект" or inRaid(snap) and "L   Рейд" or "L   Атлас    "..progress()
         local waypoint=system.byId[snap.waypointSite]
         shared.Text=waypoint and (snap.waypointSeconds or 0)>0 and ("Метка системы: "..waypoint.name.."  •  "..snap.waypointSeconds.." с") or ""
         for i,site in ipairs(system.sites) do
@@ -1382,10 +1809,13 @@ local function drawChronicle(panel,back)
     end
 end
 local function drawWard()
+    local prior=mapScroll and mapScroll.CanvasPosition
     overlay:ClearAllChildren()
+    mapScroll=menuViewport(overlay)
+    if prior then mapScroll.CanvasPosition=prior end
     local p=snap.p
     local c=p.chapter2
-    local panel=anchor(box(overlay,0,0,936,528,ink,.035),.5,.5,0,0)
+    local panel=box(mapScroll,0,0,936,528,ink,.035)
     mapPanel=panel
     mapScale=Instance.new("UIScale",panel)
     box(panel,0,0,5,66,ice)
@@ -1703,7 +2133,8 @@ function UI.build(action,toggleSteering)
     scale=Instance.new("UIScale")
     scale.Parent=root
     dock=group(root)
-    menu=anchor(box(dock,0,0,456,530,ink,1),.5,.5,0,10)
+    menuScroll=menuViewport(dock)
+    menu=box(menuScroll,0,0,456,530,ink,1)
     menuScale=Instance.new("UIScale",menu)
     local caption=anchor(box(dock,0,0,356,68,ink,.18),1,1,-42,-37)
     box(caption,0,0,3,68,amber)
@@ -1731,8 +2162,8 @@ function UI.build(action,toggleSteering)
     hud.action=button(nav,16,107,135,32,"M   Карта",function()
         if snap.mode=="surface" then send("use")
         elseif raidEnabled(snap) and snap.raidPortal then openRaidConfirmation("raidEntry")
-        elseif inRaid(snap) and snap.raid.arenaCanJoin then openRaidConfirmation("raidArena")
-        elseif inRaid(snap) and snap.raid.arenaCanLeave then send("raidArena",2)
+        elseif inRaid(snap) and snap.raid.arenaCanJoin and not snap.raid.pending and not raidFrozen(snap.raid) then openRaidConfirmation("raidArena")
+        elseif inRaid(snap) and snap.raid.arenaCanLeave and not snap.raid.pending and not raidFrozen(snap.raid) then send("raidArena",2)
         elseif inRaid(snap) then
             local marker,d=closestRaidLoot(snap)
             if marker and d<=A.raid.loot.pickupRadius and snap.speed<=A.raid.loot.speed then send("raidPick",marker.index)
@@ -2130,9 +2561,14 @@ function UI.update(s)
             local q=s.raid
             local held=#(q.held or {})
             hud.status.Text=stats.name.."  /  "..p.credits.." кр.  /  рейд: "..held
-            hud.job.Text=q.optIn and ("Первый рейд • груз "..held.." • продано "..q.sold.."/"..q.cap) or "Первый рейд • PvP выключен"
-            if q.pending then
-                hud.near.Text="Продажа подтверждается"
+            if q.repeatable==true then
+                hud.returnToPort.Text="H   Шкала"
+                hud.job.Text=q.optIn and ("Рейд • груз "..held.." • свободно "..q.remaining.."/"..q.cap) or "Рейд • PvP выключен"
+            else
+                hud.job.Text=q.optIn and ("Первый рейд • груз "..held.." • продано "..q.sold.."/"..q.cap) or "Первый рейд • PvP выключен"
+            end
+            if q.pending or raidFrozen(q) then
+                hud.near.Text=q.repeatable==true and "Груз: сверка сохранения" or "Продажа подтверждается"
             elseif site and site.id=="gate" then hud.near.Text="F   Обратные врата"
             elseif q.arenaCanJoin then hud.action.Text="Рейд / согласие"
             elseif q.arenaCanLeave then hud.action.Text="Рейд / выход"
@@ -2142,6 +2578,7 @@ function UI.update(s)
                     hud.near.Text=d>A.raid.loot.pickupRadius and ("Груз "..lengthText(d)) or s.speed>A.raid.loot.speed and "X   Стоп у груза" or "F   Забрать контейнер"
                     if d<=A.raid.loot.pickupRadius and s.speed<=A.raid.loot.speed then hud.action.Text="Забрать груз" end
                 elseif held>0 then hud.near.Text="H   В Шкалу • продажа"
+                elseif q.repeatable==true then hud.near.Text=raidAvailability(q)
                 elseif q.npc and q.npc.active then hud.near.Text="Крейсер • первый рейд"
                 end
             end

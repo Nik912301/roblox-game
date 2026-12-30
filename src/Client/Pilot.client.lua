@@ -416,6 +416,7 @@ Run:BindToRenderStep("PerigeeCamera",Enum.RenderPriority.Camera.Value+5,function
     local visibleShip=displayedShip()
     visibleShip:PivotTo(pose)
     Fx.scan(ship,scanProgress(snap,visibleShip==ship,queued~=nil,os.clock()-receivedAt))
+    Scene.nebula(systemId,mode,cam.CFrame.Position,dt,queued~=nil)
     cam.Focus=pose
     UI.render(cam,contacts)
 end)

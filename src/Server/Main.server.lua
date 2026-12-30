@@ -38,6 +38,7 @@ local function join(player)
     s.port=function(cmd,index) return Storage.port(player,p,cmd,index,s.mode,s.pos) end
     s.claimPending=function() return Storage.claimPending(player) end
     s.raidPort=function(receipt) return Storage.raidSale(player,p,receipt,s.mode) end
+    s.raidTxn=function(op,receipt) return Storage.raidTransition(player,p,op,receipt,s.mode) end
     clients[player]={pilot=s,budget=30}
     print("[Perigee] Pilot ready",storage)
 end
@@ -53,8 +54,18 @@ local function leave(player)
         w.players[player.UserId]=nil
     end
     saves+=1
+    -- Detached actor cannot receive gameplay or duplicate release while the write yields.
+    local deadline
+    if w.raid and w.raidFlushDeparture and require(root.Atlas).raid.repeatable then
+        deadline=os.clock()+20
+        while c.pilot.saving and os.clock()<deadline do task.wait(.1) end
+        if not c.pilot.saving then
+            if Storage.claimPending(player) then Storage.resolveClaim(player,c.pilot.p,true) end
+            w:raidFlushDeparture(c.pilot)
+        end
+    end
     Profile.remember(c.pilot)
-    if not Storage.save(player,c.pilot.p,true) then warn("[Perigee] Final save failed") end
+    if not Storage.save(player,c.pilot.p,true,deadline) then warn("[Perigee] Final save failed") end
     saves-=1
 end
 
@@ -68,7 +79,22 @@ remote.OnServerEvent:Connect(function(player,cmd,arg)
     -- The injected Player identifies its client, but a stale client can no
     -- longer act if its pilot was replaced by a newer lease in this world.
     if w.players[player.UserId]~=c.pilot then return end
-    if Storage.claimPending(player) then
+    local hasClaim=Storage.claimPending(player)
+    local evacuating=w.raidPending and w:raidPending(c.pilot)
+    if evacuating then
+        -- Only validated flight movement/home. Never replay a claim command,
+        -- preserve consent/incoming damage and suppress all outgoing fire.
+        local s=c.pilot
+        s.pvpTarget,s.target,s.track,s.lock=nil,nil,false,0
+        if s.input then s.input.fire=false end
+        if cmd=="input" then
+            if typeof(arg)=="table" then w:input(s,{arg[1],arg[2],arg[3],nil,arg[5],arg[6],false}) end
+            return
+        elseif cmd=="home" then
+            w:command(s,cmd,arg);return
+        elseif s.saving or not hasClaim then return end
+    end
+    if hasClaim then
         -- Hold new player actions until the exact durable claim is known.
         -- Do not replay a stale UI command after recovering the profile.
         if cmd=="input" or c.pilot.saving then return end

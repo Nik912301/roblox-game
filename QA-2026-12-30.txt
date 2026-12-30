@@ -224,3 +224,10 @@ Candidate ef70efc: compile49 and six regression groups (server/frontier/storage/
 
 ASH FRONTIER - 30.12.2026
 First raid enabled place SHA256 2388c3394339eb188243d4fef5a6a8d3b5cc556fbcee1c3db9b0b6bc433cacf1; 1955281 bytes. Extended run seven groups PASS, controls failed because legacy mock lacked Scene.raid; exact same place controls PASS after test-only stub correction (no runtime edit), Luau53, UI135 legacy (12198 views, 131654 bounds), 416 legacy/settlement routes with no damaging impact, 100 round-trip legs, 6 actual safe Ash legs and explicit portal/opt-in. Targeted actual-module server/Main enabled and disabled PASS incl finite 4 tokens cap, defense, PvP defeat drop, sale ACK/rejoin/dupe, nonconsent collision guard; UI both viewports and flags PASS; Scene/RaidDetail PASS; chart four flags and all-site clearance; 72 geometry approaches baseline and 8 affected gate approaches rerun separately; AshCues/convoy-audio/existing combat-audio/audio-mix PASS mocks. No Studio/live sound/real DataStore test. First encounter per server and lifetime4-account sale cap only; no repeated raids or exclusive hulls yet.
+
+
+ASH NEBULA - FINAL INTEGRATED OFFLINE QA
+Place SHA256: 2bb4694a8b26fceb6fed0fd486e5d352bb53b9745dbed217666edeed0191ab7a
+Extended exit 0; exact place unchanged; 133.19s. 57 Luau files; 135 layout cases, 15202 views, 165121 bounds; 416 routes, 100 round trips, 6 Ash legs.
+Targeted exact-source checks PASSED: repeat raid actual Main on/off/raid off and actual modules; V1 to V3 migration, lost reserve/sale ACK, rolling cap, rejoin, late sale, release and rollback; pending evacuation; mission and upgrade trees (two sizes), raid UI, nebula bounds/smoothing and gate optics; repeat pure policy boundaries. No live Roblox Studio or network DataStore test.
+Extended log SHA256: 82fa14f1d1d1deacedeca8ca4144cae4f6fdeeac7d292f083c3f855978b4a1bc

@@ -510,8 +510,22 @@ function World:interact(s)
     end
 end
 
+function World:raidPending(s)
+    if not Raid or not A.raid.repeatable or not Raid.isWorld(self) then return false end
+    if s.saving or s.claimPending and s.claimPending() then return true end
+    if self.raid and self.raid.pending then
+        for _,pending in pairs(self.raid.pending) do if pending.account==s.id then return true end end
+    end
+    return false
+end
+local function scrubRaidAttack(s)
+    s.pvpTarget,s.target,s.track,s.lock=nil,nil,false,0
+    if s.input then s.input.fire=false end
+end
 function World:command(s,cmd,arg)
-    if type(cmd)~="string" or s.mode=="down" or s.saving then return end
+    if type(cmd)~="string" or s.mode=="down" then return end
+    if self:raidPending(s) and cmd~="home" then return end
+    if s.saving and not self:raidPending(s) then return end
     if s.mode~="space" then s.pvpTarget=nil end
     -- Only market quotes use the wider numeric range. Navigation, quests,
     -- module purchases and all other commands retain the original limit.
@@ -840,6 +854,7 @@ end
 function World:step(dt)
     self.time+=dt
     for _,s in pairs(self.players) do
+        if self:raidPending(s) then scrubRaidAttack(s) end
         if s.stationScan then
             local row,ready=stationProject(self,s)
             if not row or not ready or row.id~=s.stationScan.id then s.stationScan=nil end
@@ -942,7 +957,11 @@ function World:step(dt)
         end
     end
     for _,s in pairs(self.players) do
-        if s.mode=="space" then Combat.fire(self,s) end
+        if s.mode=="space" then
+            if self:raidPending(s) then
+                scrubRaidAttack(s)
+            else Combat.fire(self,s) end
+        end
     end
     Combat.ordnance(self,dt)
     local counts,cap=encounterDemand(self)
@@ -973,6 +992,9 @@ end
 
 function World:raidDisconnect(s)
     if Raid and self.players[s.id]==s and Raid.isWorld(self) then Raid.leave(self,s) end
+end
+function World:raidFlushDeparture(s)
+    if Raid and Raid.isWorld(self) then Raid.flushDeparture(self,s) end
 end
 function World:contacts()
     local list={}
@@ -1057,6 +1079,7 @@ function World:snapshot(s)
         snap.speedRelayLeft=math.max(0,A.speedRelay.seconds-(self.time-s.speedRelay.started))
     end
     if Raid then
+        snap.raidRepeatable=A.raid.repeatable==true
         snap.raidAvailable=A.raidAccess(s.p)==true
         snap.raidPortal=Raid.entryNear(self,s)==true
         snap.raidEnterReady=Raid.entryReady(self,s)==true and not s.saving and not (s.claimPending and s.claimPending())

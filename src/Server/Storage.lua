@@ -28,6 +28,7 @@ function Storage.load(player)
     local record=update(key,function(old)
         if old and old.owner~=owner and (old.expires or 0)>os.time() then return nil end
         local p=Profile.read(old and old.data)
+        if A.raid and A.raid.repeatable and (not old or old.owner~=owner) then Profile.raidAcquireLease(p,os.time()) end
         return {owner=owner,expires=os.time()+180,data=p}
     end)
     if not record then
@@ -75,6 +76,7 @@ local function write(lease,tx)
             if not nextProfile.completed[id] then return nil end
         end
         if old.data.sail and not nextProfile.sail then return nil end
+        if old.data.version==3 and (nextProfile.version~=3 or old.data.raidLedger.firstReceipt and old.data.raidLedger.firstReceipt~=nextProfile.raidLedger.firstReceipt) then return nil end
         -- A purchased district is immutable; only the same profile key may own its personal plot.
         if Profile.settlementDistrict(old.data.settlementDistrict) and old.data.settlementDistrict~=nextProfile.settlementDistrict then return nil end
         if claim and string.sub(claim,1,5)=="raid:" and
@@ -180,10 +182,10 @@ function Storage.claimPending(player)
     return lease~=nil and lease.pendingClaim~=nil
 end
 
-function Storage.resolveClaim(player,p)
+function Storage.resolveClaim(player,p,departure)
     local lease=leases[player]
     if not lease or not lease.pendingClaim then return true end
-    if lease.busy or os.clock()<(lease.claimRetryAt or 0) then return false end
+    if lease.busy or not departure and os.clock()<(lease.claimRetryAt or 0) then return false end
     lease.claimRetryAt=os.clock()+2
     lease.busy=true
     local ok,saved=pcall(reconcileClaim,lease,p)
@@ -191,11 +193,14 @@ function Storage.resolveClaim(player,p)
     return ok and saved
 end
 
-function Storage.save(player,p,release)
+function Storage.save(player,p,release,deadline)
     local lease=leases[player]
     if not lease then return not store end
     if not release and lease.busy then return true end
-    while lease.busy do task.wait(.1) end
+    while lease.busy do
+        if deadline and os.clock()>=deadline then return false end
+        task.wait(.1)
+    end
     if leases[player]~=lease then return false end
     lease.busy=true
     local ok,saved=pcall(function()
@@ -208,9 +213,43 @@ function Storage.save(player,p,release)
     if release then leases[player]=nil end
     return ok and saved
 end
+-- Repeat raid operations share the existing immutable profile claim/lease path.
+-- Only a trusted World callback can invoke this (never a RemoteEvent command).
+function Storage.raidTransition(player,p,op,receipt,mode)
+    if not (A.raid and A.raid.repeatable) or op=="reserve" and mode~="space" or op=="sell" and mode~="dock" then return "rejected" end
+    local expected=op=="reserve" and "reserved" or op=="sell" and "paid" or op=="release" and "released"
+    if not expected then return "rejected" end
+    if Profile.raidRepeatStatus(p,receipt)==expected then return "committed" end
+    if not store then return Profile.raidRepeatTransition(p,op,receipt,os.time()) and "committed" or "rejected" end
+    local lease=leases[player]
+    if not lease then return "rejected" end
+    if lease.busy or lease.pendingClaim then return "retry" end
+    lease.busy=true
+    if lease.pendingSave then
+        local ok,saved=pcall(reconcileSave,lease,p)
+        if not ok or not saved then lease.busy=false;return "retry" end
+    end
+    local ok,before,candidate=pcall(function() return Profile.read(p),Profile.read(p) end)
+    if not ok or not Profile.raidRepeatTransition(candidate,op,receipt,os.time()) then lease.busy=false;return "rejected" end
+    if Profile.raidRepeatStatus(candidate,receipt)~=expected or candidate.credits-before.credits~=(op=="sell" and 150 or 0) then lease.busy=false;return "rejected" end
+    local success,saved,tx,record,ambiguous=pcall(commit,lease,candidate,false,"raid2-op:"..op..":"..receipt)
+    local status="pending"
+    if success and saved then
+        local mergeRun,mergedOK,merged=pcall(function() return mergeClaim(before,candidate,Profile.read(p),"") end)
+        if mergeRun and mergedOK then table.clear(p);for k,v in pairs(merged) do p[k]=v end;status="committed" end
+    elseif success and tx then
+        if ambiguous and (not record or record.owner==lease.owner and record.data.rev==tx.expected) then
+            lease.pendingClaim={tx=tx,before=before}
+        elseif not ambiguous then status="rejected" end
+    end
+    lease.busy=false
+    return status
+end
+
 -- Trusted World reserves one event token before calling this. The immutable receipt and
 -- 150 virtual credits are one profile UpdateAsync; a server restart never reissues the event GUID.
 function Storage.raidSale(player,p,receipt,mode)
+    if A.raid and A.raid.repeatable then return "rejected" end
     if mode~="dock" or not Profile.raidAccess(p) or not Profile.raidReceipt(receipt) then return "rejected" end
     if p.completed[receipt] then return "committed" end
     if not Profile.raidCanCredit(p,receipt) then return "rejected" end

@@ -15,6 +15,8 @@ local function rand(a,b) return rng:NextNumber(a,b) end
 local Fx=require(script.Parent:WaitForChild("Fx"))
 local Detail=require(script.Parent:WaitForChild("Detail"))
 local RaidDetail=require(script.Parent:WaitForChild("RaidDetail"))
+local NebulaDetail=require(script.Parent:WaitForChild("NebulaDetail"))
+local NebulaField=require(game.ReplicatedStorage.Perigee:WaitForChild("NebulaField"))
 local Scene={}
 local skybox=Instance.new("Folder")
 skybox.Name="Stars"
@@ -330,6 +332,7 @@ end
 
 local mint=rgb(88,255,177)
 local violet=rgb(198,126,255)
+local gateOptics={}
 local function gateway(site)
     local axis=CFrame.lookAt(site.pos,Vector3.zero)*R(math.pi/2,0,0)
     Civil.place("Waymark",space,axis*C(91,23,0)*R(-math.pi/2,0,0),4)
@@ -359,7 +362,11 @@ local function gateway(site)
         part(space,arm*C(0,0,-13),V(23,44,2),glow,neon).Transparency=.27
     end
     local core=ball(space,site.pos,9,glow,neon)
-    M.glow(core,166,glow,.21)
+    -- Soft local corona, not the native radial flare. The original emissive
+    -- core and route-coloured ring remain at full strength for navigation.
+    local halo=M.glow(core,128,glow,1,"rbxasset://textures/ui/InGameMenu/BackgroundGlow.png")
+    gateOptics[space]=gateOptics[space] or {}
+    table.insert(gateOptics[space],{image=halo,pos=site.pos,alpha=1})
 end
 
 local function tradeSector(sys)
@@ -662,6 +669,24 @@ function Scene.setLocation(id,active)
         Light.FogColor=amber and rgb(171,72,48) or rgb(40,20,59)
     end
     sceneId,sceneSurface=id,active
+end
+
+local function updateGateOptics(parent,eye)
+    local gates=parent and gateOptics[parent]
+    if not gates or not eye then return end
+    for _,g in ipairs(gates) do
+        -- At docking distance even 128m spans much of the viewport. Fade
+        -- just the nonfunctional halo smoothly; do not dim core or lamps.
+        local t=math.clamp(((eye-g.pos).Magnitude-60)/120,0,1)
+        local alpha=1-.80*t*t*(3-2*t)
+        if g.alpha~=alpha then g.image.ImageTransparency=alpha;g.alpha=alpha end
+    end
+end
+
+function Scene.nebula(id,mode,eye,dt,transition)
+    local parent=mode=="space" and not transition and not sceneSurface and sceneId==id and sectors[id] or nil
+    updateGateOptics(parent,eye)
+    NebulaDetail.update(NebulaField,parent,id,eye,dt,Light)
 end
 
 -- An own-station projection is a local visual, never a shared physical plot.

@@ -101,10 +101,11 @@ function Collisions.ships(w)
     for _,s in pairs(w.players) do
         if s.mode=="space" or s.mode=="surface" then table.insert(list,s) end
     end
+    local playerCount=#list -- Player pairs are already unconditionally ghosted below.
     for _,e in ipairs(w.enemies) do if e.hp>0 then table.insert(list,e) end end
     for _,b in ipairs(w.haulers) do table.insert(list,b) end
     for i,a in ipairs(list) do
-        for j=i+1,#list do
+        for j=math.max(i+1,playerCount+1),#list do
             local b=list[j]
             if (a.mode or "space")== (b.mode or "space") and (a.cargo or a.hp>0) and (b.cargo or b.hp>0) then
                 -- Player contact outside PvP must never grief cooperative
