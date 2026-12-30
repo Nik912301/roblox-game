@@ -41,8 +41,12 @@ function D.ship(m,id,l,e)
                 for j=0,2 do panel(m,at(wing*.62,.82,j*1.35-1.6),V(3.2,.42,.67),silver,Enum.Material.DiamondPlate) end
                 panel(m,at(wing*.95,1.06,-.4),V(.7,.19,2.2),glow,neon)
             elseif e==4 then
-                -- Ambusher: flat dark wing with muted marker at the tip.
-                panel(m,at(wing*.84,.03,-.35)*R(0,-s*.55,0),V(4.5,.24,2.5),ink,nil,"fin")
+                -- Ambusher: paired raised, faceted cowls, distinct from the
+                -- Interceptor's flat wing. Retain the existing lateral projection.
+                local slope=.27
+                local projected=math.cos(.55)*4.5+math.sin(.55)*2.5
+                local width=(projected-math.sin(.55)*2.5-math.cos(.55)*math.sin(slope)*1.0)/(math.cos(.55)*math.cos(slope))
+                panel(m,at(wing*.84,.62,-.35)*R(0,-s*.55,-s*slope),V(width,1.0,2.5),rgb(104,120,139),Enum.Material.DiamondPlate,"fin")
                 panel(m,at(wing*.96,.21,-2),V(.3,.08,.8),glow,neon)
             end
         end

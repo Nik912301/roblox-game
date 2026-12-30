@@ -71,7 +71,7 @@ id_ed25519*
 # The only playable release. Keep Studio and test copies local.
 *.rbxl
 *.rbxlx
-!/Perigee-Frontier-Design-IV.rbxlx
+!/Perigee-Frontier-Design-V.rbxlx
 *.rbxm
 *.rbxlx.*
 *.rbxl.*

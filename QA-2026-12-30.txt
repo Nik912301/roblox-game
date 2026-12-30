@@ -1,8 +1,33 @@
-Visual-only changes to Basalt, Glacier and FrostFan (47 parts, outer AABB, refs, names, flags preserved) and Strizh/Shilo silhouettes (185 fixture configurations, 54 changed, 33 base parts each, same envelope and module/equipment attachment points). Offline contact sheets use actual source geometry and approximate shading, not screenshots. Unchanged other models, scene, audio IDs, gameplay. Compile and controls passed; no further repeated full suites. Studio rendering, FPS and actual audio playback not tested.
+PERIGEE DESIGN V - PROGRAMMATIC QA 2026-12-30
+Reproducible build: PASS 18 scripts, 18 models (460 parts), 9 original WAV, --release MATCH.
+Integrated client compile + controls + UI layout (135 scenarios, 11,669 views, 118,774 button bounds):
 PASS Luau compilation 38 files
 [Perigee] Client online
 [Perigee] Client mode	space	nacre
 [Perigee] Client mode	dock	nacre
-Controls PASS input, toggle, mouse axes, no lift, map, object, chat, menu, focus, dock, NPC fade and outline
+[Perigee] Client mode	space	nacre
+Controls PASS controls, dock, NPC visual and read-only shipyard preview lifecycle
+nacre PASS UI layout 45 scenarios 3993 views 43121 button bounds
+thalas PASS UI layout 45 scenarios 3813 views 38351 button bounds
+rune PASS UI layout 45 scenarios 3863 views 37302 button bounds
 
-Release SHA-256 cd510ff49dc8535270a778514da8b79f3204ca0da5f3f4549f28beef50c79ca2
+Targeted structural checks: UI preview is read-only, visible only in shipyard, active ship restored after departure; all candidate loadouts constrained to actual levels. Scene asteroid cluster geometry unchanged, Neon 9 to 1; Inea orbital geometry unchanged, atmospheric bands softened; 70 hills/slopes inside original decorative OBB, six ice patches within floor; 435 RNG calls and RNG state unchanged. NPC variant4 two decorative panels only, 185 fixture scenarios passed; other NPC and ship signatures unchanged. No audio or game balance changes.
+
+Prior live smoke test (Design IV, not Design V):
+PERIGEE DESIGN IV — live Roblox Studio smoke test, 2026-12-30
+Base: 7e52bb5cfa954c1826e110439ab0bf5d48adc5ff
+Verified local .rbxlx SHA-256 after stopping test:
+cd510ff49dc8535270a778514da8b79f3204ca0da5f3f4549f28beef50c79ca2
+
+Observed:
+- Client/server online and initial dock rendered. Strizh has 28 shield, 0 armor, 78 hull, 100 energy; 100 credits. Ship silhouette, HUD, map, active quests visible.
+- Depart, select map course to Rossyp (4.47km), autopilot cruise 467m/s, stops 113m from goal at 0m/s. Cobalt interact prompt visible; no collision/damage during route.
+- Course to Inea (8.87km); orbit at 863m, F descent, crystal sample markers on surface, H ascent, atlas 1/6. Descent/ascent did not damage craft.
+- Approach Razlom; risk countdown then danger, hostile Osa 01 target, red outline, 80 HP, active incoming attacks. Shield 28 to 0; hull 78 to 51; return H succeeds and dock repairs to full. Test observation, not exhaustive combat coverage.
+- Shipyard compares Strizh/Shilo statistics correctly and refuses unaffordable purchase; selected model does not update, visual UX issue.
+- Test-only market: battery bought at 30 (credits 100 to 70, cargo 0 to 1); sold at 22 (credits 92, cargo back to 0), Talas displays buy 49 and sell 40. No real money.
+- Faction list shows 4 contracts; pinned Map of Two Worlds and saw it under active quests in flight. Lens interaction grants +30 (92 to 122), unlocks gate. Flight to gate, F transitions Neira to Talas; local return docks at Priliv. N selects visible Priliv without cancelling active autopilot.
+- SoundService: original Orbit loaded 56 s, Playing true, positive PlaybackLoudness (75.97/64.784/80.326) and time position advances; original Engine loaded 9 s, Playing true, positive loudness in motion; Pressure loaded 44 s, playing with positive PlaybackLoudness 49–52 during danger, stopped in safe dock. These verify runtime audio signal but not acoustic sound quality at speakers; recording unsupported by current model. Other sound assets not individually auditioned.
+- No CreatorOutput game errors or matching sound-load errors in inspected current Studio log. Stop test returned editor; no production saves, no save/publish action. Original file hash unchanged.
+
+Visual feedback: oversized neon cobalt center loses facets at close range; Inea horizon blocky straight walls and flat blue floor; orbital Inea strong regular bands and monochromatic near camera; many stations basic flat surfaces, but gas giant and gates readable. Shipyard preview issue listed above.

@@ -23,7 +23,7 @@ local UI={}
 local Fx=require(script.Parent:WaitForChild("Fx"))
 local root,scale,dock,flight,overlay,send,menu,hud,notices
 local page=1
-local shipyardChoice
+local shipyardChoice,shipyardFit
 local advancedFactions=false
 -- Local learning checklist, never a gameplay gate or a persisted quest.
 local learned={flight=false,course=false,returned=false}
@@ -416,9 +416,12 @@ dockPage=function(s)
         end
         line(body,156,408)
         local id=shipyardChoice
+        local candidate=table.clone(p)
+        candidate.ship=id
+        shipyardFit=A.loadout(candidate)
         local selectedHull=choices[id]
         local base,fit=selectedHull.base,selectedHull.stats
-        label(body,0,158,408,20,base.name.."  /  "..base.kind.."  •  база → модули",16,ice,bold)
+        label(body,0,158,408,20,(p.ship==id and "Активен: " or "Предпросмотр: ")..base.name.."  •  база → модули",16,ice,bold)
         label(body,0,178,408,18,roles[id],14,white)
         local names={"Корпус","Щит","Броня","Трюм"}
         local keys={"hp","shield","armor","hold"}
@@ -1050,6 +1053,12 @@ function UI.toggleGuide()
     if mapOpen and not guideRegion then switchPage(system.id) else UI.toggleMap(true) end
 end
 function UI.isMap() return mapOpen end
+-- This is display-only, not a command, and is invalid outside the visible shipyard.
+function UI.shipyardPreview()
+    if snap and snap.mode=="dock" and page==3 and dock.Visible and not mapOpen and shipyardChoice~=snap.p.ship then
+        return shipyardChoice,shipyardFit
+    end
+end
 -- N previews a site without changing the route. G confirms the open card.
 local function courseChoice()
     if object and object.index and system.sites[object.index]==object then return object end

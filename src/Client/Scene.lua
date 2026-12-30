@@ -49,11 +49,12 @@ end
 local function planet(site,col,atmo)
     local d=site.solid*2
     local gas=site.id=="gas"
-    local body=ball(space,site.pos,d,gas and rgb(169,105,73) or col,Enum.Material.SmoothPlastic)
-    body.Reflectance=gas and .018 or .035
-    ball(space,site.pos,d*1.015,atmo,neon).Transparency=.92
-    ball(space,site.pos,d*1.04,atmo,neon).Transparency=.95
-    M.glow(body,d*1.85,atmo,.15,"rbxasset://textures/ui/InGameMenu/BackgroundGlow.png")
+    local iceColor=col:Lerp(rgb(133,181,203),.42)
+    local body=ball(space,site.pos,d,gas and rgb(169,105,73) or iceColor,gas and Enum.Material.SmoothPlastic or Enum.Material.Glacier)
+    body.Reflectance=gas and .018 or .025
+    ball(space,site.pos,d*1.015,atmo,neon).Transparency=gas and .92 or .957
+    ball(space,site.pos,d*1.04,atmo,neon).Transparency=gas and .95 or .98
+    M.glow(body,d*1.85,atmo,gas and .15 or .36,"rbxasset://textures/ui/InGameMenu/BackgroundGlow.png")
     local frame=C(site.pos)*R(-.26,0,.32)
     -- The warm giant has coherent atmospheric belts; the colder world has
     -- a blue equator and brighter polar haze. These are stylized static layers.
@@ -62,10 +63,10 @@ local function planet(site,col,atmo)
         local y=d*i/15
         local width=math.sqrt(d*d-4*y*y)
         local polar=math.abs(i)/6
-        local bandColor=gas and belts[i+7] or rgb(56,132,180):Lerp(rgb(204,232,240),polar^1.6)
-        local band=part(space,frame*C(0,y,0)*R(0,0,math.pi/2),V(d*rand(.013,.05),width*1.007,width*1.007),bandColor,Enum.Material.SmoothPlastic,"cylinder")
+        local bandColor=gas and belts[i+7] or iceColor:Lerp(rgb(214,232,237),polar^3*.55)
+        local band=part(space,frame*C(0,y,0)*R(0,0,math.pi/2),V(d*rand(.013,.05),width*1.007,width*1.007),bandColor,gas and Enum.Material.SmoothPlastic or Enum.Material.Glacier,"cylinder")
         local opacity=rand(.54,.89)
-        band.Transparency=gas and math.clamp(opacity-.10,.47,.79) or math.clamp(opacity+.07-polar*.14,.53,.88)
+        band.Transparency=gas and math.clamp(opacity-.10,.47,.79) or math.clamp(opacity+.29-polar^3*.16,.78,.96)
     end
     if gas then
         local tilt=C(site.pos)*R(.23,0,-.34)
@@ -118,7 +119,11 @@ local function outposts()
     local b=A.byId.belt.pos
     for i=1,9 do
         local cf=C(b)*R(0,2.4*i,.45)*C(26,rand(0,29),0)
-        part(space,cf,V(8,rand(26,51),9),cyan,neon,"wedge")
+        -- Keep the cobalt landmark at the same radius, but let its mineral
+        -- faces catch real light rather than making the entire cluster emissive.
+        local material=i==1 and neon or Enum.Material.Glass
+        local crystal=part(space,cf,V(8,rand(26,51),9),i==1 and rgb(77,169,193) or (i%3==0 and rgb(116,187,203) or rgb(48,111,139)),material,"wedge")
+        if i==1 then crystal.Transparency=.23 else crystal.Reflectance=.08 end
     end
     local lab=C(A.byId.lab.pos)*R(.32,-.6,.18)
     Civil.place("Prism",space,lab*C(0,-70,0),3,"spectrum")
@@ -172,7 +177,15 @@ end
 
 local function surface()
     local base=A.surface
-    part(ground,C(base-V(0,24,0)),V(2000,22,2000),rgb(116,172,196),Enum.Material.Ice)
+    part(ground,C(base-V(0,24,0)),V(2000,22,2000),rgb(130,174,195),Enum.Material.Glacier)
+    -- Six shallow, translucent, broad ice patches; these are contained within
+    -- the floor footprint and never act as obstacles or new landing targets.
+    for i=1,6 do
+        local a=i*math.pi/3
+        local center=base+V(420*math.sin(a),-12.94,420*math.cos(a))
+        local patch=part(ground,C(center)*R(0,a,math.pi/2),V(.08,420,680),i%2==0 and rgb(200,218,224) or rgb(104,151,179),Enum.Material.Ice,"cylinder")
+        patch.Transparency=.63
+    end
     -- Ice fields follow broad geographic belts, not alternating random blocks.
     local strata={rgb(129,175,199),rgb(172,208,221),rgb(206,225,230),rgb(115,158,187)}
     Civil.place("Strata",ground,C(base+V(31,-13,-36))*R(0,-.7,0),3)
@@ -184,11 +197,19 @@ local function surface()
         local belt=math.floor((a%(math.pi*2))/(math.pi*.5))+1
         local color=strata[belt]:Lerp(rgb(218,232,236),math.clamp((h-160)/350,0,.52))
         local mat=h<150 and Enum.Material.Ice or Enum.Material.Glacier
-        part(ground,cf,V(rand(115,255),h,rand(100,270)),color,mat,"wedge")
+        local w,d=rand(115,255),rand(100,270)
+        -- Diagonal slopes and low rounded moraine, contained in the original
+        -- decorative WedgePart box. Keep the exact old random-number sequence.
+        local mound=i%5==0
+        local height=h*(mound and .46 or (.62+.14*(math.sin(a*2)+1)))
+        local turn=(i%2==0 and math.pi or 0)+.38*math.sin(3*a)
+        local c,s=math.abs(math.cos(turn)),math.abs(math.sin(turn))
+        local fit=math.min(1,w/(c*w+s*d),d/(s*w+c*d))
+        part(ground,cf*C(0,-(h-height)*.5,0)*R(0,turn,0),V(w*fit,height,d*fit),color,mat,mound and "ball" or "wedge")
     end
     for _,v in ipairs(A.samples) do
         local cf=C(base+v)
-        ring(ground,cf*C(0,-12,0),42,2,1,14,cyan,neon)
+        ring(ground,cf*C(0,-12,0),42,2,1,14,rgb(103,185,203),neon,.48)
         Civil.place("FrostFan",ground,cf*C(0,-9,0),4.4)
     end
     local orb=ball(ground,base+V(680,450,-1700),650,rgb(208,115,91),Enum.Material.SmoothPlastic)

@@ -185,13 +185,19 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             issued,index=nil,nil
             assert(list["Стриж"])()
             assert(not issued,"Preview initiated a ship command")
+            local model,fit=UI.shipyardPreview()
+            local starterProfile=table.clone(profile) starterProfile.ship=1
+            assert(model==1 and fit==A.loadout(starterProfile),"wrong preview appearance")
+            assert(profile.ship==4,"preview changed real hull")
             assert(verify()["Разгрузить"])()
             assert(not issued,"Overfull hull initiated a ship command")
             assert(verify()["Баржа"])()
+            assert(not UI.shipyardPreview(),"active ship should use its existing model")
             assert(verify()["Активен"])()
             assert(not issued,"Active hull initiated duplicate purchase")
             profile.cells=0 s.seq+=1 UI.update(s)
             assert(verify()["Оплот"])()
+            assert(UI.shipyardPreview()==5)
             assert(not issued,"Selection initiated purchase")
             assert(verify()["Купить 4900 кр."])()
             assert(issued=="ship" and index==5)
@@ -201,6 +207,7 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             profile.owned["4"],profile.owned["5"]=priorBarge,priorHeavy
             s.seq+=1 UI.update(s)
             verify()["База"]()
+            assert(not UI.shipyardPreview(),"preview outside shipyard")
             buttons=verify()
         end
         if cases==1 then

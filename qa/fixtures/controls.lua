@@ -40,12 +40,18 @@ function panel.steering(v) panel.enabled=v end
 function panel.isMap() return panel.map end
 function panel.toggleMap() panel.map=not panel.map end
 function panel.pickObject() panel.picks+=1 end
+function panel.shipyardPreview() return panel.preview,panel.previewFit end
 local courses=0
 function panel.go() courses+=1 end
-local function model(_,_,enemy)
+local ownModels={}
+local function model(parent,id,enemy,fit)
     local part={IsA=function(_,kind) return kind=="BasePart" end}
     if enemy then graphics.part=part end
-    return {PivotTo=none,Destroy=none,GetDescendants=function() return {part} end}
+    local m={Parent=parent,id=id,fit=fit,GetDescendants=function() return {part} end}
+    function m:Destroy() self.destroyed=true self.Parent=nil end
+    function m:PivotTo(pose) self.pose=pose end
+    if not enemy then table.insert(ownModels,m) end
+    return m
 end
 local script={Parent={WaitForChild=child,Fx={frame=function() return 0 end,state=none,scan=none,jump=none},UI=panel,Models={ship=model},Scene={build=none,setLocation=none,effects=none,ward=none}}}
 local function client()
@@ -100,4 +106,28 @@ input.WindowFocused.fn() press("C") draw() assert(panel.enabled)
 press("C") draw() freed()
 press("C") draw() snap.mode="dock" sync() draw() freed()
 press("G") assert(courses==1)
-return "PASS input, toggle, mouse axes, no lift, map, object, chat, menu, focus, dock, NPC fade and outline"
+local real=ownModels[1]
+local sentBefore=#sent
+panel.preview,panel.previewFit=2,120
+draw()
+local racer=ownModels[#ownModels]
+assert(racer~=real and racer.id==2 and racer.fit.speed==1 and racer.fit.hp==2)
+assert(racer.Parent==workspace and racer.pose and real.Parent==nil and not real.destroyed)
+draw()
+assert(ownModels[#ownModels]==racer,"preview recreated every frame")
+panel.preview,panel.previewFit=5,0
+draw()
+local heavy=ownModels[#ownModels]
+assert(racer.destroyed and heavy.id==5 and heavy.Parent==workspace and real.Parent==nil)
+panel.preview=nil panel.previewFit=nil
+draw()
+assert(heavy.destroyed and real.Parent==workspace and not real.destroyed)
+panel.preview,panel.previewFit=2,0
+draw()
+local beforeLaunch=ownModels[#ownModels]
+assert(#sent==sentBefore,"preview sent command")
+snap.mode="space" sync() draw()
+assert(beforeLaunch.destroyed and real.Parent==workspace and snap.p.ship==1)
+-- A stale UI return must not create a preview after the authoritative launch.
+assert(ownModels[#ownModels]==beforeLaunch)
+return "PASS controls, dock, NPC visual and read-only shipyard preview lifecycle"

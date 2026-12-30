@@ -14,6 +14,7 @@ local UI=require(script.Parent:WaitForChild("UI"))
 local player=Players.LocalPlayer
 local Fx=require(script.Parent:WaitForChild("Fx"))
 local levelKey
+local previewShip,previewId,previewFit
 local key=Enum.KeyCode
 local C,R,V=CFrame.new,CFrame.Angles,Vector3.new
 local snap,ship,shipId,mode,pose,systemId
@@ -117,6 +118,21 @@ local function fittings(key,id)
     end
     l.rare=math.floor(n/100000)==2
     return l
+end
+-- A second local model is confined to the dock display. The authoritative
+-- ship, appearance stamp, input and replicated profile never become a preview.
+local function displayedShip()
+    local id,fit
+    if mode=="dock" then id,fit=UI.shipyardPreview() end
+    if id~=previewId or fit~=previewFit then
+        if previewShip then previewShip:Destroy() end
+        previewShip=id and M.ship(workspace,id,false,fittings(fit,id)) or nil
+        if previewShip then previewShip.Name="ShipyardPreview" end
+        previewId,previewFit=id,fit
+    end
+    local parent=not previewShip and mode~="down" and workspace or nil
+    if ship.Parent~=parent then ship.Parent=parent end
+    return previewShip or ship
 end
 -- The existing red hostile outline never changes; this extra in-world
 -- silhouette cue reflects the authoritative elite phase without flashing.
@@ -311,8 +327,9 @@ Run:BindToRenderStep("PerigeeCamera",Enum.RenderPriority.Camera.Value+5,function
         cam.FieldOfView+=(fov-cam.FieldOfView)*blend
     end
     cam.CFrame*=CFrame.new(0,0,3*warp)*CFrame.Angles(0,0,.027*warp)
-    ship:PivotTo(pose)
-    Fx.scan(ship,snap.research or snap.scan)
+    local visibleShip=displayedShip()
+    visibleShip:PivotTo(pose)
+    if visibleShip==ship then Fx.scan(ship,snap.research or snap.scan) end
     cam.Focus=pose
     UI.render(cam,contacts)
 end)
