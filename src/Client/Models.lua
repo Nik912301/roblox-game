@@ -56,6 +56,34 @@ function M.ring(parent,origin,radius,width,height,count,col,mat,opacity)
     end
 end
 
+-- Damage visuals are a caller-owned state, independent of physical geometry.
+-- Only a few base hull faces change, never lights, glass, fittings or boss cues.
+local soot=rgb(52,46,43)
+local function ventState(state)
+    if not state then return end
+    local enabled=state.stage==2 and state.visible==true
+    if state.vent.Enabled~=enabled then
+        state.vent.Enabled=enabled
+        if not enabled then state.vent:Clear() end
+    end
+end
+function M.damage(state,hp,maximum)
+    if not state or type(hp)~="number" or type(maximum)~="number" or maximum<=0 then return end
+    local ratio=math.clamp(hp/maximum,0,1)
+    local stage=ratio<=.35 and 2 or ratio<=.65 and 1 or 0
+    if state.stage~=stage then
+        state.stage=stage
+        local wear=stage==2 and .54 or stage==1 and .25 or 0
+        for _,mark in ipairs(state.marks) do mark.part.Color=wear==0 and mark.color or mark.color:Lerp(soot,wear) end
+        ventState(state)
+    end
+end
+function M.damageVisible(state,visible)
+    if not state or state.visible==visible then return end
+    state.visible=visible
+    ventState(state)
+end
+
 function M.ship(parent,id,enemy,levels,variant)
     local model=Instance.new("Model")
     model.Name=enemy and "Ash" or "Vessel"
@@ -72,15 +100,42 @@ function M.ship(parent,id,enemy,levels,variant)
     local cargo=not enemy and id==4
     local racer=not enemy and id==2
     local heavy=not enemy and id==5
+    local damage={stage=0,visible=false,marks={}}
     local function hull(cf,size,color,shape,mat)
         return part(model,cf,size,color,mat,shape)
     end
+    local function scar(p)
+        table.insert(damage.marks,{part=p,color=p.Color})
+        return p
+    end
     hull(C(0,0,.8),V(3.2,1.8,9),black)
-    hull(C(0,.35,-3-length/2),V(racer and 2.35 or 3,1.85,9+length),body,"wedge",heavy and Enum.Material.DiamondPlate or nil)
+    scar(hull(C(0,.35,-3-length/2),V(racer and 2.35 or 3,1.85,9+length),body,"wedge",heavy and Enum.Material.DiamondPlate or nil))
     hull(C(0,-.39,-3-length/2)*R(0,0,math.pi),V(racer and 2.25 or 2.85,.56,9+length),steel,"wedge")
     hull(C(0,1.14,-1.05)*R(-.12,0,0),V(racer and 1.55 or 2.15,starter and 1.10 or (racer and 1.20 or 1.65),5.2),cargo and rgb(45,76,80) or (survey and rgb(41,104,121) or (heavy and rgb(32,56,71) or rgb(23,67,92))),(cargo or heavy) and "block" or "ball",Enum.Material.Glass)
     hull(C(0,1.26,.98),V((starter or racer) and 1.55 or 2.25,(starter or racer) and .65 or 1.1,1.3),starter and body or black,(starter or racer) and "wedge" or nil)
-    hull(C(0,1.3,2.7)*R(0,math.pi,0),V(2.5,1.12,3.8),body,"wedge")
+    local stern=hull(C(0,1.3,2.7)*R(0,math.pi,0),V(2.5,1.12,3.8),body,"wedge")
+    scar(stern)
+    -- A low-rate, neutral vapour leak, not flame/explosion. The existing
+    -- built-in smoke texture is already used by the orbital backdrop.
+    local nozzle=Instance.new("Attachment")
+    nozzle.Name="DamageVent"
+    nozzle.Position=V(.65,.50,-.45)
+    nozzle.Parent=stern
+    local vent=Instance.new("ParticleEmitter")
+    vent.Name="HullVapour"
+    vent.Texture="rbxasset://textures/particles/smoke_main.dds"
+    vent.Enabled=false
+    vent.Rate=3
+    vent.Lifetime=NumberRange.new(.55,.95)
+    vent.Speed=NumberRange.new(2,5)
+    vent.SpreadAngle=Vector2.new(16,16)
+    vent.EmissionDirection=Enum.NormalId.Top
+    vent.LightEmission=0
+    vent.Color=ColorSequence.new(rgb(132,145,151),rgb(77,91,100))
+    vent.Size=NumberSequence.new({NumberSequenceKeypoint.new(0,.45),NumberSequenceKeypoint.new(1,2.2)})
+    vent.Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,.84),NumberSequenceKeypoint.new(.24,.58),NumberSequenceKeypoint.new(1,1)})
+    vent.Parent=nozzle
+    damage.vent=vent
     hull(C(0,1.93,.74),V(.9,.08,.23),light,nil,neon)
     for _,side in ipairs({-1,1}) do
         local function at(x,y,z) return C(side*x,y,z) end
@@ -99,7 +154,8 @@ function M.ship(parent,id,enemy,levels,variant)
             wingZ=racer and 1.65 or 1.4
             a=side*sweep
         end
-        hull(at(span*.68,-.07,wingZ)*R(0,-a,side*.075),V(wingLength,.61,wingWidth),cargo and rgb(97,100,95) or (heavy and rgb(63,77,93) or body),nil,(cargo or heavy) and Enum.Material.DiamondPlate or nil)
+        local wingFace=hull(at(span*.68,-.07,wingZ)*R(0,-a,side*.075),V(wingLength,.61,wingWidth),cargo and rgb(97,100,95) or (heavy and rgb(63,77,93) or body),nil,(cargo or heavy) and Enum.Material.DiamondPlate or nil)
+        if side==1 then scar(wingFace) end
         hull(at(span*.67,.255,(starter or racer) and (wingZ+.12) or 1.52)*R(0,-a,side*.075),V(wingLength-.2,.09,racer and .39 or .67),survey and rgb(161,208,220) or (heavy and rgb(142,167,182) or trim),survey and "wedge" or nil,survey and Enum.Material.Glass or nil)
         hull(at(span*1.05,.26,enemy and -.9 or 3.2),V(.73,.91,4),steel,"wedge")
         hull(at(span*1.05,.14,enemy and -1 or 3.35),V(.35,.25,3.6),light,nil,neon)
@@ -137,6 +193,6 @@ function M.ship(parent,id,enemy,levels,variant)
     Detail.ship(model,id,levels,variant)
     model.WorldPivot=CFrame.identity
     model.Parent=parent
-    return model
+    return model,damage
 end
 return M

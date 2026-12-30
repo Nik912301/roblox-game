@@ -6,7 +6,7 @@ local Gui=game:GetService("GuiService")
 local Chat=game:GetService("TextChatService")
 local root=game.ReplicatedStorage:WaitForChild("Perigee")
 local remote=root:WaitForChild("Link")
-root:WaitForChild("Atlas")
+local A=require(root:WaitForChild("Atlas"))
 local M=require(script.Parent:WaitForChild("Models"))
 local Civil=require(script.Parent:WaitForChild("Civil"))
 local Scene=require(script.Parent:WaitForChild("Scene"))
@@ -18,6 +18,7 @@ local previewShip,previewId,previewFit
 local key=Enum.KeyCode
 local C,R,V=CFrame.new,CFrame.Angles,Vector3.new
 local snap,ship,shipId,mode,pose,systemId
+local shipDamage,shipMax
 local contacts,others={},{}
 local queued,cut
 local drag,firing=false,false
@@ -143,8 +144,10 @@ local bossVisual={
     recover={color=Color3.fromRGB(178,144,230),opacity=.38},
 }
 local function vessel(id,hostile,courier,caravan,variant,fit)
-    local model=courier and Civil.place(caravan and "Caravan" or "Courier",workspace,CFrame.identity,caravan and 1.1 or 1.35) or M.ship(workspace,id,hostile,fittings(fit,id),variant)
-    local obj={model=model,id=id,parts={},lights={},trails={},fade=0}
+    local model,damage
+    if courier then model=Civil.place(caravan and "Caravan" or "Courier",workspace,CFrame.identity,caravan and 1.1 or 1.35)
+    else model,damage=M.ship(workspace,id,hostile,fittings(fit,id),variant) end
+    local obj={model=model,id=id,parts={},lights={},trails={},fade=0,damage=damage}
     if hostile and variant==5 then obj.bossLights={} end
     for _,v in ipairs(model:GetDescendants()) do
         if v:IsA("BasePart") then
@@ -197,11 +200,24 @@ local function visibility(obj,dt,distance)
             p.Transparency+=(style.opacity-p.Transparency)*blend
         end
     end
+    -- Do not let vapour reveal a distant/fully faded hostile model.
+    M.damageVisible(obj.damage,alpha>.8 and distance<1050)
     if obj.alpha==alpha then return end
     obj.alpha=alpha
     for _,v in ipairs(obj.parts) do v.LocalTransparencyModifier=1-alpha end
     for v,base in pairs(obj.lights) do v.ImageTransparency=1-(1-base)*alpha end
     for _,trail in ipairs(obj.trails) do trail.Enabled=alpha>.8 end
+end
+local hullStep
+for _,module in ipairs(A.modules) do if module.key=="hp" then hullStep=module.step break end end
+local function contactMaximum(e)
+    if e.courier then return end
+    if not e.ship then local spec=A.enemies[e.id] return spec and spec.hp end
+    local hull=A.ships[e.ship]
+    if not hull or type(e.fit)~="number" or not hullStep then return end
+    -- Network loadout includes the capped HP module level in its tens digit;
+    -- rare fitting bonuses affect armor/shield, not structural HP.
+    return hull.hp+math.min(math.floor(e.fit/10)%10,hull.caps.hp)*hullStep
 end
 local function sync(list)
     local current={}
@@ -217,6 +233,7 @@ local function sync(list)
             obj.fit,obj.variant=e.fit,variant
         end
         if obj.bossLights then obj.bossPhase=e.bossPhase end
+        M.damage(obj.damage,e.hp,contactMaximum(e))
         obj.goal=CFrame.lookAt(e.pos,e.pos+e.dir)
         obj.pose=obj.pose or obj.goal
         current[e.id]=obj
@@ -234,7 +251,8 @@ local function apply(state,list,effects)
         levelKey=stamp
         if ship then ship:Destroy() end
         shipId=snap.p.ship
-        ship=M.ship(workspace,shipId,false,fittings(stamp,shipId))
+        ship,shipDamage=M.ship(workspace,shipId,false,fittings(stamp,shipId))
+        shipMax=A.stats(snap.p).hp
         if snap.mode=="down" then ship.Parent=nil end
     end
     if mode~=snap.mode or systemId~=snap.p.system then
@@ -248,6 +266,8 @@ local function apply(state,list,effects)
         print("[Perigee] Client mode",mode,systemId)
     end
     if mode=="surface" and systemId=="rune" then Scene.signals(snap.p.beacons,snap.scan) end
+    M.damage(shipDamage,snap.hp,shipMax)
+    M.damageVisible(shipDamage,mode=="space" or mode=="surface")
     sync(mode=="dock" and {} or contacts)
     Scene.ward(snap.p,mode,snap.now)
     Scene.effects(effects,snap.pos)

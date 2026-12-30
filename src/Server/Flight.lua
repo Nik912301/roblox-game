@@ -162,7 +162,15 @@ function Flight.step(s,dt,t,enemies)
         local v=s.dir*thrust
         local response=thrust==0 and .82 or (s.vel:Dot(v)<0 and 4.1 or surface and 3.2 or boost and 1.35 or 1.8)
         if not surface and thrust~=0 then response*=power.accel end
-        s.vel=s.vel:Lerp(v*speed,1-math.exp(-dt*response))
+        local nextVel=s.vel:Lerp(v*speed,1-math.exp(-dt*response))
+        if boost and s.vel:Dot(v)>=0 then
+            -- Soften only forward boost gain: lateral steering, braking and
+            -- reverse response remain exactly as responsive as before.
+            local forward=s.vel:Dot(s.dir)
+            local limit=forward+math.max(0,speed*thrust-forward)*(1-math.exp(-dt*.85*power.accel))
+            nextVel-=s.dir*math.max(0,nextVel:Dot(s.dir)-limit)
+        end
+        s.vel=nextVel
     end
     s.pos+=s.vel*dt
     if surface then

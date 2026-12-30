@@ -137,3 +137,13 @@ Observed:
 - No CreatorOutput game errors or matching sound-load errors in inspected current Studio log. Stop test returned editor; no production saves, no save/publish action. Original file hash unchanged.
 
 Visual feedback: oversized neon cobalt center loses facets at close range; Inea horizon blocky straight walls and flat blue floor; orbital Inea strong regular bands and monochromatic near camera; many stations basic flat surfaces, but gas giant and gates readable. Shipyard preview issue listed above.
+
+FRONTIER FLIGHTWEAR — 30.12.2026
+Previous Multiplayer report above applies to the base release, not a repeated full suite.
+Build --release MATCH, physical model count 18 (460 parts), 9 original WAVs unchanged.
+SHA256 2bf06eae940f158a9d403ef4f41ae0bf95a5e4b07d124e3a3bc3913d1042ecfd
+Luau compilation 40 PASS; server ManualBoost PASS five hulls (t90 1.71 analytic old -> 2.73 measured new; unchanged top speed, energy, regen and normal response).
+Controls fixture extended for Atlas and damage lifecycle: PASS.
+FlightQA controls/hull/gate/collision/world PASS; all 248 routes, 100 round-trip legs PASS, ETA median 0.30s p90 0.67s worst 2.73s.
+Visual damage: 35 ship/variant/fitting fixtures PASS with exact previous geometry/materials/flags, clean initial colors, 3 marks at 65/35%, one low-rate emitter, reset/repair/clear; NPC/remote HP max filtering PASS.
+No new audio IDs, no live Studio, no production experience publication; actual appearance/audio/two-client smoke test remains unverified.

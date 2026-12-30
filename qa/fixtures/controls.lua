@@ -33,7 +33,7 @@ local link={OnClientEvent=event(),FireServer=function(_,cmd,u) table.insert(sent
 local workspace={CurrentCamera={FieldOfView=64}}
 local game={Players={LocalPlayer={UserId=5}},RunService=run,GetService=child,UserInputService=input,GuiService=gui,
     TextChatService={FindFirstChildOfClass=function() return bar end},StarterGui={SetCoreGuiEnabled=none},
-    ReplicatedStorage={WaitForChild=child,Perigee={WaitForChild=child,Link=link,Atlas={}}}}
+    ReplicatedStorage={WaitForChild=child,Perigee={WaitForChild=child,Link=link,Atlas={modules={{key="hp",step=24}},enemies={{hp=54}},stats=function() return {hp=78} end}}}}
 local panel={map=false,picks=0,render=none,update=none}
 function panel.build(_,fn) panel.toggle=fn end
 function panel.steering(v) panel.enabled=v end
@@ -51,15 +51,16 @@ local function model(parent,id,enemy,fit)
     function m:Destroy() self.destroyed=true self.Parent=nil end
     function m:PivotTo(pose) self.pose=pose end
     if not enemy then table.insert(ownModels,m) end
-    return m
+    m.damage={visible=false}
+    return m,m.damage
 end
-local script={Parent={WaitForChild=child,Fx={frame=function() return 0 end,state=none,scan=none,jump=none},UI=panel,Models={ship=model},Scene={build=none,setLocation=none,effects=none,ward=none}}}
+local script={Parent={WaitForChild=child,Fx={frame=function() return 0 end,state=none,scan=none,jump=none},UI=panel,Models={ship=model,damage=function(s,hp,maximum) if s then s.hp,s.maximum=hp,maximum end end,damageVisible=function(s,visible) if s then s.visible=visible end end},Scene={build=none,setLocation=none,effects=none,ward=none}}}
 local function client()
 --PILOT--
 end
 client()
-local snap={mode="space",p={system="nacre",ship=1},pos=O,dir=-Z,vel=O,bank=0,speed=0}
-local npc={id=1,pos=Z*2400,dir=Z}
+local snap={mode="space",p={system="nacre",ship=1},pos=O,dir=-Z,vel=O,bank=0,speed=0,hp=78}
+local npc={id=1,pos=Z*2400,dir=Z,hp=54}
 local function sync() link.OnClientEvent.fn(snap,{npc},{}) end
 panel.toggleGuide=panel.toggleMap
 local function press(k) input.InputBegan.fn({KeyCode=k},false) end
@@ -114,6 +115,7 @@ press("C") draw() freed()
 press("C") draw() snap.mode="dock" sync() draw() freed()
 press("G") assert(courses==1)
 local real=ownModels[1]
+assert(not real.damage.visible and real.damage.maximum==78,"hide damage in dock")
 local sentBefore=#sent
 panel.preview,panel.previewFit=2,120
 draw()
@@ -134,7 +136,7 @@ draw()
 local beforeLaunch=ownModels[#ownModels]
 assert(#sent==sentBefore,"preview sent command")
 snap.mode="space" sync() draw()
-assert(beforeLaunch.destroyed and real.Parent==workspace and snap.p.ship==1)
+assert(beforeLaunch.destroyed and real.Parent==workspace and snap.p.ship==1 and real.damage.visible)
 -- A stale UI return must not create a preview after the authoritative launch.
 assert(ownModels[#ownModels]==beforeLaunch)
 return "PASS controls, dock, NPC visual and read-only shipyard preview lifecycle"

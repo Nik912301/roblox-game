@@ -12,7 +12,7 @@ const root=dirname(here)
 if(process.argv[2]!=='--suite'){
     const suites=process.argv.includes('--offline-flight')?['server','frontier','storage','transit','routes']:['server','frontier','storage','layout','controls']
     if(process.argv.includes('--extended')&&!suites.includes('routes')) suites.push('transit','routes')
-    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Frontier-Multiplayer.rbxlx'))
+    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Frontier-FlightWear.rbxlx'))
     const failures=[]
     for(const name of suites){
         try {
@@ -23,7 +23,7 @@ if(process.argv[2]!=='--suite'){
     process.exit(failures.length ? 1 : 0)
 }
 const suite=process.argv[3]
-const serverCases=['Survey','Commerce','Expedition','Economy','Ward','Postal','PostalTrade','MultiplayerNPC']
+const serverCases=['Survey','Commerce','Expedition','Economy','Ward','Postal','PostalTrade','MultiplayerNPC','ManualBoost']
 // One process per scenario: the Luau WASM heap can retain allocated memory across tests.
 if(suite==='server'){
     const failures=[]
