@@ -1082,4 +1082,75 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
         assert(not UI.isMap())
     end
 end
+if profile.system=="nacre" then
+    -- First flight runs through the actual dock and ship HUD at both requested sizes.
+    profile.ship,profile.job,profile.progress,profile.kills=1,A.jobIndex.ore,0,0
+    profile.completed,profile.seen,profile.level={}, {}, {gun=0,hp=0,shield=0,speed=0,hold=0}
+    profile.cells,profile.silk,profile.ore=0,0,0
+    profile.beacons,profile.sail=0,false
+    profile.lots={cells={},silk={},ore={}}
+    profile.postal=nil
+    Chapter.restore(profile)
+    local function visibleText(t,text)
+        if not t.Visible then return false end
+        if t.class=="TextLabel" and t.Text==text then return true end
+        for _,child in ipairs(t.children) do if visibleText(child,text) then return true end end
+        return false
+    end
+    local function has(text) return visibleText(root,text) end
+    local sys=A.systems.nacre
+    for _,size in ipairs({{640,360},{1455,805}}) do
+        X,Y=unpack(size)
+        root.AbsoluteSize,root.AbsolutePosition=vec(X,Y),vec(0,0)
+        camera.ViewportSize=vec(X,Y)
+        left,right,top,bottom=0,0,58,58
+        window.Enabled,bar.Enabled=false,false
+        gui.Chat=nil
+        s.mode,s.pos,s.nav,s.speed,s.mine="dock",sys.byId.port.pos,nil,0,0
+        s.safe,s.zone,s.danger,s.pvp=true,nil,false,nil
+        s.target,s.pvpTarget,s.rocketAlert,s.elitePhase=nil,nil,nil,nil
+        s.rareStage,s.archiveProgress,s.research,s.neutralProgress,s.civilRelay,s.speedRelayLeft=nil,nil,nil,nil,nil,nil
+        profile.progress=0
+        issued=nil
+        s.seq+=1 UI.update(s) UI.render(camera,{}) UI.update(s)
+        assert(has("Первый полёт: Enter — вылет") and not issued)
+        verify()["Помощь пилоту"]()
+        verify()["Скрыть подсказку"]()
+        verify()["К контрактам"]()
+        verify()["База"]()
+        assert(not has("Первый полёт: Enter — вылет") and not issued)
+        verify()["Помощь пилоту"]()
+        verify()["Вернуть подсказку"]()
+        verify()["К контрактам"]()
+        verify()["База"]()
+        assert(has("Первый полёт: Enter — вылет") and not issued)
+        s.mode="space" s.seq+=1 UI.update(s) UI.update(s)
+        assert(has("Первый полёт: G — курс к Россыпи") and not issued)
+        s.pos=sys.byId.belt.pos s.speed=50 UI.update(s)
+        assert(has("Первый полёт: X — остановитесь у Россыпи"))
+        s.speed=0 UI.update(s)
+        assert(has("Первый полёт: F — добыть руду (0/6 т)"))
+        s.mine=5 UI.update(s)
+        assert(has("Первый полёт: Бур остывает — подождите"))
+        s.mine=0 profile.progress=6 UI.update(s)
+        assert(has("Первый полёт: H — вернитесь в порт") and not issued)
+        s.rocketAlert=3 UI.update(s)
+        assert(not has("Первый полёт: H — вернитесь в порт") and has("РАКЕТНАЯ ТРЕВОГА  •  3 с  /  H уход"))
+        s.rocketAlert=nil s.safe=false UI.update(s)
+        assert(not has("Первый полёт: H — вернитесь в порт"))
+        s.safe=true UI.update(s)
+        verify()["Журнал"]() verify()["Помощь пилоту"]()
+        verify()["Скрыть подсказку"]()
+        verify()["Закрыть  M"]()
+        UI.update(s) assert(not has("Первый полёт: H — вернитесь в порт") and not issued)
+        verify()["Журнал"]() verify()["Помощь пилоту"]()
+        verify()["Вернуть подсказку"]()
+        verify()["Закрыть  M"]()
+        UI.update(s) assert(has("Первый полёт: H — вернитесь в порт") and not issued)
+        profile.completed[A.jobs[profile.job].id]=true UI.update(s)
+        assert(not has("Первый полёт: H — вернитесь в порт"))
+        profile.completed={}
+        verify()
+    end
+end
 return "PASS UI layout",cases,"scenarios",pages,"views",seen,"button bounds"

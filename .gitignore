@@ -71,7 +71,7 @@ id_ed25519*
 # The only playable release. Keep Studio and test copies local.
 *.rbxl
 *.rbxlx
-!/Perigee-Frontier-Echoes.rbxlx
+!/Perigee-Frontier-First-Flight.rbxlx
 *.rbxm
 *.rbxlx.*
 *.rbxl.*

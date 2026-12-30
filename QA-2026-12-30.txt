@@ -214,3 +214,7 @@ Build SHA256 a9ae6762142176463c07aaa73a73c42893d8da5954cf709baa527920e734f931, 1
 
 FRONTIER AUDIBLE — 30.12.2026
 Build SHA256 ddfb4629d0d2e3fcb11a8b234ba40951ab49db9cce5a59feaf9c0c546b965540, 1811355 bytes; compile47 PASS. Combat-audio 3 focused cases PASS (shield/hull/down, existing radio, short built-in hit transients, test-only direct loaded/unloaded priority, bounded output, 0.72s throttle). Audio-mix 2 cases PASS (music-only SoundGroup, smooth duck/return, no repeat, UI/Bump unaffected). Real Transit user feedback: no audible hit; trigger chain confirmed; local Bump measured −33.92dBFS RMS, 96% energy <250Hz; built-in action_jump_land ~0.26s peak−20 RMS−31.67dBFS, more midrange; volume .85/.88 and mild EQ/pitch. No new uploads or asset IDs. No live confirmation of Audible yet, no repeated server/layout/routes.
+
+FRONTIER FIRST FLIGHT - 30.12.2026
+Candidate built from Echoes 635d290737c7a7871488908a850b3fb83711c8c1; SHA256 92b773a49f59ad4e5dafe3ae6514f29e45ddb751996ea00b5c2b832efce9e651, 1849864 bytes. Layout135 source scenarios, 12198 views / 129846 button bounds PASS; added initial ore HUD and Help local toggle in 640x360 and 1455x805, zero commands, cooldown, danger suppression, completion and return. Original economy, controls, server and assets unchanged. No Studio/actual gameplay/network/publishing. Previous sections are historical.
+Candidate repeated on exact new place: compile 47 files PASS, layout 135 scenarios PASS; build --release MATCH; git apply --check on Echoes PASS.

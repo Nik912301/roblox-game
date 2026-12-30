@@ -27,6 +27,14 @@ local shipyardChoice,shipyardFit
 local advancedFactions=false
 -- Local learning checklist, never a gameplay gate or a persisted quest.
 local learned={flight=false,course=false,returned=false}
+local firstTips=true
+-- Local, optional guidance; no progress, reward or command changes.
+local function firstFlightEligible(p)
+    if not firstTips or p.system~="nacre" or p.ship~=1 or p.job~=A.jobIndex.ore or p.kills>0 or p.seen.lab then return false end
+    for _,job in ipairs(A.jobs) do if p.completed[job.id] then return false end end
+    for _,level in pairs(p.level) do if level>0 then return false end end
+    return true
+end
 local pinnedJob
 local function pinKey(row)
     return row.site and A.archiveKey(row) or A.factionKey(row)
@@ -246,11 +254,15 @@ local function lessonRows(p)
         {done=upgrade,title="Первая прокачка",text="«Модули»: Обшивка улучшает корпус и броню. Цена "..bodyCost.." кр. (если доступен слот)."},
     }
 end
-local function drawLessons(parent,p,w,dy,y,font)
+local function drawLessons(parent,p,w,dy,y,font,onToggle)
     local rows=lessonRows(p)
     local count=0
     for _,row in ipairs(rows) do if row.done then count+=1 end end
-    label(parent,0,y,w,24,"ПЕРВЫЕ ШАГИ  •  "..count.."/5",font+3,ice,bold)
+    label(parent,0,y,w-166,24,"ПЕРВЫЕ ШАГИ  •  "..count.."/5",font+3,ice,bold)
+    button(parent,w-160,y,160,24,firstTips and "Скрыть подсказку" or "Вернуть подсказку",function()
+        firstTips=not firstTips
+        onToggle()
+    end,false,ice)
     for i,row in ipairs(rows) do
         local top=y+28+(i-1)*dy
         label(parent,0,top,w,20,(row.done and "✓  " or i..".  ")..row.title,font+1,row.done and ice or white,bold)
@@ -447,7 +459,7 @@ dockPage=function(s)
         if job and p.progress>=job.goal then
             button(body,0,237,408,40,"Забрать награду   +"..job.reward.." кр.",function() send("job",p.job) end,true)
         else
-            label(body,0,224,415,22,"G   "..route(p).name.."     /     M   Карта     /     Z   Захват",15,ice)
+            label(body,0,224,415,22,firstFlightEligible(p) and "Первый полёт: Enter — вылет" or ("G   "..route(p).name.."     /     M   Карта     /     Z   Захват"),15,ice)
             label(body,0,248,415,22,stats.rockets>0 and "ЛКМ   Лазеры     /     R   Ракета     /     H   Домой" or "ЛКМ   Лазеры     /     Без ракет     /     H   Домой",15,steel)
         end
         button(body,0,282,408,32,p.sail and "J    Чьи огни видны из дома" or "J    Экспедиция «Три огня»   →   Кромка",UI.expedition,false,amber)
@@ -638,7 +650,7 @@ dockPage=function(s)
         fieldRecords(records,p,408,73,13)
         button(body,0,265,408,38,"← Архив маршрутов",function() page=9 dockPage(snap) end,false,ice)
     elseif page==10 then
-        drawLessons(body,p,408,50,0,12)
+        drawLessons(body,p,408,50,0,12,function() dockPage(snap) end)
         button(body,0,280,198,31,"К контрактам",function() page=4 dockPage(snap) end,false,ice)
         button(body,210,280,198,31,"К модулям",function() page=2 dockPage(snap) end,false,ice)
     else
@@ -789,7 +801,7 @@ local function drawHelp(panel)
     label(panel,28,16,530,38,"ПОМОЩЬ ПИЛОТУ",24,white,bold)
     button(panel,598,18,176,32,"К задачам",function() switchPage("jobs") end,false,ice)
     local body=box(panel,28,70,880,430,ink,1)
-    drawLessons(body,p,880,76,0,17)
+    drawLessons(body,p,880,76,0,17,function() switchPage("help") end)
     local seq=snap.seq
     refreshMap=function()
         if snap.seq~=seq then switchPage("help") end
@@ -1820,6 +1832,26 @@ function UI.update(s)
     if s.mode=="down" then hud.job.Text=system.byId.port.name.."   /   Возвращение через "..(s.recoverIn or 0).." с" end
     hud.aim.Visible=s.mode=="space" and (s.target~=nil or s.pvpTarget~=nil)
     if s.mode=="space" and s.pvp then hud.extra.Text="P  Игрок PvP  •  Z  NPC  •  H  Уход" end
+    -- Replace just the existing third control line, never any combat/context alert.
+    if s.mode=="space" and firstFlightEligible(p) and s.safe and not s.zone and not s.danger and not s.pvp
+        and not s.target and not s.pvpTarget and not s.rocketAlert and not s.elitePhase
+        and not s.nav and not mouseMode and not object and not s.rareStage and not s.archiveProgress
+        and not s.research and not s.neutralProgress and not s.civilRelay and s.speedRelayLeft==nil
+        and (not site or site.id=="port" or site.id=="belt") then
+        local hint
+        if p.progress>=A.jobs[p.job].goal or A.cargo(p)>=stats.hold then
+            hint="H — вернитесь в порт"
+        elseif site and site.id=="belt" then
+            hint=s.speed>10 and "X — остановитесь у Россыпи"
+                or s.mine>0 and "Бур остывает — подождите"
+                or "F — добыть руду ("..p.progress.."/"..A.jobs[p.job].goal.." т)"
+        elseif dest and dest.id=="belt" then
+            hint="G — курс к Россыпи"
+        else
+            hint="M — найдите Россыпь на карте"
+        end
+        hud.extra.Text="Первый полёт: "..hint
+    end
 end
 
 -- Existing contact information gets a non-colour cue even while the name
