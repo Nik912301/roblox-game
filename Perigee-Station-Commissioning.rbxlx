@@ -30860,6 +30860,7 @@ local function rand(a,b) return rng:NextNumber(a,b) end
 local Fx=require(script.Parent:WaitForChild("Fx"))
 local Detail=require(script.Parent:WaitForChild("Detail"))
 local RaidDetail=require(script.Parent:WaitForChild("RaidDetail"))
+local StationProductionDetail=require(script.Parent:WaitForChild("StationProductionDetail"))
 local NebulaDetail=require(script.Parent:WaitForChild("NebulaDetail"))
 local NebulaField=require(game.ReplicatedStorage.Perigee:WaitForChild("NebulaField"))
 local Scene={}
@@ -31536,7 +31537,34 @@ end
 
 -- An own-station projection is a local visual, never a shared physical plot.
 -- Only the authoritative snapshot can select one; no claim or target is created.
-local stationProjection,stationProjectionKey
+local stationProjection,stationProjectionKey,stationProjectionStatus
+local function productionRevision(cfg,station,level)
+    if not (cfg and cfg.production==true and level==3 and station) then return nil end
+    local production=station.production
+    if type(production)~="table" then return nil end
+    local n=production.revision
+    if (n==0 or n==1 or n==2 or n==3) and production.installed==(n==3) then return n end
+end
+local productionCaption={
+    [0]="СБОР  •  0/3",[1]="СБОРКА  •  1/3",[2]="ДОСТАВКА  •  2/3",[3]="МОДУЛЬ ВВЕДЁН  •  3/3",
+}
+local function projectionStatus(revision)
+    local status=stationProjectionStatus
+    if not status or status.revision==revision then return end
+    status.revision=revision
+    local label=status.label
+    if label then
+        label.Text=status.original..(revision~=nil and "\n"..productionCaption[revision] or "")
+        label.TextWrapped=revision~=nil
+        status.sign.Size=UDim2.fromOffset(168,revision~=nil and 38 or 24)
+    end
+    -- These are the existing decorative wing strips, not new lights or
+    -- navigation markers. Progress changes a static two-step visual pattern;
+    -- the text and installed geometry distinguish the final committed stage.
+    for i,lamp in pairs(status.lamps) do
+        lamp.part.Transparency=revision==nil and lamp.original or (revision&gt;=i and .20 or .55)
+    end
+end
 local function updateStationProjection(p,mode,station)
     local cfg=A.settlement
     local level=station and station.level
@@ -31545,9 +31573,15 @@ local function updateStationProjection(p,mode,station)
     local valid=cfg and cfg.enabled and p.system==cfg.system and row and row.previewPos
         and (docked or mode=="space") and (level==1 or level==2 or level==3)
     local parent=valid and (docked and workspace or sectors[cfg.system]) or nil
-    local key=parent and (mode..":"..row.id..":"..level) or nil
-    if key==stationProjectionKey then return end
+    local revision=productionRevision(cfg,station,level)
+    -- V1 commissioning is one universal durability-acknowledged prefix.
+    -- The district merely selects its existing visual style, not a purchased
+    -- branch or new entitlement. Pending saves never advance the display.
+    local installed=revision==3
+    local key=parent and (mode..":"..row.id..":"..level..(installed and ":commissioned" or "")) or nil
+    if key==stationProjectionKey then projectionStatus(revision);return end
     if stationProjection then stationProjection:Destroy();stationProjection=nil end
+    stationProjectionStatus=nil
     stationProjectionKey=key
     if not parent then return end
     -- Dock: miniature in the existing camera's clear, upper-right volume.
@@ -31556,8 +31590,29 @@ local function updateStationProjection(p,mode,station)
     local origin=docked and C(14,5,15)*R(0,-.55,0) or C(row.previewPos)
     local model=Detail.settlementStation(nil,origin,level,row.model)
     if not model then stationProjectionKey=nil;return end
+    local lamps={}
+    if level==3 then
+        for _,part in ipairs(model:GetChildren()) do
+            if part:IsA("BasePart") and part.Material==neon then
+                local v=origin:PointToObjectSpace(part.Position)
+                if math.abs(math.abs(v.X)-24)&lt;.1 and math.abs(v.Y-12)&lt;.1 and math.abs(v.Z+8)&lt;.1 then
+                    lamps[v.X&lt;0 and 1 or 2]={part=part,original=part.Transparency}
+                end
+            end
+        end
+    end
+    if installed then
+        local addOn=StationProductionDetail.module(nil,origin,row.model)
+        if addOn then
+            -- Preserve one projection Model and one uniform ScaleTo, with
+            -- every extra part subject to the same local-only transparency.
+            for _,part in ipairs(table.clone(addOn:GetChildren())) do part.Parent=model end
+            addOn:Destroy()
+        end
+    end
     if scale~=1 then model:ScaleTo(scale) end
     local anchor
+    stationProjectionStatus={lamps=lamps,revision=nil}
     for _,part in ipairs(model:GetChildren()) do
         if part:IsA("BasePart") then
             part.LocalTransparencyModifier=.30
@@ -31584,7 +31639,11 @@ local function updateStationProjection(p,mode,station)
         caption.TextSize=12
         caption.Text="ПРОЕКЦИЯ  •  L"..level
         caption.Parent=sign
+        stationProjectionStatus.label=caption
+        stationProjectionStatus.sign=sign
+        stationProjectionStatus.original=caption.Text
     end
+    projectionStatus(revision)
     model.Parent=parent
     stationProjection=model
 end
@@ -31877,18 +31936,51 @@ local function closestRaidLoot(s)
     end
     return best,d
 end
-local stationChoice,lastStationPending
+local stationChoice,lastStationPending,lastProductionKey
 local function settlementEnabled(s)
     return A.settlement and A.settlement.enabled and s and s.station~=nil
 end
 local function inOutlands(s)
     return settlementEnabled(s) and s.p.system==A.settlement.system
 end
+-- Commissioning is one acknowledged sequence, not repeatable production.
+local function productionState(s)
+    if not inOutlands(s) or A.settlement.production~=true then return end
+    return s.station.production
+end
+local function productionKey(s)
+    local q=productionState(s)
+    if not q then return nil end
+    return tostring(q.revision)..":"..tostring(q.pending)..":"..tostring(q.canAct)..":"..tostring(q.installed)..":"..tostring(q.nextStep and q.nextStep.action)
+end
+local function productionPoint(s)
+    local q=productionState(s)
+    local action=q and q.nextStep and q.nextStep.action
+    local step=q and q.nextStep
+    if q and not q.installed and step and step.mode=="space" then
+        if action=="collect" and step.site=="research" then return A.settlement.projects.survey
+        elseif action=="deliver" and step.site=="engineering" then return A.settlement.projects.terminal end
+    end
+end
+local function productionPending(s,q)
+    return s.stationPending==true or q.pending==true
+end
 -- This is the server-authorized exact project target, not a district centre.
 local function activeStationCourse(s)
-    if not inOutlands(s) or s.mode~="space" or s.stationPending or not s.station.canProject then return end
-    local project=A.settlement.projects[s.station.projectId]
-    return project and project.course
+    if not inOutlands(s) or s.mode~="space" or s.stationPending then return end
+    if s.station.canProject then
+        local project=A.settlement.projects[s.station.projectId]
+        return project and project.course
+    end
+    local q=productionState(s)
+    local point=q and not productionPending(s,q) and productionPoint(s)
+    return point and point.course
+end
+local function stationCourseTitle(s,course)
+    local q=productionState(s)
+    local point=productionPoint(s)
+    if point and point.course==course and q and q.activeTask then return q.activeTask.title end
+    return course.name
 end
 local function arenaEnabled(s)
     return inOutlands(s) and A.settlement.arena.enabled
@@ -32304,12 +32396,37 @@ local function drawSettlementDock(body,s,stats)
     elseif q.projectId then
         label(body,0,79,408,22,q.projectTitle,16,ice,bold)
         label(body,0,105,408,28,q.projectObjective,14,steel)
-        label(body,0,137,408,20,q.canProject and "Вылет → L Проект → курс района" or stationReason(q.projectReason),14,steel)
+        label(body,0,137,408,20,q.canProject and "Вылет → L Проект → точная точка" or stationReason(q.projectReason),14,steel)
     else
-        label(body,0,92,408,31,q.nextBenefit or "Личная станция готова",15,steel)
-        if q.supplierBlueprint then label(body,0,129,408,22,"Чертёж поставщика открыт",14,ice) end
+        local production=productionState(s)
+        if production then
+            label(body,0,79,408,22,"Ввод модуля  •  "..production.revision.."/3",16,ice,bold)
+            label(body,0,104,408,20,"Изолит "..production.isolite.."/1  •  комплект "..production.kit.."/1",14,white)
+            if q.supplierBlueprint then label(body,0,126,408,18,"Чертёж поставщика открыт",13,ice) end
+            label(body,0,146,408,18,production.installed and "Модуль установлен • разовый ввод завершён" or (production.activeTask and production.activeTask.title or "Ожидается подтверждение"),13,steel).TextWrapped=true
+            if productionPending(s,production) then
+                label(body,0,164,408,34,"Подтверждение сохранения • подождите",15,amber)
+            elseif production.installed then
+                label(body,0,164,408,34,"Без пассивного дохода или новых заказов",14,steel)
+            elseif production.nextStep and production.nextStep.action=="craft" and production.nextStep.site=="port" and production.nextStep.mode=="dock" then
+                if production.canAct and production.revision==1 then
+                    local revision=production.revision
+                    button(body,0,164,408,34,"Собрать комплект • бесплатно",function()
+                        local current=productionState(snap)
+                        if current and snap.mode=="dock" and not productionPending(snap,current) and current.revision==revision and current.canAct and current.nextStep and current.nextStep.action=="craft" and current.nextStep.site=="port" and current.nextStep.mode=="dock" then
+                            send("stationCommission",2)
+                        end
+                    end,true,ice)
+                else label(body,0,164,408,34,"Сборка доступна после подтверждения изолита",14,steel) end
+            elseif production.nextStep then
+                label(body,0,164,408,34,"Вылет → L Проект → "..(production.nextStep.action=="collect" and "точка сбора" or "точка установки"),15,ice)
+            end
+        else
+            label(body,0,92,408,31,q.nextBenefit or "Личная станция готова",15,steel)
+            if q.supplierBlueprint then label(body,0,129,408,22,"Чертёж поставщика открыт",14,ice) end
+        end
     end
-    if s.stationPending then
+    if s.stationPending and not productionState(s) then
         label(body,0,164,408,34,"Подтверждение сохранения • подождите",15,amber)
     elseif q.nextLevel and q.canPurchase and (q.nextLevel~=1 or stationChoice) then
         local tier,choice=q.nextLevel,stationChoice
@@ -33084,8 +33201,28 @@ local function drawSettlementGuide(panel)
     label(panel,28,16,740,38,"ВНЕШНИЕ ВЕРФИ  /  ЛИЧНЫЕ ПРОЕКТЫ",23,white,bold)
     button(panel,562,62,212,36,"Назад к карте",function() switchPage(nil) end)
     label(panel,28,111,879,32,"Личная станция  •  "..tostring(q.level or "?").."/3",23,ice,bold)
-    label(panel,28,157,879,30,q.projectTitle or (q.level==0 and "Купите участок в порту" or "Нет активного проекта"),19,white)
-    if snap.stationPending then
+    local production=productionState(snap)
+    label(panel,28,157,879,30,production and (production.installed and "Ввод модуля завершён" or production.activeTask and production.activeTask.title or "Ввод модуля") or q.projectTitle or (q.level==0 and "Купите участок в порту" or "Нет активного проекта"),19,white)
+    if production then
+        label(panel,28,196,879,30,"Разовый ввод • "..production.revision.."/3   |   Изолит "..production.isolite.."/1   |   Комплект "..production.kit.."/1",16,ice)
+        if productionPending(snap,production) then
+            label(panel,28,232,879,30,"Подтверждение сохранения • подождите",17,amber)
+        elseif production.installed then
+            label(panel,28,232,879,30,"Модуль установлен. Нет пассивного дохода и повторной выплаты.",17,steel)
+        elseif production.nextStep then
+            label(panel,28,232,879,34,production.activeTask and production.activeTask.objective or "",16,white).TextWrapped=true
+            if production.nextStep.action=="craft" then
+                label(panel,28,276,870,42,"H — в порт. Соберите комплект в меню станции.",17,ice)
+            else
+                local course=activeStationCourse(snap)
+                if course then
+                    button(panel,28,276,720,42,"Курс к точке: "..stationCourseTitle(snap,course),function() setCourse(course) end,true,amber)
+                else
+                    label(panel,28,276,870,42,"Следуйте точной янтарной метке, остановитесь (X), затем F.",17,ice)
+                end
+            end
+        end
+    elseif snap.stationPending then
         label(panel,28,196,879,30,"Подтверждение сохранения • подождите",17,amber)
     elseif q.canProject and project then
         label(panel,28,196,879,30,q.projectObjective,16,steel)
@@ -33101,9 +33238,10 @@ local function drawSettlementGuide(panel)
     button(panel,28,389,425,45,"Курс: Обратный шлюз",function() setCourse(system.byId.gate) end,false,ice)
     button(panel,467,389,425,45,"Курс: Порт",function() setCourse(system.byId.port) end,false,ice)
     local pending=snap.stationPending
+    local productionStamp=productionKey(snap)
     refreshMap=function()
         local v=snap.station
-        if not v or v.level~=q.level or v.projectId~=q.projectId or v.canProject~=q.canProject or pending~=snap.stationPending then drawMap() layoutPanels() end
+        if not v or v.level~=q.level or v.projectId~=q.projectId or v.canProject~=q.canProject or pending~=snap.stationPending or productionStamp~=productionKey(snap) then drawMap() layoutPanels() end
     end
 end
 
@@ -33426,6 +33564,8 @@ drawMap=function()
     local rareRow=A.rareEvents[rareId or 0]
     local rareButton
     local stationCourse=activeStationCourse(snap)
+    local commissioning=productionPoint(snap)
+    local productionStamp=productionKey(snap)
     if rareRow then
         local dest=rareStage=="return" and system.byId[rareRow.retreat] or rareRow.site
         rareButton=button(panel,450,496,451,24,"",function() setCourse(dest) end,false,amber)
@@ -33433,14 +33573,19 @@ drawMap=function()
         local px,py=project(stationCourse.pos)
         local dot=box(chart,px-4,py-4,8,8,amber)
         dot.Rotation=45
-        button(panel,450,496,451,24,"Проект: "..stationCourse.name.." • курс",function() setCourse(stationCourse) end,true,amber)
+        button(panel,450,496,451,24,(commissioning and "Ввод: " or "Проект: ")..stationCourseTitle(snap,stationCourse).." • курс",function() setCourse(stationCourse) end,true,amber)
+    elseif commissioning then
+        local px,py=project(commissioning.pos)
+        local dot=box(chart,px-4,py-4,8,8,amber)
+        dot.Rotation=45
+        label(panel,450,496,451,24,"Ввод модуля • следуйте янтарной метке",14,amber)
     else
         label(panel,450,500,451,17,"Автопилот   /   ручное управление отменяет маршрут",13,steel)
     end
     local ship=box(chart,0,0,10,10,amber)
     ship.Rotation=45
     refreshMap=function()
-        if rareId~=snap.rareEvent or rareStage~=snap.rareStage or stationCourse~=activeStationCourse(snap) then drawMap() layoutPanels() return end
+        if rareId~=snap.rareEvent or rareStage~=snap.rareStage or stationCourse~=activeStationCourse(snap) or productionStamp~=productionKey(snap) then drawMap() layoutPanels() return end
         if rareButton then
             rareButton.Text=rareStage=="return" and ("СДАТЬ  •  "..system.byId[rareRow.retreat].name) or (rareRow.name.."  •  курс  /  "..math.ceil((snap.rareSeconds or 0)/60).." мин")
         end
@@ -34090,12 +34235,13 @@ function UI.update(s)
         lastSeq=s.seq
     elseif s.mode=="dock" and inRaid(s) and lastRaidDockKey~=raidDockKey(s) then
         dockPage(s)
-    elseif s.mode=="dock" and inOutlands(s) and lastStationPending~=s.stationPending then
+    elseif s.mode=="dock" and inOutlands(s) and (lastStationPending~=s.stationPending or lastProductionKey~=productionKey(s)) then
         dockPage(s)
     elseif s.mode=="dock" and page==6 and lastMarketQuote~=A.marketQuote(p,1,s.now) then
         dockPage(s)
     end
     lastStationPending=s.stationPending
+    lastProductionKey=productionKey(s)
     lastRaidDockKey=raidDockKey(s)
     if mapOpen and refreshMap then refreshMap() end
     layoutPanels()
@@ -34294,17 +34440,38 @@ function UI.update(s)
             local course=activeStationCourse(s)
             hud.returnToPort.Text="H   Порт"
             if site and site.id=="gate" then hud.near.Text="F   Обратно: "..A.systems[system.byId.gate.to].name end
-            if course and s.nav==course.id then
-                hud.job.Text=q.projectTitle.." • курс к точке"
+            if q.canProject and course and s.nav==course.id then
+                hud.job.Text=stationCourseTitle(s,course).." • курс к точке"
             elseif not s.nav and project and (s.pos-project.pos).Magnitude&lt;=project.radius then
                 hud.job.Text=q.projectTitle
                 hud.near.Text=s.stationPending and "Сохранение • подождите" or s.speed&gt;A.surveySpeed and "X   Остановитесь у проекта"
                     or s.stationProject==q.projectId and s.stationProgress~=nil and (s.stationProgress&gt;=1 and "F   Завершить проект" or "Работа  "..math.floor(s.stationProgress*100).."%")
                     or "F   Начать проект"
-            elseif course and not s.nav and selected==course.index then
-                hud.job.Text=q.projectTitle
+            elseif q.canProject and course and not s.nav and selected==course.index then
+                hud.job.Text=stationCourseTitle(s,course)
                 if not site or site.id~="port" and site.id~="gate" then
                     hud.near.Text="К точке проекта • "..lengthText((s.pos-course.pos).Magnitude)
+                end
+            end
+            local production=productionState(s)
+            local point=productionPoint(s)
+            if production and not production.installed and not s.danger and not s.pvp and not s.rocketAlert and not s.elitePhase then
+                if productionPending(s,production) then
+                    hud.job.Text="Ввод модуля • подтверждение"
+                    if not s.nav and point and (s.pos-point.pos).Magnitude&lt;=point.radius then hud.near.Text="Сохранение • подождите" end
+                elseif production.nextStep and production.nextStep.action=="craft" then
+                    hud.job.Text="Ввод модуля • сборка комплекта в порту"
+                    if not s.nav and (not site or site.id~="port" and site.id~="gate") then hud.near.Text="H   В порт" end
+                elseif point and production.activeTask then
+                    hud.job.Text=production.activeTask.title
+                    if course and (s.nav==course.id or not s.nav and selected==course.index) then
+                        hud.course.Text=(s.nav and "АВТО    " or "G    ")..production.activeTask.title.."   "..lengthText(distance)
+                    end
+                    if not s.nav and (s.pos-point.pos).Magnitude&lt;=point.radius then
+                        hud.near.Text=production.canAct and (production.nextStep.action=="collect" and "F   Собрать изолит" or "F   Установить комплект") or "X   Остановитесь у метки"
+                    elseif not s.nav and (not site or site.id~="port" and site.id~="gate") then
+                        hud.near.Text="К точке ввода • "..lengthText((s.pos-point.pos).Magnitude)
+                    end
                 end
             end
             if arenaEnabled(s) and s.stationArenaCanJoin then hud.action.Text="PvP / вход"
@@ -34473,7 +34640,14 @@ function UI.render(cam,contacts)
         if stationCourse and (not s.nav or s.nav==stationCourse.id) then
             local id=stationCourse.id
             blip(id,stationCourse.pos,amber)
-            mark(id,stationCourse.pos,stationCourse.name.."  "..lengthText((stationCourse.pos-s.pos).Magnitude),amber,true,cam,w,h)
+            mark(id,stationCourse.pos,stationCourseTitle(s,stationCourse).."  "..lengthText((stationCourse.pos-s.pos).Magnitude),amber,true,cam,w,h)
+        end
+        local point=productionPoint(s)
+        local production=productionState(s)
+        if point and production and production.activeTask and not s.nav and not stationCourse then
+            local id="stationCommission:"..production.nextStep.action
+            blip(id,point.pos,amber)
+            mark(id,point.pos,production.activeTask.title.."  "..lengthText((point.pos-s.pos).Magnitude),amber,true,cam,w,h)
         end
         if inRaid(s) and s.raid.optIn then
             for _,m in ipairs(s.raid.markers or {}) do
@@ -35195,6 +35369,68 @@ function D.update(field,parent,id,eye,dt,light)
         appliedStrength=level;appliedTint=medium
     end
     if not effect.Enabled then effect.Enabled=true end
+end
+return D
+</ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBXPerigeeStationProductionDetail"><Properties><string name="Name">StationProductionDetail</string><ProtectedString name="Source">-- Local geometry only, for a future server-confirmed production branch.
+-- This never starts a job, dispenses resources, creates a physical plot or
+-- implies that a branch is owned. Caller supplies the station origin (not a site).
+local D={}
+local C,R,V=CFrame.new,CFrame.Angles,Vector3.new
+local rgb=Color3.fromRGB
+local metal,neon=Enum.Material.Metal,Enum.Material.Neon
+local charcoal,steel,silver=rgb(33,43,66),rgb(102,122,142),rgb(170,203,222)
+local hue={logistics=rgb(240,175,88),research=rgb(145,215,231),engineering=rgb(158,220,165)}
+local function part(m,name,cf,size,color,material,shape,alpha)
+    local p=Instance.new("Part")
+    p.Name=name;p.Anchored=true;p.CanCollide=false;p.CanTouch=false;p.CanQuery=false;p.CastShadow=false
+    p.Material=material or metal;p.Color=color;p.Size=size;p.CFrame=cf
+    if shape then p.Shape=shape end
+    p.Transparency=alpha or 0;p.Parent=m
+    return p
+end
+function D.module(parent,cf,key)
+    local accent=hue[key]
+    if not accent then return nil end
+    local m=Instance.new("Model");m.Name="StationProduction_"..key
+    local function at(name,x,y,z,sx,sy,sz,col,mat,shape,alpha)
+        return part(m,name,cf*C(x,y,z),V(sx,sy,sz),col,mat,shape,alpha)
+    end
+    -- Front service deck attached to the original L2/L3 core. No geometry
+    -- extends sideways into the existing pods, crosses the front status bar,
+    -- or occupies the L3 collector at z &gt;= -15.5.
+    at("Mount",0,13,-23.5,24,5,15,steel)
+    if key=="logistics" then
+        -- Two identifiable sorting bins, a low central material track and
+        -- a pair of quiet amber status strips, not animated machinery.
+        for _,sign in ipairs({-1,1}) do
+            at("SorterBin",sign*8,18.3,-24.5,6.8,5.6,10,accent)
+            at("BinInset",sign*8,21.2,-24.5,5,.25,7.6,charcoal)
+            at("BinMarker",sign*8,18.8,-29.65,4.6,.8,.3,accent,neon,nil,.22)
+        end
+        at("SorterTrack",0,16.1,-24.5,4.4,1.3,12,silver,Enum.Material.DiamondPlate)
+        at("TrackSpine",0,17,-24.5,2.1,.3,11,charcoal)
+    elseif key=="research" then
+        -- A low-profile instrument dome, not another collector/tower.
+        part(m,"DomeSeat",cf*C(0,16,-25.1)*R(0,0,math.pi/2),V(3.8,19,19),steel,metal,Enum.PartType.Cylinder)
+        at("ObservationDome",0,21.3,-24.5,17,12,17,rgb(75,126,150),Enum.Material.Glass,Enum.PartType.Ball,.16)
+        at("DomeCap",0,27,-24.5,5,1.4,5,steel)
+        for _,sign in ipairs({-1,1}) do
+            at("ReadoutWing",sign*9.5,17.4,-24.5,3,2.5,11,silver)
+            at("ReadoutStripe",sign*9.5,18.9,-24.5,2.2,.35,7.4,accent,neon,nil,.28)
+        end
+    else
+        -- An open, unmistakable vertical service frame. The opening is
+        -- merely a silhouette, never a traversable or interactive collider.
+        for _,sign in ipairs({-1,1}) do
+            at("GantryPost",sign*10,22,-24.5,4,13,7,silver)
+            at("Footing",sign*10,16,-24.5,5,2,9,charcoal)
+            at("PostStripe",sign*10,22,-28.15,1.2,8,.35,accent,neon,nil,.26)
+        end
+        at("GantryBeam",0,29,-24.5,24,4,7,steel)
+        at("InspectionHead",0,26,-24.5,7,3,6,rgb(69,91,107))
+    end
+    m.WorldPivot=cf;m.Parent=parent
+    return m
 end
 return D
 </ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBXPhase4Fx"><Properties><string name="Name">Fx</string><ProtectedString name="Source">local Fx={}
@@ -36166,7 +36402,7 @@ end
 -- until the authoritative entrance, ownership and UI contracts are integrated.
 -- All provisional coordinates below are already in metres (not multiplied by spacing).
 local settlement={
-    enabled=true,id="outlands",system="outlands",galaxy="frontier",returnGate="gate",
+    enabled=true,id="outlands",production=true,system="outlands",galaxy="frontier",returnGate="gate",
     entry={id="settlementGate",index=9,name="Дальний шлюз",tag="Верфи",pos=V(0,1100,12300),radius=240,stop=140,to="outlands",settlement=true,
         desc="Внешние Верфи  •  после экспедиции и поручения C03"},
     arena={enabled=true,id="outlandsArena",name="Испытательный полигон",pos=V(0,0,6500),r=1400,buffer=600,staging=V(0,0,4500),stagingR=170}
@@ -37779,6 +38015,82 @@ function Policy.canIssue(lastIssue,open,now)
     return not open and (lastIssue==nil or now&gt;=lastIssue+Policy.minIssueGap)
 end
 return table.freeze(Policy)
+</ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBXPerigeeStationPilotRules"><Properties><string name="Name">StationPilotRules</string><ProtectedString name="Source">-- Pure one-off commissioning order. Never pass a RemoteEvent payload as proof.
+-- Caller reads the current profile inside a serialized conditional commit.
+local Settlement=require(script.Parent.SettlementRules)
+local Rules={capacity=1,creditCost=0,creditReward=0}
+local steps={
+    {action="collect",site="research",mode="space",receipt="station:pilot:v1:isolite"},
+    {action="craft",site="port",mode="dock",receipt="station:pilot:v1:kit"},
+    {action="deliver",site="engineering",mode="space",receipt="station:pilot:v1:installed"},
+}
+local ordinal={}
+for i,row in ipairs(steps) do
+    ordinal[row.action]=i
+    table.freeze(row)
+end
+Rules.steps=table.freeze(steps)
+local districts={research=true,logistics=true,engineering=true}
+local function validOwner(id)
+    return type(id)=="string" and #id&gt;0 and #id&lt;=64 and id:match("^[%w_%-]+$")~=nil
+end
+
+-- Only a contiguous prefix is valid. Inventory is derived, never persisted twice.
+local function read(p,owner)
+    if not validOwner(owner) or type(p)~="table" then return nil,"invalid_owner" end
+    if Settlement.level(p)~=3 or not Settlement.eligible(p) or not districts[p.settlementDistrict] then
+        return nil,"station_required"
+    end
+    local state=p.stationPilot
+    if state==nil then return 0 end
+    if type(state)~="table" or state.schema~=1 or state.owner~=owner or state.district~=p.settlementDistrict
+        or type(state.receipts)~="table" then return nil,"invalid_state" end
+    for k in pairs(state) do
+        if k~="schema" and k~="owner" and k~="district" and k~="receipts" then return nil,"invalid_state" end
+    end
+    local n=0
+    for key,value in pairs(state.receipts) do
+        if type(key)~="number" or not steps[key] or value~=steps[key].receipt then return nil,"invalid_receipt" end
+        n+=1
+    end
+    if n==0 then return nil,"invalid_state" end
+    for i=1,n do
+        if state.receipts[i]~=steps[i].receipt then return nil,"receipt_gap" end
+    end
+    return n
+end
+
+function Rules.snapshot(p,owner)
+    local n,err=read(p,owner)
+    if not n then return nil,err end
+    return table.freeze({revision=n,isolite=n==1 and 1 or 0,kit=n==2 and 1 or 0,
+        installed=n==3,nextStep=steps[n+1]})
+end
+
+-- owner comes from the authenticated profile key. Server derives actor, live
+-- site proximity/stationary status, mode and system separately for this pilot.
+-- Returns replacement stationPilot ONLY, status and stable receipt. No wallet.
+function Rules.propose(p,owner,action,expected,proof)
+    local n,err=read(p,owner)
+    if not n then return nil,err end
+    if type(proof)~="table" or proof.actor~=owner then return nil,"wrong_actor" end
+    local i=ordinal[action]
+    if not i then return nil,"unknown_action" end
+    local row=steps[i]
+    if i&lt;=n then return nil,"already_committed",row.receipt end
+    if expected~=n then return nil,"stale_revision" end
+    if i~=n+1 then return nil,"out_of_order" end
+    if p.system~="outlands" or proof.system~=p.system or proof.mode~=row.mode
+        or proof.site~=row.site or proof.present~=true or proof.alive~=true then
+        return nil,"wrong_context"
+    end
+    local receipts={}
+    for j=1,i do receipts[j]=steps[j].receipt end
+    return table.freeze({schema=1,owner=owner,district=p.settlementDistrict,
+        receipts=table.freeze(receipts)}),"proposed",row.receipt
+end
+
+return table.freeze(Rules)
 </ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBXPerigeeNebulaField"><Properties><string name="Name">NebulaField</string><ProtectedString name="Source">-- Visual geography only. Coordinates are final local-system metres, never
 -- scaled again. No dependency on Atlas or on server/mission/combat state.
 local V,C=Vector3.new,Color3.fromRGB
@@ -38922,6 +39234,7 @@ local function join(player)
     s.claimPending=function() return Storage.claimPending(player) end
     s.raidPort=function(receipt) return Storage.raidSale(player,p,receipt,s.mode) end
     s.raidTxn=function(op,receipt) return Storage.raidTransition(player,p,op,receipt,s.mode) end
+    s.stationCommission=function(ticket) return Storage.stationCommission(player,p,ticket) end
     clients[player]={pilot=s,budget=30}
     print("[Perigee] Pilot ready",storage)
 end
@@ -38932,6 +39245,7 @@ local function leave(player)
     clients[player]=nil
     -- A late removal must not delete a replacement pilot for the same ID.
     local w=c.pilot.world
+    if c.pilot.productionEpoch then c.pilot.productionEpoch+=1;c.pilot.stationProductionTicket=nil end
     if w.players[player.UserId]==c.pilot then
         if w.raid then w:raidDisconnect(c.pilot) end
         w.players[player.UserId]=nil
@@ -39095,7 +39409,7 @@ function Profile.raidAccess(p)
     return A.raid and A.raid.enabled and p.system==A.raid.system and A.raidAccess(p)
 end
 function Profile.raidCanCredit(p,receipt)
-    if p.version==3 or not Profile.raidAccess(p) or not Profile.raidReceipt(receipt) or p.completed[receipt] then return false end
+    if p.raidLedger~=nil or not Profile.raidAccess(p) or not Profile.raidReceipt(receipt) or p.completed[receipt] then return false end
     local Rules=require(game.ReplicatedStorage.Perigee.PilotRaidRules)
     return Profile.raidCount(p)&lt;Rules.containerCount and type(p.credits)=="number" and p.credits&gt;=0 and p.credits%1==0 and p.credits&lt;=1e9-Rules.containerPrice
 end
@@ -39124,7 +39438,7 @@ function Profile.raidAcquireLease(p,now)
         if next then p.raidLedger=next end
     elseif Profile.raidCount(p)&gt;0 then
         local ledger=assert(R.migrate(p.completed,now))
-        p.raidLedger=ledger;p.version=3
+        p.raidLedger=ledger;p.version=math.max(p.version,3)
     end
 end
 function Profile.raidRepeatTransition(p,op,receipt,now)
@@ -39141,7 +39455,7 @@ function Profile.raidRepeatTransition(p,op,receipt,now)
     else return nil,"invalid_operation" end
     if not next then return nil,reason end
     if amount and (type(p.credits)~="number" or p.credits&lt;0 or p.credits%1~=0 or p.credits&gt;1e9-amount) then return nil,"credit_limit" end
-    p.raidLedger=next;p.version=3;p.credits+=amount or 0
+    p.raidLedger=next;p.version=math.max(p.version,3);p.credits+=amount or 0
     return true,reason
 end
 local stationMarket={buy=true,fill=true,sellGoods=true,sell=true,mail=true,job=true,cancel=true,faction=true,record=true,report=true,ship=true,upgrade=true,special=true,specialRare=true}
@@ -39167,7 +39481,7 @@ end
 function Profile.read(data)
     local p=Profile.new()
     if data==nil then return p end
-    assert(type(data)=="table" and (data.version==1 or data.version==2 or data.version==3),"Unknown profile")
+    assert(type(data)=="table" and (data.version==1 or data.version==2 or data.version==3 or data.version==4),"Unknown profile")
     p.rev=uint(data.rev,1e12)
     for id,spec in pairs(A.special) do
         local k=tostring(id)
@@ -39238,11 +39552,11 @@ function Profile.read(data)
         p.seen.lab,p.seen.jade,p.seen.echo,p.beacons=true,true,true,#A.beacons
         if data.system~=stationSystem and data.system~=raidSystem and A.systems[data.system] then p.system=data.system end
     end
-    if data.version==3 then
+    if data.version==3 or data.version==4 and data.raidLedger~=nil then
         assert(repeatRules().valid(data.raidLedger),"Invalid repeat raid ledger")
         local first=data.raidLedger.firstReceipt
         assert(not Profile.raidReceipt(first) or type(data.completed)=="table" and data.completed[first]==true,"Missing legacy paid receipt")
-        p.version=3;p.raidLedger=data.raidLedger
+        p.version=data.version;p.raidLedger=data.raidLedger
     else assert(data.raidLedger==nil,"Unmigrated repeat raid ledger") end
     Chapter.restore(p,data.chapter2)
     Chapter.restorePost(p,data.postal)
@@ -39346,6 +39660,13 @@ function Profile.read(data)
         p.ending=data.ending
         p.completed.return_log=true
     end
+    if data.version==4 then
+        assert(type(data.stationPilot)=="table" and type(data.stationPilot.owner)=="string","Invalid commissioning record")
+        p.stationPilot=data.stationPilot
+        local Pilot=require(game.ReplicatedStorage.Perigee.StationPilotRules)
+        assert(Pilot.snapshot(p,p.stationPilot.owner),"Invalid commissioning prefix")
+        p.version=4
+    else assert(data.stationPilot==nil,"Unmigrated commissioning record") end
     return p
 end
 
@@ -39688,6 +40009,7 @@ function Storage.load(player)
     local record=update(key,function(old)
         if old and old.owner~=owner and (old.expires or 0)&gt;os.time() then return nil end
         local p=Profile.read(old and old.data)
+        if p.stationPilot and p.stationPilot.owner~=tostring(player.UserId) then return nil end
         if A.raid and A.raid.repeatable and (not old or old.owner~=owner) then Profile.raidAcquireLease(p,os.time()) end
         return {owner=owner,expires=os.time()+180,data=p}
     end)
@@ -39698,18 +40020,20 @@ function Storage.load(player)
     -- Readback after an ambiguous acknowledgement must prove this exact
     -- acquisition, never another active pilot in the same server.
     if not record or record.owner~=owner or (record.expires or 0)&lt;=os.time() then return nil end
-    leases[player]={key=key,owner=owner}
+    leases[player]={key=key,owner=owner,id=player.UserId}
     return record.data,"cloud"
 end
 -- One in-flight write per lease. A retried UpdateAsync reuses the same receipt.
 local function write(lease,tx)
     local expected,nextProfile,receipt=tx.expected,tx.profile,tx.receipt
     local release,claim=tx.release,tx.claim
-    local proposed=false
+    local proposed,cancelled=false,false
     local record,transportFailed=update(lease.key,function(old)
+        cancelled=false
         if not old then return nil end
         if old.receipt==receipt then proposed=true return old end
         if old.owner~=lease.owner or old.data.rev~=expected then return nil end
+        if tx.productionTicket and not require(script.Parent.StationProduction).recheck(tx.productionTicket) then cancelled=true;return nil end
         local before=old.data.postal or {step=0}
         local after=nextProfile.postal
         if before.mode and before.mode~=after.mode or before.branch and before.branch~=after.branch then return nil end
@@ -39736,7 +40060,13 @@ local function write(lease,tx)
             if not nextProfile.completed[id] then return nil end
         end
         if old.data.sail and not nextProfile.sail then return nil end
-        if old.data.version==3 and (nextProfile.version~=3 or old.data.raidLedger.firstReceipt and old.data.raidLedger.firstReceipt~=nextProfile.raidLedger.firstReceipt) then return nil end
+        if old.data.version and nextProfile.version&lt;old.data.version then return nil end
+        if old.data.raidLedger and (not nextProfile.raidLedger or old.data.raidLedger.firstReceipt and old.data.raidLedger.firstReceipt~=nextProfile.raidLedger.firstReceipt) then return nil end
+        local productionClaim=type(claim)=="string" and string.sub(claim,1,14)=="station:pilot:"
+        if productionClaim and not tx.productionTicket then return nil end
+        if old.data.stationPilot or nextProfile.stationPilot or tx.productionTicket then
+            if not require(script.Parent.StationProduction).permits(old.data,nextProfile,lease.id,claim) then return nil end
+        end
         -- A purchased district is immutable; only the same profile key may own its personal plot.
         if Profile.settlementDistrict(old.data.settlementDistrict) and old.data.settlementDistrict~=nextProfile.settlementDistrict then return nil end
         if claim and string.sub(claim,1,5)=="raid:" and
@@ -39751,16 +40081,16 @@ local function write(lease,tx)
         local ok,latest=pcall(function() return store:GetAsync(lease.key) end)
         if ok then record=latest end
     end
-    return record,transportFailed or proposed
+    return record,transportFailed or proposed,cancelled and not transportFailed
 end
 
-local function commit(lease,p,release,claim)
-    local tx={expected=p.rev,profile=Profile.read(p),receipt=Http:GenerateGUID(false),release=release,claim=claim}
+local function commit(lease,p,release,claim,productionTicket)
+    local tx={expected=p.rev,profile=Profile.read(p),receipt=Http:GenerateGUID(false),release=release,claim=claim,productionTicket=productionTicket}
     tx.profile.rev=tx.expected+1
-    local record,ambiguous=write(lease,tx)
+    local record,ambiguous,cancelled=write(lease,tx)
     if record and record.receipt==tx.receipt then
         p.rev=tx.profile.rev
-        return true
+        return true,tx
     end
     -- A routine autosave can have committed even if both responses were
     -- lost. Retain the immutable snapshot and receipt, not just its revision.
@@ -39770,7 +40100,7 @@ local function commit(lease,p,release,claim)
         (record.owner==lease.owner and record.data.rev==tx.expected)) then
         lease.pendingSave=tx
     end
-    return false,tx,record,ambiguous
+    return false,tx,record,ambiguous,cancelled
 end
 
 local function reconcileSave(lease,p)
@@ -39827,7 +40157,8 @@ local function reconcileClaim(lease,p)
     if not pending then return true end
     local tx=pending.tx
     if p.rev~=tx.expected then return false end
-    local record=write(lease,tx)
+    local record,_,cancelled=write(lease,tx)
+    if cancelled and tx.productionTicket then lease.pendingClaim=nil;return true end
     if not record or record.receipt~=tx.receipt or record.owner~=lease.owner or record.data.rev~=tx.profile.rev then return false end
     local ok,merged=mergeClaim(pending.before,tx.profile,Profile.read(p),"")
     if not ok then return false end
@@ -39873,6 +40204,46 @@ function Storage.save(player,p,release,deadline)
     if release then leases[player]=nil end
     return ok and saved
 end
+-- Commissioning is a zero-credit claim, not a reward or generic port grant.
+function Storage.stationCommission(player,p,ticket)
+    if not A.settlement or not A.settlement.production or type(ticket)~="table" or ticket.id~=player.UserId or ticket.profile~=p then return "rejected" end
+    local Production=require(script.Parent.StationProduction)
+    if not store then
+        local candidate=Profile.read(p)
+        local claim=Production.stage(ticket,candidate)
+        if not claim then return "rejected" end
+        candidate.version=4
+        if not Production.permits(p,candidate,player.UserId,claim) then return "rejected" end
+        p.stationPilot=candidate.stationPilot;p.version=4;p.rev+=1
+        return "committed"
+    end
+    local lease=leases[player]
+    if not lease or lease.id~=player.UserId or lease.busy or lease.pendingClaim then return "retry" end
+    lease.busy=true
+    if lease.pendingSave then
+        local ok,saved=pcall(reconcileSave,lease,p)
+        if not ok or not saved then lease.busy=false;return "retry" end
+    end
+    local ok,before,candidate=pcall(function() return Profile.read(p),Profile.read(p) end)
+    local staged,claim=pcall(function() return ok and Production.stage(ticket,candidate) end)
+    if not staged or not claim then lease.busy=false;return "rejected" end
+    candidate.version=4
+    if candidate.credits~=before.credits or candidate.ore~=before.ore or candidate.cells~=before.cells or candidate.silk~=before.silk or not Production.permits(before,candidate,player.UserId,claim) then lease.busy=false;return "rejected" end
+    local success,saved,tx,record,ambiguous,cancelled=pcall(commit,lease,candidate,false,claim,ticket)
+    local status="pending"
+    if success and saved then
+        local mergeRun,mergedOK,merged=pcall(function()return mergeClaim(before,candidate,Profile.read(p),"")end)
+        if mergeRun and mergedOK then table.clear(p);for k,v in pairs(merged) do p[k]=v end;status="committed"
+        elseif tx then lease.pendingClaim={tx=tx,before=before} end
+    elseif success and tx then
+        if cancelled then status="rejected"
+        elseif ambiguous and (not record or record.owner==lease.owner and record.data.rev==tx.expected) then lease.pendingClaim={tx=tx,before=before}
+        elseif not ambiguous then status="rejected" end
+    end
+    lease.busy=false
+    return status
+end
+
 -- Repeat raid operations share the existing immutable profile claim/lease path.
 -- Only a trusted World callback can invoke this (never a RemoteEvent command).
 function Storage.raidTransition(player,p,op,receipt,mode)
@@ -40125,8 +40496,19 @@ function World.network()
     return network
 end
 
+local function commissioningEnabled() return A.settlement and A.settlement.enabled and A.settlement.production==true end
+local function productionRules() return require(game.ReplicatedStorage.Perigee.StationPilotRules) end
+local function productionServer() return require(script.Parent.StationProduction) end
+local function bumpProduction(s)
+    s.productionEpoch=(s.productionEpoch or 0)+1
+    s.stationProductionTicket=nil
+end
+local function launchPilot(s)
+    if commissioningEnabled() then bumpProduction(s) end
+    Flight.launch(s)
+end
 function World:add(id,name,p,storage)
-    local s={id=id,name=name,p=p,world=self,storage=storage,nextScan=0,nextJump=0,sample=1,seq=0}
+    local s={id=id,name=name,p=p,world=self,storage=storage,nextScan=0,nextJump=0,sample=1,seq=0,productionEpoch=0}
     self.players[id]=s
     Flight.reset(s)
     return s
@@ -40142,6 +40524,7 @@ function World:effect(kind,a,b)
 end
 
 function World:dock(s)
+    if commissioningEnabled() then bumpProduction(s) end
     if Raid and Raid.isWorld(self) and s.mode=="down" then Raid.down(self,s) end
     s.speedRelay=nil
     s.archiveScan=nil
@@ -40196,6 +40579,7 @@ local function jump(w,s,gate)
     local arrival=dest.system.byId[gate.arrival or "gate"]
     if not arrival then return end
     if raidExit then Raid.leave(w,s) end
+    if commissioningEnabled() then bumpProduction(s) end
     w.players[s.id]=nil
     dest.players[s.id]=s
     s.world,s.p.system=dest,gate.to
@@ -40487,15 +40871,62 @@ local function currentStationProject(w,s)
     if ready and point then return row,point end
 end
 local function stationCourseReady(w,s,site)
+    if s.saving or (s.claimPending and s.claimPending()) then return false end
     local row,point=currentStationProject(w,s)
-    return row and point.course==site and row.id==site.stationProject and not s.saving
-        and not (s.claimPending and s.claimPending())
+    if row and point.course==site and row.id==site.stationProject then return true end
+    -- Commissioning reuses the two exact interaction points. Only the next
+    -- server-owned L3 step may select them; craft remains the ordinary port.
+    local cfg=A.settlement
+    if cfg.production~=true or s.stationProductionUncertain or w.system.id~=cfg.system
+        or not Profile.settlementAccess(s.p) or not Profile.settlementDistrict(s.p.settlementDistrict)
+        or s.world~=w or w.players[s.id]~=s or s.hp&lt;=0 or s.mode~="space" then return false end
+    local Rules=require(game.ReplicatedStorage.Perigee.StationPilotRules)
+    local state=Rules.snapshot(s.p,tostring(s.id))
+    local step=state and state.nextStep
+    return step and step.mode=="space" and (
+        step.action=="collect" and step.site=="research" and site==cfg.projects.survey.course
+        or step.action=="deliver" and step.site=="engineering" and site==cfg.projects.terminal.course) or false
 end
 local function stationProject(w,s)
     local row,point=currentStationProject(w,s)
     if row and (s.pos-point.pos).Magnitude&lt;=point.radius and A.protected(w.system,s.pos) then
         return row,not s.nav and s.vel.Magnitude&lt;=A.surveySpeed
     end
+end
+local commissioningNames={collect="Собрать изолит",craft="Собрать комплект",deliver="Установить комплект"}
+local commissioningObjective={collect="Остановитесь у исследовательского маяка",craft="Соберите комплект в доке порта",deliver="Доставьте комплект к инженерному терминалу"}
+local function stationCommission(w,s,index)
+    if not commissioningEnabled() or s.saving or s.stationProductionUncertain or s.claimPending and s.claimPending() then return false end
+    local Pilot=productionRules();local row=Pilot.steps[index]
+    local state=Pilot.snapshot(s.p,tostring(s.id))
+    if not row or not state or not state.nextStep or state.nextStep.action~=row.action then return false end
+    local Production=productionServer()
+    local ticket,reason=Production.prepare(w,s,s.id,row.action,s.p.rev,state.revision)
+    if not ticket then w:note(s,"Проверьте точку, скорость и текущий этап");return true end
+    s.stationProductionTicket=ticket;s.saving=true
+    local ok,result=pcall(function()
+        if s.stationCommission then return s.stationCommission(ticket) end
+        if s.storage=="session" then
+            local candidate=Profile.read(s.p)
+            local claim=Production.stage(ticket,candidate)
+            if not claim then return "rejected" end
+            candidate.version=4
+            if not Production.permits(s.p,candidate,s.id,claim) then return "rejected" end
+            s.p.stationPilot=candidate.stationPilot;s.p.version=4;s.p.rev+=1;return "committed"
+        end
+        return "rejected"
+    end)
+    s.saving=nil
+    if not ok or result=="pending" then s.stationProductionUncertain={revision=state.revision,hasClaim=s.claimPending and s.claimPending()==true or false}
+    elseif s.stationProductionTicket==ticket then s.stationProductionTicket=nil end
+    if s.world==w and w.players[s.id]==s then
+        local after=Pilot.snapshot(s.p,tostring(s.id))
+        if ok and result=="committed" and after and after.revision==state.revision+1 then
+            w:note(s,commissioningNames[row.action].."  /  этап подтверждён")
+        elseif not ok or result=="pending" then w:note(s,"Операция ожидает подтверждения  /  не повторяйте этап")
+        else w:note(s,"Этап не подтверждён  /  проверьте условия") end
+    end
+    return true
 end
 local function stationInteract(w,s)
     local cfg=A.settlement
@@ -40513,6 +40944,15 @@ local function stationInteract(w,s)
         local msg=account(s,"settlementProject",row.level)
         if msg and w.players[s.id]==s and s.world==w then w:note(s,msg) end
         return true
+    end
+    if commissioningEnabled() then
+        local state=productionRules().snapshot(s.p,tostring(s.id))
+        local step=state and state.nextStep
+        local point=step and step.mode=="space" and cfg.projects[step.action=="collect" and "survey" or "terminal"]
+        if point and (s.pos-point.pos).Magnitude&lt;=point.radius then
+            if not stationCommission(w,s,state.revision+1) then w:note(s,"Этап ожидает подтверждения") end
+            return true
+        end
     end
     local site=A.near(s.pos,w.system)
     if site==w.system.byId.port then w:dock(s)
@@ -40634,6 +41074,9 @@ function World:command(s,cmd,arg)
     local limit=cmd=="repair" and 10000 or cmd=="sellGoods" and A.saleArgumentMax or (cmd=="buy" or cmd=="fill") and A.marketArgumentMax or 128
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg&lt;1 or arg&gt;limit then arg=0 end
     if cmd=="find" or cmd=="rare" or cmd=="archive" or cmd=="settlementProject" or cmd=="raidSale" then return end -- internal claims, never accept a remote receipt
+    if cmd=="stationCommission" then
+        stationCommission(self,s,arg);return
+    end
     if cmd=="raidEnter" then
         if Raid and arg==1 and Raid.entryReady(self,s) then jump(self,s,A.raid.entry) end
         return
@@ -40697,7 +41140,7 @@ function World:command(s,cmd,arg)
     if cmd=="speedRelay" then
         local row=A.speedRelay
         if s.mode=="dock" and self.system.id==row.system and self.players[s.id]==s and A.speedRelayReady(s.p) then
-            Flight.launch(s)
+            launchPilot(s)
             s.nav=row.site
             s.speedRelay={world=self,ship=s.p.ship,started=self.time}
             self:note(s,"Скоростная связь Арки  /  "..row.seconds.." с  •  X отмена")
@@ -40746,7 +41189,7 @@ function World:command(s,cmd,arg)
         if not row or arg~=s.p.postal.step+1 then return end
         if s.mode=="surface" then self:note(s,"H   Взлетите на орбиту") return end
         if Chapter.here(s.p,row,s.mode,s.pos) then self:note(s,"На месте  /  K   Почта облаков") return end
-        if s.mode=="dock" then Flight.launch(s) end
+        if s.mode=="dock" then launchPilot(s) end
         self:command(s,"nav",self.system.byId[Chapter.nextSite(s.p,row)].index)
         return
     elseif cmd=="wardRoute" then
@@ -40755,7 +41198,7 @@ function World:command(s,cmd,arg)
         s.p.chapter2.tracked=row.id
         if s.mode=="surface" then self:note(s,"H  на орбиту  /  K  курс") return end
         if Chapter.here(s.p,row,s.mode,s.pos) then self:note(s,"На месте  /  K  Палата 7") return end
-        if s.mode=="dock" then Flight.launch(s) end
+        if s.mode=="dock" then launchPilot(s) end
         local site=self.system.byId[Chapter.nextSite(s.p,row)]
         self:command(s,"nav",site.index)
         return
@@ -40765,7 +41208,7 @@ function World:command(s,cmd,arg)
         if s.mode=="surface" then self:note(s,"H   сначала взлетите на орбиту") return end
         local site=A.surveyLeg(s.p,row.system,row.id)
         if not site then return end
-        if s.mode=="dock" then Flight.launch(s) end
+        if s.mode=="dock" then launchPilot(s) end
         self:command(s,"nav",site.index)
         return
     elseif cmd=="expedition" then
@@ -40785,7 +41228,7 @@ function World:command(s,cmd,arg)
                 else self:command(s,"report") end
                 return
             end
-            Flight.launch(s)
+            launchPilot(s)
         end
         self:command(s,"nav",self.system.byId[goal].index)
         return
@@ -40800,11 +41243,11 @@ function World:command(s,cmd,arg)
         if cmd=="launch" then
             s.neutralScan=nil
             if s.rare and s.rare.stage=="scan" then s.rare=nil end
-            Flight.launch(s)
+            launchPilot(s)
             self:note(s,"G выбранный курс    /    M навигация    /    H домой")
         else
             local msg=account(s,cmd,arg)
-            if msg then Flight.reset(s) self:note(s,msg) end
+            if msg then if commissioningEnabled() then bumpProduction(s) end;Flight.reset(s) self:note(s,msg) end
         end
     elseif cmd=="use" then self:interact(s)
     elseif s.mode=="surface" then
@@ -40957,6 +41400,13 @@ end
 function World:step(dt)
     self.time+=dt
     for _,s in pairs(self.players) do
+        if s.stationProductionUncertain then
+            local state=productionRules().snapshot(s.p,tostring(s.id))
+            if state and state.revision&gt;s.stationProductionUncertain.revision or s.stationProductionUncertain.hasClaim and s.claimPending and not s.claimPending() then
+                s.stationProductionUncertain=nil;s.stationProductionTicket=nil
+            end
+        end
+        if s.stationProductionTicket and not productionServer().recheck(s.stationProductionTicket) then bumpProduction(s) end
         if self:raidPending(s) then scrubRaidAttack(s) end
         if s.stationScan then
             local row,ready=stationProject(self,s)
@@ -41194,6 +41644,16 @@ function World:snapshot(s)
         local Rules=require(game.ReplicatedStorage.Perigee.SettlementRules)
         snap.station=Rules.snapshot(s.p)
         snap.station.district=s.p.settlementDistrict
+        if cfg.production then
+            local state=productionRules().snapshot(s.p,tostring(s.id))
+            if state then
+                local step=state.nextStep
+                local pending=s.saving==true or s.stationProductionUncertain~=nil or s.claimPending and s.claimPending()==true or false
+                snap.station.production={revision=state.revision,isolite=state.isolite,kit=state.kit,installed=state.installed,nextStep=step,
+                    pending=pending,canAct=not pending and step~=nil and productionServer().ready(self,s,s.id,step.action) or false,
+                    activeTask=step and {id=step.receipt,title=commissioningNames[step.action],objective=commissioningObjective[step.action],site=step.site} or nil}
+            end
+        end
         if snap.station.level and snap.station.level&gt;0 and not Profile.settlementDistrict(s.p.settlementDistrict) then
             snap.station.valid,snap.station.canPurchase,snap.station.canProject=false,false,false
             snap.station.purchaseReason,snap.station.projectReason="invalid_progress","invalid_progress"
@@ -41889,7 +42349,7 @@ function Raid.sell(w,s,index)
 end
 function Raid.pick(w,s,index)
     local r=w.raid
-    if not Raid.canContest(w,s) or not r.state or r.pending[index] or (not Repeat and (s.p.version==3 or Profile.raidCount(s.p)&gt;=Rules.containerCount))
+    if not Raid.canContest(w,s) or not r.state or r.pending[index] or (not Repeat and (s.p.raidLedger~=nil or Profile.raidCount(s.p)&gt;=Rules.containerCount))
         or countHeld(r,s.raidHolder)&gt;=1 or s.nav or s.vel.Magnitude&gt;cfg.loot.speed then return false end
     local box,pos=r.state.containers[index],r.markers[index]
     if not box or not pos or (s.pos-pos).Magnitude&gt;cfg.loot.pickupRadius then return false end
@@ -42013,7 +42473,7 @@ function Raid.snapshot(w,s)
     local result={sold=sold,cap=Rules.containerCount,purse=Rules.purse,optIn=s.raidOptIn==true,
         arenaCanJoin=Raid.canJoin(w,s)==true,arenaCanLeave=Raid.canLeave(w,s)==true,markers={},held={},pending=false,
         status="disabled",blueprint=sold&gt;0}
-    if not Repeat and s.p.version==3 then result.rollbackLocked=true;result.blueprint=s.p.raidLedger and s.p.raidLedger.firstReceipt~=nil or false end
+    if not Repeat and s.p.raidLedger~=nil then result.rollbackLocked=true;result.blueprint=s.p.raidLedger and s.p.raidLedger.firstReceipt~=nil or false end
     if Repeat then
         local quota=Profile.raidRepeatSnapshot(s.p,os.time())
         result.repeatable=true;result.sold=quota and quota.recent or 0;result.recent=result.sold;result.reserved=quota and quota.held or 0
@@ -42046,6 +42506,145 @@ function Raid.snapshot(w,s)
     return result
 end
 return Raid
+</ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBXPerigeeStationProduction"><Properties><string name="Name">StationProduction</string><ProtectedString name="Source">-- Server-only, synchronous commissioning helper. No save, wallet mutation,
+-- reward, network, World command, or durable-acknowledgement logic lives here.
+local shared=game.ReplicatedStorage.Perigee
+local A=require(shared.Atlas)
+local Pilot=require(shared.StationPilotRules)
+local Production={}
+local MAX=9007199254740991
+local issued=setmetatable({},{__mode="k"}) -- opaque server-issued ticket identity
+
+local function revision(value)
+    return type(value)=="number" and value&gt;=0 and value&lt;=MAX and value%1==0
+end
+local function actorId(value)
+    -- Real UserIds are positive; trusted Studio session identities may be negative.
+    return type(value)=="number" and value~=0 and value&gt;=-MAX and value&lt;=MAX and value%1==0
+end
+local function same(a,b)
+    if a==b then return true end
+    if type(a)~="table" or type(b)~="table" then return false end
+    for k,v in pairs(a) do if not same(v,b[k]) then return false end end
+    for k in pairs(b) do if a[k]==nil then return false end end
+    return true
+end
+local function stepFor(action)
+    for _,row in ipairs(Pilot.steps) do if row.action==action then return row end end
+end
+
+local function proofAt(w,s,id,action)
+    local cfg=A.settlement
+    local row=stepFor(action)
+    if not row then return nil,"unknown_action" end
+    if not cfg or not cfg.enabled or not actorId(id) or type(w)~="table"
+        or type(s)~="table" or type(s.p)~="table" or s.id~=id or s.world~=w
+        or type(w.players)~="table" or w.players[id]~=s or w.system~=A.systems[cfg.system]
+        or s.p.system~=cfg.system or not cfg.districtById[s.p.settlementDistrict]
+        or not A.settlementAccess(s.p) then return nil,"access" end
+    if not revision(s.productionEpoch) or s.nav or type(s.hp)~="number" or not (s.hp&gt;0 and s.hp&lt;math.huge)
+        or typeof(s.vel)~="Vector3" or typeof(s.pos)~="Vector3" or not (s.vel.Magnitude&lt;=A.surveySpeed)
+        or not A.ships[s.p.ship] or s.hull~=s.p.ship then return nil,"moving_or_inactive" end
+    local point
+    if action=="craft" then
+        point=w.system.byId and w.system.byId.port
+        if not point or point.id~=row.site then return nil,"invalid_site" end
+    else
+        -- The two public commissioning points are fixed; the personal plot
+        -- remains the original district. Do not accept a client-selected point.
+        local project=action=="collect" and "survey" or "terminal"
+        point=cfg.projects[project]
+        if not point or point.site~=row.site or not cfg.districtById[row.site] then return nil,"invalid_site" end
+    end
+    if typeof(point.pos)~="Vector3" or type(point.radius)~="number" or not (point.radius&gt;0 and point.radius&lt;math.huge)
+        or s.mode~=row.mode or not ((s.pos-point.pos).Magnitude&lt;=point.radius)
+        or not A.protected(w.system,s.pos) then return nil,"site" end
+    return {actor=tostring(id),present=true,alive=true,site=row.site,mode=row.mode,system=cfg.system}
+end
+
+-- Trusted caller resolves World, pilot and authenticated identity. Untrusted
+-- input may only name an action and expected revisions; no proof, position,
+-- owner, district, resources or receipt is accepted from a remote payload.
+function Production.prepare(w,s,id,action,profileRev,orderRev)
+    local proof,err=proofAt(w,s,id,action)
+    if not proof then return nil,err end
+    if not revision(profileRev) or profileRev~=s.p.rev then return nil,"profile_revision" end
+    if not revision(orderRev) then return nil,"order_revision" end
+    local nextState,status,key=Pilot.propose(s.p,proof.actor,action,orderRev,proof)
+    if not nextState then return nil,status,key end
+    local ticket=table.freeze({world=w,pilot=s,profile=s.p,id=id,epoch=s.productionEpoch,
+        district=s.p.settlementDistrict,ship=s.p.ship,profileRev=profileRev,orderRev=orderRev,
+        action=action,claim=key})
+    issued[ticket]=true
+    return ticket,"prepared"
+end
+
+-- Read-only current eligibility; no ticket allocation for per-player HUD.
+function Production.ready(w,s,id,action)
+    local proof=proofAt(w,s,id,action)
+    if not proof then return false end
+    local live=Pilot.snapshot(s.p,proof.actor)
+    return live~=nil and live.nextStep~=nil and live.nextStep.action==action
+end
+-- Re-evaluate the exact ticket on the conditional write transform. If the
+-- receipt was already durably accepted, Storage reconciles it before this.
+function Production.recheck(ticket)
+    if type(ticket)~="table" or not issued[ticket] then return false end
+    local s=ticket.pilot
+    if s.p~=ticket.profile or s.productionEpoch~=ticket.epoch or s.p.settlementDistrict~=ticket.district or s.p.ship~=ticket.ship or s.p.rev~=ticket.profileRev then return false end
+    local proof=proofAt(ticket.world,s,ticket.id,ticket.action)
+    if not proof then return false end
+    local live=Pilot.snapshot(s.p,proof.actor)
+    return live~=nil and live.revision==ticket.orderRev and live.nextStep~=nil and live.nextStep.receipt==ticket.claim
+end
+
+-- Called under the owning profile lease, after pending-save reconciliation.
+-- candidate MUST be an independent canonical Profile.read copy of live p.
+-- The ticket is opaque and can be re-staged only while all context/revisions
+-- remain current. Storage must still serialize exact claim/commit and ACK.
+function Production.stage(ticket,candidate)
+    if type(ticket)~="table" or not issued[ticket] then return nil,"invalid_ticket" end
+    local s=ticket.pilot
+    if s.p~=ticket.profile or s.productionEpoch~=ticket.epoch or s.p.settlementDistrict~=ticket.district
+        or s.p.ship~=ticket.ship then return nil,"cancelled" end
+    local proof,err=proofAt(ticket.world,s,ticket.id,ticket.action)
+    if not proof then return nil,err end
+    if s.p.rev~=ticket.profileRev or type(candidate)~="table" or candidate==s.p
+        or candidate.rev~=ticket.profileRev or candidate.system~=s.p.system or candidate.ship~=ticket.ship
+        or candidate.settlementDistrict~=ticket.district or candidate.credits~=s.p.credits
+        or candidate.ore~=s.p.ore or candidate.cells~=s.p.cells or candidate.silk~=s.p.silk
+        or candidate.legacyHold~=s.p.legacyHold or not same(candidate.stationPilot,s.p.stationPilot) then
+        return nil,"profile_changed"
+    end
+    local live=Pilot.snapshot(s.p,proof.actor)
+    if not live or live.revision~=ticket.orderRev then return nil,"order_changed" end
+    local nextState,status,key=Pilot.propose(candidate,proof.actor,ticket.action,ticket.orderRev,proof)
+    if not nextState then return nil,status,key end
+    if key~=ticket.claim then return nil,"claim_mismatch" end
+    -- Exactly this bound state changes. No money or ordinary cargo is modified.
+    candidate.stationPilot=nextState
+    return key,"staged"
+end
+
+-- Guard for all canonical writes, after Storage's own lease/revision checks.
+-- Ordinary unrelated writes may preserve an existing field even while the
+-- station gate is unavailable, but can never alter it. Profile.read must
+-- separately reject malformed/unknown stationPilot schemas at load time.
+function Production.permits(old,nextProfile,id,claim)
+    if not actorId(id) or type(old)~="table" or type(nextProfile)~="table" then return false end
+    local internal=type(claim)=="string" and string.sub(claim,1,14)=="station:pilot:"
+    if not internal then
+        if old.stationPilot==nil and nextProfile.stationPilot==nil then return true end
+        return old.settlementDistrict==nextProfile.settlementDistrict and same(old.stationPilot,nextProfile.stationPilot)
+            and type(old.stationPilot)=="table" and old.stationPilot.owner==tostring(id)
+            and old.stationPilot.district==old.settlementDistrict
+    end
+    local owner=tostring(id)
+    local before,after=Pilot.snapshot(old,owner),Pilot.snapshot(nextProfile,owner)
+    if not before or not after or old.settlementDistrict~=nextProfile.settlementDistrict then return false end
+    return before.nextStep~=nil and claim==before.nextStep.receipt and after.revision==before.revision+1
+end
+return table.freeze(Production)
 </ProtectedString></Properties></Item></Item>
 	</Item>
 	<Item class="ServerStorage" referent="RBX6C8B458587F34A8D80937B09CA39D30F">

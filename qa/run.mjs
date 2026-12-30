@@ -13,7 +13,7 @@ if(process.argv[2]!=='--suite'){
     const suites=process.argv.includes('--offline-flight')?['server','frontier','storage','transit','routes']:['server','frontier','storage','layout','controls']
     if(process.argv.includes('--extended')&&!suites.includes('routes')) suites.push('transit','routes')
     if(suites.includes('routes')) suites.push('ash-routes')
-    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Ash-Nebula-Nav.rbxlx'))
+    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Station-Commissioning.rbxlx'))
     const failures=[]
     for(const name of suites){
         try {
@@ -94,8 +94,8 @@ async function check(){
         return run('Controls',math+insert(fixture('controls.lua'),'--PILOT--',read('src/Client/Pilot.client.lua')))
     }
     let modules=''
-    for(const name of ['SettlementRules','PilotRaidRules','RaidRepeatPolicy','Atlas','Chapter','DebrisField','Profile','Obstacles','Collisions','Flight','Raid','Combat','World']){
-        const dir=['SettlementRules','PilotRaidRules','RaidRepeatPolicy','Atlas','Chapter','DebrisField'].includes(name)?'Shared':'Server'
+    for(const name of ['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','Atlas','Chapter','DebrisField','Profile','Obstacles','Collisions','Flight','StationProduction','Raid','Combat','World']){
+        const dir=['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','Atlas','Chapter','DebrisField'].includes(name)?'Shared':'Server'
         modules+='modules.'+name+'=(function()\n'+read('src/'+dir+'/'+name+'.lua')+'\nend)()\n'
     }
     async function server(name,body){

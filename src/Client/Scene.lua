@@ -15,6 +15,7 @@ local function rand(a,b) return rng:NextNumber(a,b) end
 local Fx=require(script.Parent:WaitForChild("Fx"))
 local Detail=require(script.Parent:WaitForChild("Detail"))
 local RaidDetail=require(script.Parent:WaitForChild("RaidDetail"))
+local StationProductionDetail=require(script.Parent:WaitForChild("StationProductionDetail"))
 local NebulaDetail=require(script.Parent:WaitForChild("NebulaDetail"))
 local NebulaField=require(game.ReplicatedStorage.Perigee:WaitForChild("NebulaField"))
 local Scene={}
@@ -691,7 +692,34 @@ end
 
 -- An own-station projection is a local visual, never a shared physical plot.
 -- Only the authoritative snapshot can select one; no claim or target is created.
-local stationProjection,stationProjectionKey
+local stationProjection,stationProjectionKey,stationProjectionStatus
+local function productionRevision(cfg,station,level)
+    if not (cfg and cfg.production==true and level==3 and station) then return nil end
+    local production=station.production
+    if type(production)~="table" then return nil end
+    local n=production.revision
+    if (n==0 or n==1 or n==2 or n==3) and production.installed==(n==3) then return n end
+end
+local productionCaption={
+    [0]="СБОР  •  0/3",[1]="СБОРКА  •  1/3",[2]="ДОСТАВКА  •  2/3",[3]="МОДУЛЬ ВВЕДЁН  •  3/3",
+}
+local function projectionStatus(revision)
+    local status=stationProjectionStatus
+    if not status or status.revision==revision then return end
+    status.revision=revision
+    local label=status.label
+    if label then
+        label.Text=status.original..(revision~=nil and "\n"..productionCaption[revision] or "")
+        label.TextWrapped=revision~=nil
+        status.sign.Size=UDim2.fromOffset(168,revision~=nil and 38 or 24)
+    end
+    -- These are the existing decorative wing strips, not new lights or
+    -- navigation markers. Progress changes a static two-step visual pattern;
+    -- the text and installed geometry distinguish the final committed stage.
+    for i,lamp in pairs(status.lamps) do
+        lamp.part.Transparency=revision==nil and lamp.original or (revision>=i and .20 or .55)
+    end
+end
 local function updateStationProjection(p,mode,station)
     local cfg=A.settlement
     local level=station and station.level
@@ -700,9 +728,15 @@ local function updateStationProjection(p,mode,station)
     local valid=cfg and cfg.enabled and p.system==cfg.system and row and row.previewPos
         and (docked or mode=="space") and (level==1 or level==2 or level==3)
     local parent=valid and (docked and workspace or sectors[cfg.system]) or nil
-    local key=parent and (mode..":"..row.id..":"..level) or nil
-    if key==stationProjectionKey then return end
+    local revision=productionRevision(cfg,station,level)
+    -- V1 commissioning is one universal durability-acknowledged prefix.
+    -- The district merely selects its existing visual style, not a purchased
+    -- branch or new entitlement. Pending saves never advance the display.
+    local installed=revision==3
+    local key=parent and (mode..":"..row.id..":"..level..(installed and ":commissioned" or "")) or nil
+    if key==stationProjectionKey then projectionStatus(revision);return end
     if stationProjection then stationProjection:Destroy();stationProjection=nil end
+    stationProjectionStatus=nil
     stationProjectionKey=key
     if not parent then return end
     -- Dock: miniature in the existing camera's clear, upper-right volume.
@@ -711,8 +745,29 @@ local function updateStationProjection(p,mode,station)
     local origin=docked and C(14,5,15)*R(0,-.55,0) or C(row.previewPos)
     local model=Detail.settlementStation(nil,origin,level,row.model)
     if not model then stationProjectionKey=nil;return end
+    local lamps={}
+    if level==3 then
+        for _,part in ipairs(model:GetChildren()) do
+            if part:IsA("BasePart") and part.Material==neon then
+                local v=origin:PointToObjectSpace(part.Position)
+                if math.abs(math.abs(v.X)-24)<.1 and math.abs(v.Y-12)<.1 and math.abs(v.Z+8)<.1 then
+                    lamps[v.X<0 and 1 or 2]={part=part,original=part.Transparency}
+                end
+            end
+        end
+    end
+    if installed then
+        local addOn=StationProductionDetail.module(nil,origin,row.model)
+        if addOn then
+            -- Preserve one projection Model and one uniform ScaleTo, with
+            -- every extra part subject to the same local-only transparency.
+            for _,part in ipairs(table.clone(addOn:GetChildren())) do part.Parent=model end
+            addOn:Destroy()
+        end
+    end
     if scale~=1 then model:ScaleTo(scale) end
     local anchor
+    stationProjectionStatus={lamps=lamps,revision=nil}
     for _,part in ipairs(model:GetChildren()) do
         if part:IsA("BasePart") then
             part.LocalTransparencyModifier=.30
@@ -739,7 +794,11 @@ local function updateStationProjection(p,mode,station)
         caption.TextSize=12
         caption.Text="ПРОЕКЦИЯ  •  L"..level
         caption.Parent=sign
+        stationProjectionStatus.label=caption
+        stationProjectionStatus.sign=sign
+        stationProjectionStatus.original=caption.Text
     end
+    projectionStatus(revision)
     model.Parent=parent
     stationProjection=model
 end

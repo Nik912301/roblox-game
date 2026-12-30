@@ -236,3 +236,8 @@ Extended log SHA256: 82fa14f1d1d1deacedeca8ca4144cae4f6fdeeac7d292f083c3f855978b
 ASH NEBULA NAV HOTFIX - PASS
 Place SHA256: cd2e1a4cbf34a7f44f959e862c03aac4ae0ed3b4c6e31076a4dcec641ae18290
 Station project actual route and interaction: 30 routes, 3 districts x 2 hulls, max arrival 122.822 m < 170m. F, 8s timer, stale route cancellation, wrong/completed project/auth rejected, prices unchanged. UI 640x360 and 1455x805 exact route, pending stale guards, map and arrival prompts. Rechecked 57 Luau compilation, 135 layout cases, FlightQA, 416 routes and 100 round trips, repeat raid Main migration/reserve/rejoin/PvP/sale/lease. All targeted exits 0. No live Studio, network data or audio test performed.
+
+
+STATION COMMISSIONING - INTEGRATED OFFLINE QA PASS
+Place SHA256: 6fba3d0b9c28d66badeceed6385d04626c2b31627b6ef3480c9e0a41144b7104
+29 script slots, 60 compiled files, 494 static model parts, 9 WAVs. Server/frontier/storage, controls/transit, 135 layout cases 15202 views 165121 bounds; FlightQA, 416 routes/100 round trips, 6 Ash legs. 30 L1/L2 and 18 L3 routes incl actual World commissioning actions; no ledger/wallet/cargo changes beyond exact receipt. Nine actual Main fixture variants (commissioning, repeat raid, pending evac; on/off/raid off), V3 to V4, owner fencing, lost ACK, retry, V4 raid receipt retention, rollback denial. Exact production visual/nebula/gate, previous and current UI tree fixtures PASS. Corrected mock registration, normalized flags, actual World actions in fixtures only, runtime place hash unchanged. No live Studio, network DataStore, audio test.

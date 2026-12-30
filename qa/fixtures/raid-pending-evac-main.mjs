@@ -73,8 +73,8 @@ function task.defer(fn,...)
     return thread
 end
 `
-for(const n of ['SettlementRules','PilotRaidRules','RaidRepeatPolicy','Atlas','Chapter','DebrisField','Profile','Obstacles','Collisions','Flight','Raid','Combat','World']){
-    const d=['SettlementRules','PilotRaidRules','RaidRepeatPolicy','Atlas','Chapter','DebrisField'].includes(n)?'Shared':'Server'
+for(const n of ['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','Atlas','Chapter','DebrisField','Profile','Obstacles','Collisions','Flight','StationProduction','Raid','Combat','World']){
+    const d=['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','Atlas','Chapter','DebrisField'].includes(n)?'Shared':'Server'
     mods+='modules.'+n+'=(function()\n'+read('src/'+d+'/'+n+'.lua')+'\nend)()\n'
 }
 const body=String.raw`

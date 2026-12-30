@@ -73,8 +73,8 @@ function task.defer(fn,...)
     return thread
 end
 `
-for(const n of ['SettlementRules','PilotRaidRules','RaidRepeatPolicy','Atlas','Chapter','DebrisField','Profile','Obstacles','Collisions','Flight','Raid','Combat','World']){
-    const d=['SettlementRules','PilotRaidRules','RaidRepeatPolicy','Atlas','Chapter','DebrisField'].includes(n)?'Shared':'Server'
+for(const n of ['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','Atlas','Chapter','DebrisField','Profile','Obstacles','Collisions','Flight','StationProduction','Raid','Combat','World']){
+    const d=['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','Atlas','Chapter','DebrisField'].includes(n)?'Shared':'Server'
     mods+='modules.'+n+'=(function()\n'+read('src/'+d+'/'+n+'.lua')+'\nend)()\n'
 }
 const body=String.raw`
@@ -235,6 +235,16 @@ end
 
 
 local cfg=A.raid
+local function seedCommission(p,id)
+    p.completed["settlement:level:1"]=true
+    p.completed["settlement:project:survey"]=true
+    p.completed["settlement:level:2"]=true
+    p.completed["settlement:project:terminal"]=true
+    p.completed["settlement:level:3"]=true
+    p.settlementDistrict="logistics"
+    p.stationPilot={schema=1,owner=tostring(id),district=p.settlementDistrict,receipts={modules.StationPilotRules.steps[1].receipt}}
+    p.version=4
+end
 local function there(s,pos)
     s.pos,s.vel,s.mode,s.nav,s.input,s.grace=pos,Vector3.zero,"space",nil,{},0
 end
@@ -279,6 +289,12 @@ if not A.raid.repeatable then
     local leave=h.leave(p);assert(coroutine.status(leave)=="dead")
     local fresh,restored=h.join(90,s.p.system,true)
     assert(restored.p.version==3 and restored.p.raidLedger.firstReceipt==r and restored.p.credits==5000)
+    local v4,station=h.join(93,cfg.system,true,5000,function(q)
+        local l=assert(P.migrate({},1000));local receipt=P.receipt(1000,"previous-v4-event",1)
+        l=assert(P.reserve(l,receipt,1000));l=assert(P.sell(l,receipt,1000));q.raidLedger=l
+        seedCommission(q,93)
+    end)
+    assert(station.p.version==4 and station.p.stationPilot.owner=="93" and station.p.raidLedger.firstReceipt and station.p.credits==5000)
     if A.raid.enabled then
         local old,ordinary=h.join(92,"nacre",true,5000)
         enter(h,old,ordinary);local w=convoy(h,old,ordinary)
@@ -287,6 +303,11 @@ if not A.raid.repeatable then
         assert(w.raid.state.containers[1].state=="available","V3 rollback allowed legacy pickup")
         w:dock(restored);h.command(fresh,"raidSell",1)
         assert(restored.p.credits==5000 and restored.p.raidLedger.firstReceipt==r)
+        there(station,cfg.arena.staging);h.command(v4,"raidArena",1)
+        there(station,w.raid.markers[1]);h.command(v4,"raidPick",1)
+        assert(w.raid.state.containers[1].state=="available","V4 rollback allowed legacy pickup")
+        w:dock(station);h.command(v4,"raidSell",1)
+        assert(station.p.credits==5000 and station.p.version==4 and station.p.stationPilot.owner=="93")
         h.refill();pick(h,old,ordinary,w,1);bank(h,old,ordinary,w,1)
         assert(ordinary.p.credits==5150 and w.raid.state.containers[1].state=="sold","V2 first raid compatibility lost")
     end
@@ -379,7 +400,7 @@ end
 -- exact final release reconciles, no second credit/replay or asset loss.
 do
     local h=boot()
-    local a,sa=h.join(301,"nacre",true,5000)
+    local a,sa=h.join(301,"nacre",true,5000,function(p)seedCommission(p,301)end)
     local peer,sp=h.join(302,"nacre",true,5000)
     enter(h,a,sa);enter(h,peer,sp)
     local w=convoy(h,a,sa);h.refill()
@@ -404,6 +425,8 @@ do
     h.heartbeat()
     local again,restored=h.join(301,cfg.system,true)
     assert(restored.p.credits==5150 and Profile.raidRepeatStatus(restored.p,r)=="paid" and not restored.raidOptIn)
+    assert(restored.p.version==4 and restored.p.stationPilot.owner=="301" and restored.p.stationPilot.receipts[1]==modules.StationPilotRules.steps[1].receipt)
+
     assert(w.raid.state.containers[1].state=="sold" and not w.raid.pending[1])
     h.command(again,"raidSell",1);assert(restored.p.credits==5150 and (h.opWrites.sell or 0)==1)
 end

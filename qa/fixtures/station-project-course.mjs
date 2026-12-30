@@ -13,8 +13,8 @@ try {
  const station=execFileSync('python',['-B',join(b,'qa/fixtures/station.py'),join(b,'source/fixtures/world.xml')],{encoding:'utf8',windowsHide:true})
  const shim=code(join(b,'qa/fixtures/flight-shim.lua')).replace('--STATION--',()=>station)
  let modules=''
- for(const name of ['SettlementRules','PilotRaidRules','RaidRepeatPolicy','Atlas','Chapter','DebrisField','Profile','Obstacles','Collisions','Flight','Raid','Combat','World']){
-   const dir=['SettlementRules','PilotRaidRules','RaidRepeatPolicy','Atlas','Chapter','DebrisField'].includes(name)?'Shared':'Server'
+ for(const name of ['SettlementRules','StationPilotRules','PilotRaidRules','RaidRepeatPolicy','Atlas','Chapter','DebrisField','Profile','Obstacles','Collisions','Flight','StationProduction','Raid','Combat','World']){
+   const dir=['SettlementRules','StationPilotRules','PilotRaidRules','RaidRepeatPolicy','Atlas','Chapter','DebrisField'].includes(name)?'Shared':'Server'
    modules+='modules.'+name+'=(function()\n'+source('src/'+dir+'/'+name+'.lua')+'\nend)()\n'
  }
  const body=String.raw`

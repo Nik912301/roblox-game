@@ -82,7 +82,7 @@ end
 -- until the authoritative entrance, ownership and UI contracts are integrated.
 -- All provisional coordinates below are already in metres (not multiplied by spacing).
 local settlement={
-    enabled=true,id="outlands",system="outlands",galaxy="frontier",returnGate="gate",
+    enabled=true,id="outlands",production=true,system="outlands",galaxy="frontier",returnGate="gate",
     entry={id="settlementGate",index=9,name="Дальний шлюз",tag="Верфи",pos=V(0,1100,12300),radius=240,stop=140,to="outlands",settlement=true,
         desc="Внешние Верфи  •  после экспедиции и поручения C03"},
     arena={enabled=true,id="outlandsArena",name="Испытательный полигон",pos=V(0,0,6500),r=1400,buffer=600,staging=V(0,0,4500),stagingR=170}

@@ -33,8 +33,19 @@ function World.network()
     return network
 end
 
+local function commissioningEnabled() return A.settlement and A.settlement.enabled and A.settlement.production==true end
+local function productionRules() return require(game.ReplicatedStorage.Perigee.StationPilotRules) end
+local function productionServer() return require(script.Parent.StationProduction) end
+local function bumpProduction(s)
+    s.productionEpoch=(s.productionEpoch or 0)+1
+    s.stationProductionTicket=nil
+end
+local function launchPilot(s)
+    if commissioningEnabled() then bumpProduction(s) end
+    Flight.launch(s)
+end
 function World:add(id,name,p,storage)
-    local s={id=id,name=name,p=p,world=self,storage=storage,nextScan=0,nextJump=0,sample=1,seq=0}
+    local s={id=id,name=name,p=p,world=self,storage=storage,nextScan=0,nextJump=0,sample=1,seq=0,productionEpoch=0}
     self.players[id]=s
     Flight.reset(s)
     return s
@@ -50,6 +61,7 @@ function World:effect(kind,a,b)
 end
 
 function World:dock(s)
+    if commissioningEnabled() then bumpProduction(s) end
     if Raid and Raid.isWorld(self) and s.mode=="down" then Raid.down(self,s) end
     s.speedRelay=nil
     s.archiveScan=nil
@@ -104,6 +116,7 @@ local function jump(w,s,gate)
     local arrival=dest.system.byId[gate.arrival or "gate"]
     if not arrival then return end
     if raidExit then Raid.leave(w,s) end
+    if commissioningEnabled() then bumpProduction(s) end
     w.players[s.id]=nil
     dest.players[s.id]=s
     s.world,s.p.system=dest,gate.to
@@ -395,15 +408,62 @@ local function currentStationProject(w,s)
     if ready and point then return row,point end
 end
 local function stationCourseReady(w,s,site)
+    if s.saving or (s.claimPending and s.claimPending()) then return false end
     local row,point=currentStationProject(w,s)
-    return row and point.course==site and row.id==site.stationProject and not s.saving
-        and not (s.claimPending and s.claimPending())
+    if row and point.course==site and row.id==site.stationProject then return true end
+    -- Commissioning reuses the two exact interaction points. Only the next
+    -- server-owned L3 step may select them; craft remains the ordinary port.
+    local cfg=A.settlement
+    if cfg.production~=true or s.stationProductionUncertain or w.system.id~=cfg.system
+        or not Profile.settlementAccess(s.p) or not Profile.settlementDistrict(s.p.settlementDistrict)
+        or s.world~=w or w.players[s.id]~=s or s.hp<=0 or s.mode~="space" then return false end
+    local Rules=require(game.ReplicatedStorage.Perigee.StationPilotRules)
+    local state=Rules.snapshot(s.p,tostring(s.id))
+    local step=state and state.nextStep
+    return step and step.mode=="space" and (
+        step.action=="collect" and step.site=="research" and site==cfg.projects.survey.course
+        or step.action=="deliver" and step.site=="engineering" and site==cfg.projects.terminal.course) or false
 end
 local function stationProject(w,s)
     local row,point=currentStationProject(w,s)
     if row and (s.pos-point.pos).Magnitude<=point.radius and A.protected(w.system,s.pos) then
         return row,not s.nav and s.vel.Magnitude<=A.surveySpeed
     end
+end
+local commissioningNames={collect="Собрать изолит",craft="Собрать комплект",deliver="Установить комплект"}
+local commissioningObjective={collect="Остановитесь у исследовательского маяка",craft="Соберите комплект в доке порта",deliver="Доставьте комплект к инженерному терминалу"}
+local function stationCommission(w,s,index)
+    if not commissioningEnabled() or s.saving or s.stationProductionUncertain or s.claimPending and s.claimPending() then return false end
+    local Pilot=productionRules();local row=Pilot.steps[index]
+    local state=Pilot.snapshot(s.p,tostring(s.id))
+    if not row or not state or not state.nextStep or state.nextStep.action~=row.action then return false end
+    local Production=productionServer()
+    local ticket,reason=Production.prepare(w,s,s.id,row.action,s.p.rev,state.revision)
+    if not ticket then w:note(s,"Проверьте точку, скорость и текущий этап");return true end
+    s.stationProductionTicket=ticket;s.saving=true
+    local ok,result=pcall(function()
+        if s.stationCommission then return s.stationCommission(ticket) end
+        if s.storage=="session" then
+            local candidate=Profile.read(s.p)
+            local claim=Production.stage(ticket,candidate)
+            if not claim then return "rejected" end
+            candidate.version=4
+            if not Production.permits(s.p,candidate,s.id,claim) then return "rejected" end
+            s.p.stationPilot=candidate.stationPilot;s.p.version=4;s.p.rev+=1;return "committed"
+        end
+        return "rejected"
+    end)
+    s.saving=nil
+    if not ok or result=="pending" then s.stationProductionUncertain={revision=state.revision,hasClaim=s.claimPending and s.claimPending()==true or false}
+    elseif s.stationProductionTicket==ticket then s.stationProductionTicket=nil end
+    if s.world==w and w.players[s.id]==s then
+        local after=Pilot.snapshot(s.p,tostring(s.id))
+        if ok and result=="committed" and after and after.revision==state.revision+1 then
+            w:note(s,commissioningNames[row.action].."  /  этап подтверждён")
+        elseif not ok or result=="pending" then w:note(s,"Операция ожидает подтверждения  /  не повторяйте этап")
+        else w:note(s,"Этап не подтверждён  /  проверьте условия") end
+    end
+    return true
 end
 local function stationInteract(w,s)
     local cfg=A.settlement
@@ -421,6 +481,15 @@ local function stationInteract(w,s)
         local msg=account(s,"settlementProject",row.level)
         if msg and w.players[s.id]==s and s.world==w then w:note(s,msg) end
         return true
+    end
+    if commissioningEnabled() then
+        local state=productionRules().snapshot(s.p,tostring(s.id))
+        local step=state and state.nextStep
+        local point=step and step.mode=="space" and cfg.projects[step.action=="collect" and "survey" or "terminal"]
+        if point and (s.pos-point.pos).Magnitude<=point.radius then
+            if not stationCommission(w,s,state.revision+1) then w:note(s,"Этап ожидает подтверждения") end
+            return true
+        end
     end
     local site=A.near(s.pos,w.system)
     if site==w.system.byId.port then w:dock(s)
@@ -542,6 +611,9 @@ function World:command(s,cmd,arg)
     local limit=cmd=="repair" and 10000 or cmd=="sellGoods" and A.saleArgumentMax or (cmd=="buy" or cmd=="fill") and A.marketArgumentMax or 128
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg<1 or arg>limit then arg=0 end
     if cmd=="find" or cmd=="rare" or cmd=="archive" or cmd=="settlementProject" or cmd=="raidSale" then return end -- internal claims, never accept a remote receipt
+    if cmd=="stationCommission" then
+        stationCommission(self,s,arg);return
+    end
     if cmd=="raidEnter" then
         if Raid and arg==1 and Raid.entryReady(self,s) then jump(self,s,A.raid.entry) end
         return
@@ -605,7 +677,7 @@ function World:command(s,cmd,arg)
     if cmd=="speedRelay" then
         local row=A.speedRelay
         if s.mode=="dock" and self.system.id==row.system and self.players[s.id]==s and A.speedRelayReady(s.p) then
-            Flight.launch(s)
+            launchPilot(s)
             s.nav=row.site
             s.speedRelay={world=self,ship=s.p.ship,started=self.time}
             self:note(s,"Скоростная связь Арки  /  "..row.seconds.." с  •  X отмена")
@@ -654,7 +726,7 @@ function World:command(s,cmd,arg)
         if not row or arg~=s.p.postal.step+1 then return end
         if s.mode=="surface" then self:note(s,"H   Взлетите на орбиту") return end
         if Chapter.here(s.p,row,s.mode,s.pos) then self:note(s,"На месте  /  K   Почта облаков") return end
-        if s.mode=="dock" then Flight.launch(s) end
+        if s.mode=="dock" then launchPilot(s) end
         self:command(s,"nav",self.system.byId[Chapter.nextSite(s.p,row)].index)
         return
     elseif cmd=="wardRoute" then
@@ -663,7 +735,7 @@ function World:command(s,cmd,arg)
         s.p.chapter2.tracked=row.id
         if s.mode=="surface" then self:note(s,"H  на орбиту  /  K  курс") return end
         if Chapter.here(s.p,row,s.mode,s.pos) then self:note(s,"На месте  /  K  Палата 7") return end
-        if s.mode=="dock" then Flight.launch(s) end
+        if s.mode=="dock" then launchPilot(s) end
         local site=self.system.byId[Chapter.nextSite(s.p,row)]
         self:command(s,"nav",site.index)
         return
@@ -673,7 +745,7 @@ function World:command(s,cmd,arg)
         if s.mode=="surface" then self:note(s,"H   сначала взлетите на орбиту") return end
         local site=A.surveyLeg(s.p,row.system,row.id)
         if not site then return end
-        if s.mode=="dock" then Flight.launch(s) end
+        if s.mode=="dock" then launchPilot(s) end
         self:command(s,"nav",site.index)
         return
     elseif cmd=="expedition" then
@@ -693,7 +765,7 @@ function World:command(s,cmd,arg)
                 else self:command(s,"report") end
                 return
             end
-            Flight.launch(s)
+            launchPilot(s)
         end
         self:command(s,"nav",self.system.byId[goal].index)
         return
@@ -708,11 +780,11 @@ function World:command(s,cmd,arg)
         if cmd=="launch" then
             s.neutralScan=nil
             if s.rare and s.rare.stage=="scan" then s.rare=nil end
-            Flight.launch(s)
+            launchPilot(s)
             self:note(s,"G выбранный курс    /    M навигация    /    H домой")
         else
             local msg=account(s,cmd,arg)
-            if msg then Flight.reset(s) self:note(s,msg) end
+            if msg then if commissioningEnabled() then bumpProduction(s) end;Flight.reset(s) self:note(s,msg) end
         end
     elseif cmd=="use" then self:interact(s)
     elseif s.mode=="surface" then
@@ -865,6 +937,13 @@ end
 function World:step(dt)
     self.time+=dt
     for _,s in pairs(self.players) do
+        if s.stationProductionUncertain then
+            local state=productionRules().snapshot(s.p,tostring(s.id))
+            if state and state.revision>s.stationProductionUncertain.revision or s.stationProductionUncertain.hasClaim and s.claimPending and not s.claimPending() then
+                s.stationProductionUncertain=nil;s.stationProductionTicket=nil
+            end
+        end
+        if s.stationProductionTicket and not productionServer().recheck(s.stationProductionTicket) then bumpProduction(s) end
         if self:raidPending(s) then scrubRaidAttack(s) end
         if s.stationScan then
             local row,ready=stationProject(self,s)
@@ -1102,6 +1181,16 @@ function World:snapshot(s)
         local Rules=require(game.ReplicatedStorage.Perigee.SettlementRules)
         snap.station=Rules.snapshot(s.p)
         snap.station.district=s.p.settlementDistrict
+        if cfg.production then
+            local state=productionRules().snapshot(s.p,tostring(s.id))
+            if state then
+                local step=state.nextStep
+                local pending=s.saving==true or s.stationProductionUncertain~=nil or s.claimPending and s.claimPending()==true or false
+                snap.station.production={revision=state.revision,isolite=state.isolite,kit=state.kit,installed=state.installed,nextStep=step,
+                    pending=pending,canAct=not pending and step~=nil and productionServer().ready(self,s,s.id,step.action) or false,
+                    activeTask=step and {id=step.receipt,title=commissioningNames[step.action],objective=commissioningObjective[step.action],site=step.site} or nil}
+            end
+        end
         if snap.station.level and snap.station.level>0 and not Profile.settlementDistrict(s.p.settlementDistrict) then
             snap.station.valid,snap.station.canPurchase,snap.station.canProject=false,false,false
             snap.station.purchaseReason,snap.station.projectReason="invalid_progress","invalid_progress"

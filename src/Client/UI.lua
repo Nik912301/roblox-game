@@ -149,18 +149,51 @@ local function closestRaidLoot(s)
     end
     return best,d
 end
-local stationChoice,lastStationPending
+local stationChoice,lastStationPending,lastProductionKey
 local function settlementEnabled(s)
     return A.settlement and A.settlement.enabled and s and s.station~=nil
 end
 local function inOutlands(s)
     return settlementEnabled(s) and s.p.system==A.settlement.system
 end
+-- Commissioning is one acknowledged sequence, not repeatable production.
+local function productionState(s)
+    if not inOutlands(s) or A.settlement.production~=true then return end
+    return s.station.production
+end
+local function productionKey(s)
+    local q=productionState(s)
+    if not q then return nil end
+    return tostring(q.revision)..":"..tostring(q.pending)..":"..tostring(q.canAct)..":"..tostring(q.installed)..":"..tostring(q.nextStep and q.nextStep.action)
+end
+local function productionPoint(s)
+    local q=productionState(s)
+    local action=q and q.nextStep and q.nextStep.action
+    local step=q and q.nextStep
+    if q and not q.installed and step and step.mode=="space" then
+        if action=="collect" and step.site=="research" then return A.settlement.projects.survey
+        elseif action=="deliver" and step.site=="engineering" then return A.settlement.projects.terminal end
+    end
+end
+local function productionPending(s,q)
+    return s.stationPending==true or q.pending==true
+end
 -- This is the server-authorized exact project target, not a district centre.
 local function activeStationCourse(s)
-    if not inOutlands(s) or s.mode~="space" or s.stationPending or not s.station.canProject then return end
-    local project=A.settlement.projects[s.station.projectId]
-    return project and project.course
+    if not inOutlands(s) or s.mode~="space" or s.stationPending then return end
+    if s.station.canProject then
+        local project=A.settlement.projects[s.station.projectId]
+        return project and project.course
+    end
+    local q=productionState(s)
+    local point=q and not productionPending(s,q) and productionPoint(s)
+    return point and point.course
+end
+local function stationCourseTitle(s,course)
+    local q=productionState(s)
+    local point=productionPoint(s)
+    if point and point.course==course and q and q.activeTask then return q.activeTask.title end
+    return course.name
 end
 local function arenaEnabled(s)
     return inOutlands(s) and A.settlement.arena.enabled
@@ -576,12 +609,37 @@ local function drawSettlementDock(body,s,stats)
     elseif q.projectId then
         label(body,0,79,408,22,q.projectTitle,16,ice,bold)
         label(body,0,105,408,28,q.projectObjective,14,steel)
-        label(body,0,137,408,20,q.canProject and "Вылет → L Проект → курс района" or stationReason(q.projectReason),14,steel)
+        label(body,0,137,408,20,q.canProject and "Вылет → L Проект → точная точка" or stationReason(q.projectReason),14,steel)
     else
-        label(body,0,92,408,31,q.nextBenefit or "Личная станция готова",15,steel)
-        if q.supplierBlueprint then label(body,0,129,408,22,"Чертёж поставщика открыт",14,ice) end
+        local production=productionState(s)
+        if production then
+            label(body,0,79,408,22,"Ввод модуля  •  "..production.revision.."/3",16,ice,bold)
+            label(body,0,104,408,20,"Изолит "..production.isolite.."/1  •  комплект "..production.kit.."/1",14,white)
+            if q.supplierBlueprint then label(body,0,126,408,18,"Чертёж поставщика открыт",13,ice) end
+            label(body,0,146,408,18,production.installed and "Модуль установлен • разовый ввод завершён" or (production.activeTask and production.activeTask.title or "Ожидается подтверждение"),13,steel).TextWrapped=true
+            if productionPending(s,production) then
+                label(body,0,164,408,34,"Подтверждение сохранения • подождите",15,amber)
+            elseif production.installed then
+                label(body,0,164,408,34,"Без пассивного дохода или новых заказов",14,steel)
+            elseif production.nextStep and production.nextStep.action=="craft" and production.nextStep.site=="port" and production.nextStep.mode=="dock" then
+                if production.canAct and production.revision==1 then
+                    local revision=production.revision
+                    button(body,0,164,408,34,"Собрать комплект • бесплатно",function()
+                        local current=productionState(snap)
+                        if current and snap.mode=="dock" and not productionPending(snap,current) and current.revision==revision and current.canAct and current.nextStep and current.nextStep.action=="craft" and current.nextStep.site=="port" and current.nextStep.mode=="dock" then
+                            send("stationCommission",2)
+                        end
+                    end,true,ice)
+                else label(body,0,164,408,34,"Сборка доступна после подтверждения изолита",14,steel) end
+            elseif production.nextStep then
+                label(body,0,164,408,34,"Вылет → L Проект → "..(production.nextStep.action=="collect" and "точка сбора" or "точка установки"),15,ice)
+            end
+        else
+            label(body,0,92,408,31,q.nextBenefit or "Личная станция готова",15,steel)
+            if q.supplierBlueprint then label(body,0,129,408,22,"Чертёж поставщика открыт",14,ice) end
+        end
     end
-    if s.stationPending then
+    if s.stationPending and not productionState(s) then
         label(body,0,164,408,34,"Подтверждение сохранения • подождите",15,amber)
     elseif q.nextLevel and q.canPurchase and (q.nextLevel~=1 or stationChoice) then
         local tier,choice=q.nextLevel,stationChoice
@@ -1356,8 +1414,28 @@ local function drawSettlementGuide(panel)
     label(panel,28,16,740,38,"ВНЕШНИЕ ВЕРФИ  /  ЛИЧНЫЕ ПРОЕКТЫ",23,white,bold)
     button(panel,562,62,212,36,"Назад к карте",function() switchPage(nil) end)
     label(panel,28,111,879,32,"Личная станция  •  "..tostring(q.level or "?").."/3",23,ice,bold)
-    label(panel,28,157,879,30,q.projectTitle or (q.level==0 and "Купите участок в порту" or "Нет активного проекта"),19,white)
-    if snap.stationPending then
+    local production=productionState(snap)
+    label(panel,28,157,879,30,production and (production.installed and "Ввод модуля завершён" or production.activeTask and production.activeTask.title or "Ввод модуля") or q.projectTitle or (q.level==0 and "Купите участок в порту" or "Нет активного проекта"),19,white)
+    if production then
+        label(panel,28,196,879,30,"Разовый ввод • "..production.revision.."/3   |   Изолит "..production.isolite.."/1   |   Комплект "..production.kit.."/1",16,ice)
+        if productionPending(snap,production) then
+            label(panel,28,232,879,30,"Подтверждение сохранения • подождите",17,amber)
+        elseif production.installed then
+            label(panel,28,232,879,30,"Модуль установлен. Нет пассивного дохода и повторной выплаты.",17,steel)
+        elseif production.nextStep then
+            label(panel,28,232,879,34,production.activeTask and production.activeTask.objective or "",16,white).TextWrapped=true
+            if production.nextStep.action=="craft" then
+                label(panel,28,276,870,42,"H — в порт. Соберите комплект в меню станции.",17,ice)
+            else
+                local course=activeStationCourse(snap)
+                if course then
+                    button(panel,28,276,720,42,"Курс к точке: "..stationCourseTitle(snap,course),function() setCourse(course) end,true,amber)
+                else
+                    label(panel,28,276,870,42,"Следуйте точной янтарной метке, остановитесь (X), затем F.",17,ice)
+                end
+            end
+        end
+    elseif snap.stationPending then
         label(panel,28,196,879,30,"Подтверждение сохранения • подождите",17,amber)
     elseif q.canProject and project then
         label(panel,28,196,879,30,q.projectObjective,16,steel)
@@ -1373,9 +1451,10 @@ local function drawSettlementGuide(panel)
     button(panel,28,389,425,45,"Курс: Обратный шлюз",function() setCourse(system.byId.gate) end,false,ice)
     button(panel,467,389,425,45,"Курс: Порт",function() setCourse(system.byId.port) end,false,ice)
     local pending=snap.stationPending
+    local productionStamp=productionKey(snap)
     refreshMap=function()
         local v=snap.station
-        if not v or v.level~=q.level or v.projectId~=q.projectId or v.canProject~=q.canProject or pending~=snap.stationPending then drawMap() layoutPanels() end
+        if not v or v.level~=q.level or v.projectId~=q.projectId or v.canProject~=q.canProject or pending~=snap.stationPending or productionStamp~=productionKey(snap) then drawMap() layoutPanels() end
     end
 end
 
@@ -1698,6 +1777,8 @@ drawMap=function()
     local rareRow=A.rareEvents[rareId or 0]
     local rareButton
     local stationCourse=activeStationCourse(snap)
+    local commissioning=productionPoint(snap)
+    local productionStamp=productionKey(snap)
     if rareRow then
         local dest=rareStage=="return" and system.byId[rareRow.retreat] or rareRow.site
         rareButton=button(panel,450,496,451,24,"",function() setCourse(dest) end,false,amber)
@@ -1705,14 +1786,19 @@ drawMap=function()
         local px,py=project(stationCourse.pos)
         local dot=box(chart,px-4,py-4,8,8,amber)
         dot.Rotation=45
-        button(panel,450,496,451,24,"Проект: "..stationCourse.name.." • курс",function() setCourse(stationCourse) end,true,amber)
+        button(panel,450,496,451,24,(commissioning and "Ввод: " or "Проект: ")..stationCourseTitle(snap,stationCourse).." • курс",function() setCourse(stationCourse) end,true,amber)
+    elseif commissioning then
+        local px,py=project(commissioning.pos)
+        local dot=box(chart,px-4,py-4,8,8,amber)
+        dot.Rotation=45
+        label(panel,450,496,451,24,"Ввод модуля • следуйте янтарной метке",14,amber)
     else
         label(panel,450,500,451,17,"Автопилот   /   ручное управление отменяет маршрут",13,steel)
     end
     local ship=box(chart,0,0,10,10,amber)
     ship.Rotation=45
     refreshMap=function()
-        if rareId~=snap.rareEvent or rareStage~=snap.rareStage or stationCourse~=activeStationCourse(snap) then drawMap() layoutPanels() return end
+        if rareId~=snap.rareEvent or rareStage~=snap.rareStage or stationCourse~=activeStationCourse(snap) or productionStamp~=productionKey(snap) then drawMap() layoutPanels() return end
         if rareButton then
             rareButton.Text=rareStage=="return" and ("СДАТЬ  •  "..system.byId[rareRow.retreat].name) or (rareRow.name.."  •  курс  /  "..math.ceil((snap.rareSeconds or 0)/60).." мин")
         end
@@ -2362,12 +2448,13 @@ function UI.update(s)
         lastSeq=s.seq
     elseif s.mode=="dock" and inRaid(s) and lastRaidDockKey~=raidDockKey(s) then
         dockPage(s)
-    elseif s.mode=="dock" and inOutlands(s) and lastStationPending~=s.stationPending then
+    elseif s.mode=="dock" and inOutlands(s) and (lastStationPending~=s.stationPending or lastProductionKey~=productionKey(s)) then
         dockPage(s)
     elseif s.mode=="dock" and page==6 and lastMarketQuote~=A.marketQuote(p,1,s.now) then
         dockPage(s)
     end
     lastStationPending=s.stationPending
+    lastProductionKey=productionKey(s)
     lastRaidDockKey=raidDockKey(s)
     if mapOpen and refreshMap then refreshMap() end
     layoutPanels()
@@ -2566,17 +2653,38 @@ function UI.update(s)
             local course=activeStationCourse(s)
             hud.returnToPort.Text="H   Порт"
             if site and site.id=="gate" then hud.near.Text="F   Обратно: "..A.systems[system.byId.gate.to].name end
-            if course and s.nav==course.id then
-                hud.job.Text=q.projectTitle.." • курс к точке"
+            if q.canProject and course and s.nav==course.id then
+                hud.job.Text=stationCourseTitle(s,course).." • курс к точке"
             elseif not s.nav and project and (s.pos-project.pos).Magnitude<=project.radius then
                 hud.job.Text=q.projectTitle
                 hud.near.Text=s.stationPending and "Сохранение • подождите" or s.speed>A.surveySpeed and "X   Остановитесь у проекта"
                     or s.stationProject==q.projectId and s.stationProgress~=nil and (s.stationProgress>=1 and "F   Завершить проект" or "Работа  "..math.floor(s.stationProgress*100).."%")
                     or "F   Начать проект"
-            elseif course and not s.nav and selected==course.index then
-                hud.job.Text=q.projectTitle
+            elseif q.canProject and course and not s.nav and selected==course.index then
+                hud.job.Text=stationCourseTitle(s,course)
                 if not site or site.id~="port" and site.id~="gate" then
                     hud.near.Text="К точке проекта • "..lengthText((s.pos-course.pos).Magnitude)
+                end
+            end
+            local production=productionState(s)
+            local point=productionPoint(s)
+            if production and not production.installed and not s.danger and not s.pvp and not s.rocketAlert and not s.elitePhase then
+                if productionPending(s,production) then
+                    hud.job.Text="Ввод модуля • подтверждение"
+                    if not s.nav and point and (s.pos-point.pos).Magnitude<=point.radius then hud.near.Text="Сохранение • подождите" end
+                elseif production.nextStep and production.nextStep.action=="craft" then
+                    hud.job.Text="Ввод модуля • сборка комплекта в порту"
+                    if not s.nav and (not site or site.id~="port" and site.id~="gate") then hud.near.Text="H   В порт" end
+                elseif point and production.activeTask then
+                    hud.job.Text=production.activeTask.title
+                    if course and (s.nav==course.id or not s.nav and selected==course.index) then
+                        hud.course.Text=(s.nav and "АВТО    " or "G    ")..production.activeTask.title.."   "..lengthText(distance)
+                    end
+                    if not s.nav and (s.pos-point.pos).Magnitude<=point.radius then
+                        hud.near.Text=production.canAct and (production.nextStep.action=="collect" and "F   Собрать изолит" or "F   Установить комплект") or "X   Остановитесь у метки"
+                    elseif not s.nav and (not site or site.id~="port" and site.id~="gate") then
+                        hud.near.Text="К точке ввода • "..lengthText((s.pos-point.pos).Magnitude)
+                    end
                 end
             end
             if arenaEnabled(s) and s.stationArenaCanJoin then hud.action.Text="PvP / вход"
@@ -2745,7 +2853,14 @@ function UI.render(cam,contacts)
         if stationCourse and (not s.nav or s.nav==stationCourse.id) then
             local id=stationCourse.id
             blip(id,stationCourse.pos,amber)
-            mark(id,stationCourse.pos,stationCourse.name.."  "..lengthText((stationCourse.pos-s.pos).Magnitude),amber,true,cam,w,h)
+            mark(id,stationCourse.pos,stationCourseTitle(s,stationCourse).."  "..lengthText((stationCourse.pos-s.pos).Magnitude),amber,true,cam,w,h)
+        end
+        local point=productionPoint(s)
+        local production=productionState(s)
+        if point and production and production.activeTask and not s.nav and not stationCourse then
+            local id="stationCommission:"..production.nextStep.action
+            blip(id,point.pos,amber)
+            mark(id,point.pos,production.activeTask.title.."  "..lengthText((point.pos-s.pos).Magnitude),amber,true,cam,w,h)
         end
         if inRaid(s) and s.raid.optIn then
             for _,m in ipairs(s.raid.markers or {}) do

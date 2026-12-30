@@ -10,8 +10,8 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'assets'
-PLACE = ROOT / 'Perigee-Ash-Nebula-Nav.rbxlx'
-RELEASE_SHA256 = 'cd2e1a4cbf34a7f44f959e862c03aac4ae0ed3b4c6e31076a4dcec641ae18290'
+PLACE = ROOT / 'Perigee-Station-Commissioning.rbxlx'
+RELEASE_SHA256 = '6fba3d0b9c28d66badeceed6385d04626c2b31627b6ef3480c9e0a41144b7104'
 
 
 def require(valid, message):
@@ -101,13 +101,13 @@ def assemble():
     scripts = {name(item): item for item in doc.iter('Item')
                if item.get('class') in ('Script', 'ModuleScript', 'LocalScript')}
     files = list((ROOT / 'src').rglob('*.lua'))
-    require(len(scripts) == len(files) == 26, 'Expected 26 script slots')
+    require(len(scripts) == len(files) == 29, 'Expected 29 script slots')
     shared, = [p for p in doc.iter('Item') if scripts['Atlas'] in list(p)]
-    require(all(scripts[key] in list(shared) for key in ['SettlementRules', 'PilotRaidRules', 'RaidRepeatPolicy', 'NebulaField', 'UpgradeTree']), 'Shared rules must be replicated with Atlas')
+    require(all(scripts[key] in list(shared) for key in ['SettlementRules', 'PilotRaidRules', 'RaidRepeatPolicy', 'StationPilotRules', 'NebulaField', 'UpgradeTree']), 'Shared rules must be replicated with Atlas')
     server, = [p for p in doc.iter('Item') if scripts['Combat'] in list(p)]
-    require(scripts['Raid'] in list(server), 'Raid must be server-only with Combat')
+    require(all(scripts[key] in list(server) for key in ['Raid', 'StationProduction']), 'Raid/Production must be server-only with Combat')
     parent, = [p for p in doc.iter('Item') if scripts['Pilot'] in list(p)]
-    require(all(scripts[key] in list(parent) for key in ['Fx', 'Detail', 'RaidDetail', 'NebulaDetail']), 'Client dependencies')
+    require(all(scripts[key] in list(parent) for key in ['Fx', 'Detail', 'RaidDetail', 'NebulaDetail', 'StationProductionDetail']), 'Client dependencies')
     remaining = set(scripts)
     for path in files:
         key = path.name.split('.')[0]
@@ -127,7 +127,7 @@ def assemble():
     require(None not in ids and len(ids) == len(set(ids)), 'Invalid XML referents')
     require(doc.findtext(".//Item[@class='Workspace']/Properties/bool[@name='StreamingEnabled']") == 'false',
             'Unexpected streaming settings')
-    print(f'PASS 26 scripts, C01-C10 + D1-D6, 18 models ({parts} parts), 9 local WAVs')
+    print(f'PASS 29 scripts, C01-C10 + D1-D6, 18 models ({parts} parts), 9 local WAVs')
     return ET.tostring(doc, encoding='utf-8', short_empty_elements=False)
 
 

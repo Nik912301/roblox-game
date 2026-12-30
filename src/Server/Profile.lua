@@ -23,7 +23,7 @@ function Profile.raidAccess(p)
     return A.raid and A.raid.enabled and p.system==A.raid.system and A.raidAccess(p)
 end
 function Profile.raidCanCredit(p,receipt)
-    if p.version==3 or not Profile.raidAccess(p) or not Profile.raidReceipt(receipt) or p.completed[receipt] then return false end
+    if p.raidLedger~=nil or not Profile.raidAccess(p) or not Profile.raidReceipt(receipt) or p.completed[receipt] then return false end
     local Rules=require(game.ReplicatedStorage.Perigee.PilotRaidRules)
     return Profile.raidCount(p)<Rules.containerCount and type(p.credits)=="number" and p.credits>=0 and p.credits%1==0 and p.credits<=1e9-Rules.containerPrice
 end
@@ -52,7 +52,7 @@ function Profile.raidAcquireLease(p,now)
         if next then p.raidLedger=next end
     elseif Profile.raidCount(p)>0 then
         local ledger=assert(R.migrate(p.completed,now))
-        p.raidLedger=ledger;p.version=3
+        p.raidLedger=ledger;p.version=math.max(p.version,3)
     end
 end
 function Profile.raidRepeatTransition(p,op,receipt,now)
@@ -69,7 +69,7 @@ function Profile.raidRepeatTransition(p,op,receipt,now)
     else return nil,"invalid_operation" end
     if not next then return nil,reason end
     if amount and (type(p.credits)~="number" or p.credits<0 or p.credits%1~=0 or p.credits>1e9-amount) then return nil,"credit_limit" end
-    p.raidLedger=next;p.version=3;p.credits+=amount or 0
+    p.raidLedger=next;p.version=math.max(p.version,3);p.credits+=amount or 0
     return true,reason
 end
 local stationMarket={buy=true,fill=true,sellGoods=true,sell=true,mail=true,job=true,cancel=true,faction=true,record=true,report=true,ship=true,upgrade=true,special=true,specialRare=true}
@@ -95,7 +95,7 @@ end
 function Profile.read(data)
     local p=Profile.new()
     if data==nil then return p end
-    assert(type(data)=="table" and (data.version==1 or data.version==2 or data.version==3),"Unknown profile")
+    assert(type(data)=="table" and (data.version==1 or data.version==2 or data.version==3 or data.version==4),"Unknown profile")
     p.rev=uint(data.rev,1e12)
     for id,spec in pairs(A.special) do
         local k=tostring(id)
@@ -166,11 +166,11 @@ function Profile.read(data)
         p.seen.lab,p.seen.jade,p.seen.echo,p.beacons=true,true,true,#A.beacons
         if data.system~=stationSystem and data.system~=raidSystem and A.systems[data.system] then p.system=data.system end
     end
-    if data.version==3 then
+    if data.version==3 or data.version==4 and data.raidLedger~=nil then
         assert(repeatRules().valid(data.raidLedger),"Invalid repeat raid ledger")
         local first=data.raidLedger.firstReceipt
         assert(not Profile.raidReceipt(first) or type(data.completed)=="table" and data.completed[first]==true,"Missing legacy paid receipt")
-        p.version=3;p.raidLedger=data.raidLedger
+        p.version=data.version;p.raidLedger=data.raidLedger
     else assert(data.raidLedger==nil,"Unmigrated repeat raid ledger") end
     Chapter.restore(p,data.chapter2)
     Chapter.restorePost(p,data.postal)
@@ -274,6 +274,13 @@ function Profile.read(data)
         p.ending=data.ending
         p.completed.return_log=true
     end
+    if data.version==4 then
+        assert(type(data.stationPilot)=="table" and type(data.stationPilot.owner)=="string","Invalid commissioning record")
+        p.stationPilot=data.stationPilot
+        local Pilot=require(game.ReplicatedStorage.Perigee.StationPilotRules)
+        assert(Pilot.snapshot(p,p.stationPilot.owner),"Invalid commissioning prefix")
+        p.version=4
+    else assert(data.stationPilot==nil,"Unmigrated commissioning record") end
     return p
 end
 

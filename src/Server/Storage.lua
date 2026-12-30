@@ -28,6 +28,7 @@ function Storage.load(player)
     local record=update(key,function(old)
         if old and old.owner~=owner and (old.expires or 0)>os.time() then return nil end
         local p=Profile.read(old and old.data)
+        if p.stationPilot and p.stationPilot.owner~=tostring(player.UserId) then return nil end
         if A.raid and A.raid.repeatable and (not old or old.owner~=owner) then Profile.raidAcquireLease(p,os.time()) end
         return {owner=owner,expires=os.time()+180,data=p}
     end)
@@ -38,18 +39,20 @@ function Storage.load(player)
     -- Readback after an ambiguous acknowledgement must prove this exact
     -- acquisition, never another active pilot in the same server.
     if not record or record.owner~=owner or (record.expires or 0)<=os.time() then return nil end
-    leases[player]={key=key,owner=owner}
+    leases[player]={key=key,owner=owner,id=player.UserId}
     return record.data,"cloud"
 end
 -- One in-flight write per lease. A retried UpdateAsync reuses the same receipt.
 local function write(lease,tx)
     local expected,nextProfile,receipt=tx.expected,tx.profile,tx.receipt
     local release,claim=tx.release,tx.claim
-    local proposed=false
+    local proposed,cancelled=false,false
     local record,transportFailed=update(lease.key,function(old)
+        cancelled=false
         if not old then return nil end
         if old.receipt==receipt then proposed=true return old end
         if old.owner~=lease.owner or old.data.rev~=expected then return nil end
+        if tx.productionTicket and not require(script.Parent.StationProduction).recheck(tx.productionTicket) then cancelled=true;return nil end
         local before=old.data.postal or {step=0}
         local after=nextProfile.postal
         if before.mode and before.mode~=after.mode or before.branch and before.branch~=after.branch then return nil end
@@ -76,7 +79,13 @@ local function write(lease,tx)
             if not nextProfile.completed[id] then return nil end
         end
         if old.data.sail and not nextProfile.sail then return nil end
-        if old.data.version==3 and (nextProfile.version~=3 or old.data.raidLedger.firstReceipt and old.data.raidLedger.firstReceipt~=nextProfile.raidLedger.firstReceipt) then return nil end
+        if old.data.version and nextProfile.version<old.data.version then return nil end
+        if old.data.raidLedger and (not nextProfile.raidLedger or old.data.raidLedger.firstReceipt and old.data.raidLedger.firstReceipt~=nextProfile.raidLedger.firstReceipt) then return nil end
+        local productionClaim=type(claim)=="string" and string.sub(claim,1,14)=="station:pilot:"
+        if productionClaim and not tx.productionTicket then return nil end
+        if old.data.stationPilot or nextProfile.stationPilot or tx.productionTicket then
+            if not require(script.Parent.StationProduction).permits(old.data,nextProfile,lease.id,claim) then return nil end
+        end
         -- A purchased district is immutable; only the same profile key may own its personal plot.
         if Profile.settlementDistrict(old.data.settlementDistrict) and old.data.settlementDistrict~=nextProfile.settlementDistrict then return nil end
         if claim and string.sub(claim,1,5)=="raid:" and
@@ -91,16 +100,16 @@ local function write(lease,tx)
         local ok,latest=pcall(function() return store:GetAsync(lease.key) end)
         if ok then record=latest end
     end
-    return record,transportFailed or proposed
+    return record,transportFailed or proposed,cancelled and not transportFailed
 end
 
-local function commit(lease,p,release,claim)
-    local tx={expected=p.rev,profile=Profile.read(p),receipt=Http:GenerateGUID(false),release=release,claim=claim}
+local function commit(lease,p,release,claim,productionTicket)
+    local tx={expected=p.rev,profile=Profile.read(p),receipt=Http:GenerateGUID(false),release=release,claim=claim,productionTicket=productionTicket}
     tx.profile.rev=tx.expected+1
-    local record,ambiguous=write(lease,tx)
+    local record,ambiguous,cancelled=write(lease,tx)
     if record and record.receipt==tx.receipt then
         p.rev=tx.profile.rev
-        return true
+        return true,tx
     end
     -- A routine autosave can have committed even if both responses were
     -- lost. Retain the immutable snapshot and receipt, not just its revision.
@@ -110,7 +119,7 @@ local function commit(lease,p,release,claim)
         (record.owner==lease.owner and record.data.rev==tx.expected)) then
         lease.pendingSave=tx
     end
-    return false,tx,record,ambiguous
+    return false,tx,record,ambiguous,cancelled
 end
 
 local function reconcileSave(lease,p)
@@ -167,7 +176,8 @@ local function reconcileClaim(lease,p)
     if not pending then return true end
     local tx=pending.tx
     if p.rev~=tx.expected then return false end
-    local record=write(lease,tx)
+    local record,_,cancelled=write(lease,tx)
+    if cancelled and tx.productionTicket then lease.pendingClaim=nil;return true end
     if not record or record.receipt~=tx.receipt or record.owner~=lease.owner or record.data.rev~=tx.profile.rev then return false end
     local ok,merged=mergeClaim(pending.before,tx.profile,Profile.read(p),"")
     if not ok then return false end
@@ -213,6 +223,46 @@ function Storage.save(player,p,release,deadline)
     if release then leases[player]=nil end
     return ok and saved
 end
+-- Commissioning is a zero-credit claim, not a reward or generic port grant.
+function Storage.stationCommission(player,p,ticket)
+    if not A.settlement or not A.settlement.production or type(ticket)~="table" or ticket.id~=player.UserId or ticket.profile~=p then return "rejected" end
+    local Production=require(script.Parent.StationProduction)
+    if not store then
+        local candidate=Profile.read(p)
+        local claim=Production.stage(ticket,candidate)
+        if not claim then return "rejected" end
+        candidate.version=4
+        if not Production.permits(p,candidate,player.UserId,claim) then return "rejected" end
+        p.stationPilot=candidate.stationPilot;p.version=4;p.rev+=1
+        return "committed"
+    end
+    local lease=leases[player]
+    if not lease or lease.id~=player.UserId or lease.busy or lease.pendingClaim then return "retry" end
+    lease.busy=true
+    if lease.pendingSave then
+        local ok,saved=pcall(reconcileSave,lease,p)
+        if not ok or not saved then lease.busy=false;return "retry" end
+    end
+    local ok,before,candidate=pcall(function() return Profile.read(p),Profile.read(p) end)
+    local staged,claim=pcall(function() return ok and Production.stage(ticket,candidate) end)
+    if not staged or not claim then lease.busy=false;return "rejected" end
+    candidate.version=4
+    if candidate.credits~=before.credits or candidate.ore~=before.ore or candidate.cells~=before.cells or candidate.silk~=before.silk or not Production.permits(before,candidate,player.UserId,claim) then lease.busy=false;return "rejected" end
+    local success,saved,tx,record,ambiguous,cancelled=pcall(commit,lease,candidate,false,claim,ticket)
+    local status="pending"
+    if success and saved then
+        local mergeRun,mergedOK,merged=pcall(function()return mergeClaim(before,candidate,Profile.read(p),"")end)
+        if mergeRun and mergedOK then table.clear(p);for k,v in pairs(merged) do p[k]=v end;status="committed"
+        elseif tx then lease.pendingClaim={tx=tx,before=before} end
+    elseif success and tx then
+        if cancelled then status="rejected"
+        elseif ambiguous and (not record or record.owner==lease.owner and record.data.rev==tx.expected) then lease.pendingClaim={tx=tx,before=before}
+        elseif not ambiguous then status="rejected" end
+    end
+    lease.busy=false
+    return status
+end
+
 -- Repeat raid operations share the existing immutable profile claim/lease path.
 -- Only a trusted World callback can invoke this (never a RemoteEvent command).
 function Storage.raidTransition(player,p,op,receipt,mode)

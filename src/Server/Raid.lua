@@ -269,7 +269,7 @@ function Raid.sell(w,s,index)
 end
 function Raid.pick(w,s,index)
     local r=w.raid
-    if not Raid.canContest(w,s) or not r.state or r.pending[index] or (not Repeat and (s.p.version==3 or Profile.raidCount(s.p)>=Rules.containerCount))
+    if not Raid.canContest(w,s) or not r.state or r.pending[index] or (not Repeat and (s.p.raidLedger~=nil or Profile.raidCount(s.p)>=Rules.containerCount))
         or countHeld(r,s.raidHolder)>=1 or s.nav or s.vel.Magnitude>cfg.loot.speed then return false end
     local box,pos=r.state.containers[index],r.markers[index]
     if not box or not pos or (s.pos-pos).Magnitude>cfg.loot.pickupRadius then return false end
@@ -393,7 +393,7 @@ function Raid.snapshot(w,s)
     local result={sold=sold,cap=Rules.containerCount,purse=Rules.purse,optIn=s.raidOptIn==true,
         arenaCanJoin=Raid.canJoin(w,s)==true,arenaCanLeave=Raid.canLeave(w,s)==true,markers={},held={},pending=false,
         status="disabled",blueprint=sold>0}
-    if not Repeat and s.p.version==3 then result.rollbackLocked=true;result.blueprint=s.p.raidLedger and s.p.raidLedger.firstReceipt~=nil or false end
+    if not Repeat and s.p.raidLedger~=nil then result.rollbackLocked=true;result.blueprint=s.p.raidLedger and s.p.raidLedger.firstReceipt~=nil or false end
     if Repeat then
         local quota=Profile.raidRepeatSnapshot(s.p,os.time())
         result.repeatable=true;result.sold=quota and quota.recent or 0;result.recent=result.sold;result.reserved=quota and quota.held or 0
