@@ -497,6 +497,9 @@ end
 -- A four-minute radio opportunity per system, staggered across a 15-minute
 -- window. No new NPC slots: these signals reuse the local pirate crews.
 -- Only the completed rescue/report is a persistent, once-per-profile reward.
+-- A one-time civic radio log from existing moving cargo traffic.
+Atlas.civilRelay={system="thalas",receipt="civil:thalassRelay",minimum=120,maximum=320,
+    log="Артель сверяет безопасные пути для гражданских рейсов."}
 Atlas.rareEvents={
     {id="rareRescue",system="nacre",zone=5,name="SOS: эвакуация",offset=0,seconds=4,radius=190,stop=125,reward=15,retreat="port",action="Забрать капсулу",delivered="Экипаж спасён"},
     {id="rareCourier",system="thalas",zone=8,name="Потерянный курьер",offset=300,seconds=7,radius=220,stop=150,reward=24,retreat="gate",action="Считать грузовой журнал",delivered="Журнал передан Дозору"},
@@ -787,6 +790,34 @@ end
 -- Read-only shipyard projection. Switching hulls discards grandfathered
 -- cargo space; shared purchased levels and the candidate's actual special
 -- modules follow exactly the same rules as authoritative flight stats.
+Atlas.scoutGrantDiscount=770
+Atlas.scoutGrantStages=5
+function Atlas.scoutGrantMissing(p)
+    local done=p.completed or {}
+    local missing={}
+    if not (done["faction:spectrumAtlas"]==true and done["faction:spectrumDeepAtlas"]==true) then table.insert(missing,"Атлас Кромки") end
+    for _,row in ipairs(Atlas.archiveTrail) do
+        if done[Atlas.archiveKey(row)]~=true then table.insert(missing,"3 архива") break end
+    end
+    if not (done["faction:fieldAtlas"]==true and done[Atlas.fieldStart]==true and Atlas.fieldProgress(p)==#Atlas.fieldRoute) then
+        table.insert(missing,"Полевой атлас")
+    end
+    if p.sail~=true then table.insert(missing,"Экспедиция") end
+    if done["rare:rareBeacon"]~=true then table.insert(missing,"Маяк P3") end
+    return missing
+end
+-- The completed research receipts are already server-owned and persistent.
+-- Ownership spends the entitlement once; no cash, coupon or additional field.
+function Atlas.shipPrice(p,id)
+    local base=Atlas.ships[id]
+    if not base then return end
+    if id==3 and p.owned and not p.owned["3"] then
+        local missing=Atlas.scoutGrantMissing(p)
+        return #missing==0 and base.price-Atlas.scoutGrantDiscount or base.price,missing
+    end
+    return base.price,nil
+end
+
 function Atlas.shipPreview(p,id)
     local base=Atlas.ships[id]
     if not base then return end
@@ -799,7 +830,8 @@ function Atlas.shipPreview(p,id)
     for _,row in ipairs(Atlas.factionContracts) do
         if row.id=="artelDeepFreight" then cargoGoal=row.goal break end
     end
-    return {base=table.clone(base),stats=stats,capacity=capacity,cargo=cargo,
+    local price,grantMissing=Atlas.shipPrice(p,id)
+    return {base=table.clone(base),stats=stats,capacity=capacity,cargo=cargo,price=price,grantMissing=grantMissing,
         excess=math.max(0,cargo-capacity),owned=p.owned[tostring(id)]==true,
         boss=Atlas.bossEligible(candidate),defense=stats.hp+stats.armor+stats.shield,
         freight=cargoGoal~=nil and capacity-Atlas.reserved(p)>=cargoGoal,cargoGoal=cargoGoal}

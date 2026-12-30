@@ -193,11 +193,35 @@ local function visibility(obj,dt,distance)
         end
     end
     if obj.bossLights then
-        local style=bossVisual[obj.bossPhase] or bossVisual.shield
-        local blend=1-math.exp(-math.clamp(dt,0,.2)*5)
-        for _,p in ipairs(obj.bossLights) do
-            p.Color=p.Color:Lerp(style.color,blend)
-            p.Transparency+=(style.opacity-p.Transparency)*blend
+        if alpha==0 then
+            -- Do not write phase adornments while completely faded out.
+            obj.bossStyle=nil
+            obj.bossSettled=nil
+        else
+            local style=bossVisual[obj.bossPhase] or bossVisual.shield
+            local returning=obj.bossStyle==nil
+            if returning or obj.bossStyle~=style or not obj.bossSettled then
+                local blend=1-math.exp(-math.clamp(dt,0,.2)*5)
+                local settled=true
+                for _,p in ipairs(obj.bossLights) do
+                    local col,opacity=p.Color,p.Transparency
+                    local difference=math.max(math.abs(col.R-style.color.R),math.abs(col.G-style.color.G),math.abs(col.B-style.color.B))
+                    local nextCol,nextOpacity
+                    if returning or (difference<=1/255 and math.abs(opacity-style.opacity)<=.001) then
+                        -- Reappearing: establish the current authoritative phase
+                        -- before the parts' local transparency is opened below.
+                        nextCol,nextOpacity=style.color,style.opacity
+                    else
+                        settled=false
+                        nextCol=col:Lerp(style.color,blend)
+                        nextOpacity=opacity+(style.opacity-opacity)*blend
+                    end
+                    if nextCol~=col then p.Color=nextCol end
+                    if nextOpacity~=opacity then p.Transparency=nextOpacity end
+                end
+                obj.bossStyle=style
+                obj.bossSettled=settled
+            end
         end
     end
     -- Do not let vapour reveal a distant/fully faded hostile model.

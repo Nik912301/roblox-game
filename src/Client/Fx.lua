@@ -224,7 +224,7 @@ function Fx.jump()
     gui.Parent=game.Players.LocalPlayer:WaitForChild("PlayerGui")
     wash=Instance.new("Frame")
     wash.Size=UDim2.fromScale(1,1)
-    wash.BackgroundColor3=Color3.fromRGB(125,194,225)
+    wash.BackgroundColor3=Color3.fromRGB(13,25,48)
     wash.BackgroundTransparency=1
     wash.BorderSizePixel=0
     wash.Parent=gui
@@ -269,9 +269,10 @@ function Fx.frame(cam,s,dt,thrust,shift)
         if u<1 then
             local size=cam.ViewportSize
             local h=size.Y
-            -- No bright flash at the cut: a soft tint and radial motion sell
-            -- distance while preserving contrast in the cockpit.
-            wash.BackgroundTransparency=1-.18*power^4
+            -- Darken the existing wash smoothly around the synchronized cut.
+            -- Leave at least 48% of the scene visible even at peak strength;
+            -- no new objects, hard blackout or bright flash.
+            wash.BackgroundTransparency=1-.52*power^6
             for i,ring in ipairs(rings) do
                 local phase=math.clamp(u*1.35-(i-1)*.23,0,1)
                 local diameter=h*(.12+phase^1.8*2.15)

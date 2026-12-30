@@ -243,7 +243,11 @@ local function outposts()
     for i=-2,2 do
         local cf=wreck*C(rand(-15,15),rand(-15,15),i*36)*R(0,rand(-.4,.4),0)
         part(space,cf,V(39,27,29),dark,Enum.Material.CorrodedMetal)
-        part(space,cf*C(0,0,-12),V(42,30,2),gold,neon)
+        -- Inactive station plating, not a fully illuminated service facade.
+        -- The small surviving emergency marker in Detail.discovery stays lit.
+        local oxidized=i%2==0
+        part(space,cf*C(0,0,-12),V(42,30,2),oxidized and rgb(137,101,79) or rgb(122,126,126),
+            oxidized and Enum.Material.CorrodedMetal or Enum.Material.Metal)
         part(space,cf*C(0,-16,2),V(21,8,33),steel)
     end
 end

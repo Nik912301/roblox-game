@@ -967,3 +967,86 @@ do
     assert(p.credits==155 and Profile.read(p).job==0)
     print("PASS starter ore contract: actual protected flight, collection cooldown, return and one claim; v1/v2 hunt preserved")
 end
+
+-- CIVIL RADIO: existing neutral moving traffic, genuine proximity and independent one-time logs.
+do
+    local net=World.network()
+    local w=net.thalas
+    local rule=A.civilRelay
+    local pilots={}
+    for i=1,2 do
+        local p=Profile.new()
+        p.system="thalas"
+        p.seen.lab=true
+        local s=w:add(100+i,"Pilot "..i,p,"test")
+        w:command(s,"launch")
+        pilots[i]=s
+    end
+    local a,b=pilots[1],pilots[2]
+    local cargo=w.haulers[1]
+    local original=cargo.pos
+    local side=w.system.byId.gate.pos.Unit:Cross(Vector3.yAxis)
+    if side.Z<0 then side=-side end
+    local safe=original-side*200
+    assert(A.protected(w.system,safe) and not A.near(safe,w.system),"mock not in safe transit")
+    local function move(s,pos)
+        s.pos,s.vel,s.nav=pos,Vector3.zero,nil
+    end
+    move(a,safe)
+    move(b,safe)
+    assert(w:snapshot(a).civilRelay==cargo.name and w:snapshot(b).civilRelay==cargo.name)
+    a.nav="gate"
+    assert(not w:snapshot(a).civilRelay)
+    w:command(a,"use")
+    assert(not a.p.completed[rule.receipt] and a.nav=="gate")
+    move(a,original-side*20)
+    assert(not w:snapshot(a).civilRelay)
+    w:command(a,"use")
+    assert(not a.p.completed[rule.receipt],"too-close relay")
+    move(a,original-side*600)
+    assert(not w:snapshot(a).civilRelay)
+    w:command(a,"use")
+    assert(not a.p.completed[rule.receipt],"far relay")
+    local unsafe=A.patrols[8].pos
+    assert(not A.protected(w.system,unsafe))
+    cargo.pos=unsafe+side*200
+    move(a,unsafe)
+    assert(not w:snapshot(a).civilRelay,"unsafe contact prompted")
+    w:command(a,"use")
+    assert(not a.p.completed[rule.receipt])
+    cargo.pos=w.system.byId.port.pos+side*200
+    move(a,w.system.byId.port.pos)
+    assert(not w:snapshot(a).civilRelay,"port interaction displaced")
+    w:command(a,"use")
+    assert(a.mode=="dock" and not a.p.completed[rule.receipt])
+    w:command(a,"launch")
+    a.p.completed[A.archiveKey(A.archiveTrail[1])]=true
+    local archive=A.archiveTrail[2]
+    cargo.pos=archive.pos+side*200
+    move(a,archive.pos)
+    assert(not w:snapshot(a).civilRelay,"archive interaction displaced")
+    w:command(a,"use")
+    assert(a.archiveScan and not a.p.completed[rule.receipt])
+    a.archiveScan=nil
+    cargo.pos=original
+    move(a,safe)
+    move(b,safe)
+    assert(w:snapshot(a).civilRelay==cargo.name)
+    w:command(a,"civil")
+    assert(not a.p.completed[rule.receipt],"invalid remote accepted")
+    w.players[a.id]=nil
+    w:command(a,"use")
+    assert(not a.p.completed[rule.receipt],"stale pilot received contact")
+    w.players[a.id]=a
+    w:command(a,"use")
+    assert(a.p.completed[rule.receipt] and not b.p.completed[rule.receipt])
+    assert(a.p.credits==100 and a.p.rep["Артель"]==0 and not w:snapshot(a).civilRelay)
+    w:command(a,"use")
+    assert(a.p.credits==100 and a.p.rep["Артель"]==0)
+    w:command(b,"use")
+    assert(b.p.completed[rule.receipt] and b.p.credits==100 and b.p.rep["Артель"]==0)
+    local saved=Profile.read(a.p)
+    assert(saved.completed[rule.receipt] and saved.credits==100)
+    assert(not Profile.read(nil).completed[rule.receipt])
+    print("PASS civil relay: two profiles, safe 120-320, active nav/port/archive preserved, no rewards, one-time save")
+end

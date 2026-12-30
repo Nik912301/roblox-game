@@ -437,7 +437,8 @@ dockPage=function(s)
             label(body,136,y,130,16,("%d м/с · %.2f пов."):format(fit.speed,fit.turn),14,white)
             label(body,136,y+15,130,14,"Трюм "..preview.capacity.." т",13,steel)
             label(body,269,y,139,16,"P4 "..(preview.boss and "да" or "нет").." · "..preview.cargoGoal.."т "..(preview.freight and "да" or "нет"),13,(preview.boss or preview.freight) and ice or steel)
-            label(body,269,y+15,139,14,p.ship==i and "Активен" or preview.owned and "Куплен" or ship.price.." кр.",13,p.ship==i and ice or steel)
+            local cost=preview.price<ship.price and ship.price.."→"..preview.price.." кр." or preview.price.." кр."
+            label(body,269,y+15,139,14,p.ship==i and "Активен" or preview.owned and "Куплен" or cost,13,(p.ship==i or preview.price<ship.price) and ice or steel)
         end
         line(body,156,408)
         local id=shipyardChoice
@@ -447,26 +448,35 @@ dockPage=function(s)
         local selectedHull=choices[id]
         local base,fit=selectedHull.base,selectedHull.stats
         label(body,0,158,408,20,(p.ship==id and "Активен: " or "Предпросмотр: ")..base.name.."  •  база → модули",16,ice,bold)
-        label(body,0,178,408,18,roles[id],14,white)
+        local missing=selectedHull.grantMissing
+        local shift=missing and 11 or 0
+        if missing then
+            local ready=#missing==0
+            local count=A.scoutGrantStages-#missing
+            label(body,0,178,408,15,("Грант исследователя: %d→%d кр. · %d/%d"):format(base.price,base.price-A.scoutGrantDiscount,count,A.scoutGrantStages),13,ready and ice or steel,bold)
+            label(body,0,193,408,15,ready and "Готов: экономия 770 кр. при первой покупке" or "Нужно: "..table.concat(missing,", "),12,ready and ice or white)
+        else
+            label(body,0,178,408,18,roles[id],14,white)
+        end
         local names={"Корпус","Щит","Броня","Трюм"}
         local keys={"hp","shield","armor","hold"}
         for i,key in ipairs(keys) do
             local x=(i-1)*102
-            label(body,x,197,101,16,names[i],13,steel,bold,center)
-            label(body,x,213,101,19,base[key].."→"..fit[key]..(key=="hold" and " т" or ""),16,white,bold,center)
+            label(body,x,197+shift,101,16,names[i],13,steel,bold,center)
+            label(body,x,213+shift,101,19,base[key].."→"..fit[key]..(key=="hold" and " т" or ""),16,white,bold,center)
         end
-        label(body,0,232,408,16,("Сейчас %s: %d HP · %d щ · %d бр · %d т"):format(stats.name,stats.hp,stats.shield,stats.armor,stats.hold),13,steel)
-        label(body,0,248,408,18,("Скор. %d→%d (%+d) · пов. %.2f→%.2f (%+.2f)"):format(base.speed,fit.speed,fit.speed-stats.speed,base.turn,fit.turn,fit.turn-stats.turn),14,white)
+        label(body,0,232+shift,408,16,("Сейчас %s: %d HP · %d щ · %d бр · %d т"):format(stats.name,stats.hp,stats.shield,stats.armor,stats.hold),13,steel)
+        label(body,0,248+shift,408,18,("Скор. %d→%d (%+d) · пов. %.2f→%.2f (%+.2f)"):format(base.speed,fit.speed,fit.speed-stats.speed,base.turn,fit.turn,fit.turn-stats.turn),14,white)
         local defense=selectedHull.defense.."/"..A.bossChallenge.minimumDefense
         local allowed="P4 "..(selectedHull.boss and "допуск" or "нет").." ("..defense..") · "..selectedHull.cargoGoal.."т "..(selectedHull.freight and "да" or "нет")
-        label(body,0,267,276,17,allowed,13,selectedHull.boss and ice or steel)
+        label(body,0,267+shift,276,17,allowed,13,selectedHull.boss and ice or steel)
         local blocked=selectedHull.excess>0
-        local funds=selectedHull.owned or p.credits>=base.price
+        local funds=selectedHull.owned or p.credits>=selectedHull.price
         local active=p.ship==id
-        local text=active and "Активен" or blocked and "Разгрузить" or not funds and "Не хватает" or selectedHull.owned and "Выбрать" or "Купить "..base.price.." кр."
+        local text=active and "Активен" or blocked and "Разгрузить" or not funds and "Не хватает" or selectedHull.owned and "Выбрать" or "Купить "..selectedHull.price.." кр."
         local cargoText="Груз "..selectedHull.cargo.." / "..selectedHull.capacity.." т"
         if blocked then cargoText..=" · разгрузить "..selectedHull.excess.." т" end
-        label(body,0,284,278,20,cargoText,14,blocked and red or white,bold)
+        label(body,0,284+shift,278,20,cargoText,14,blocked and red or white,bold)
         button(body,282,275,126,37,text,function()
             if not active and not blocked and funds then send("ship",id) end
         end,not active and not blocked and funds,blocked and red or steel)
@@ -629,9 +639,10 @@ local function drawGuide(panel)
         local title=A.systems[id].name.."    "..progress(id)
         button(panel,28+(i-1)*296,70,288,44,title,function() switchPage(id) end,id==guideRegion)
     end
-    local zone=region.peaceful and "Защищённые маршруты" or "Безопасная зона у порта"
+    local zone=region.id=="rune" and "Коридоры защищены  •  P3/P4 PvP" or region.peaceful and "Защищённые маршруты" or "Безопасная зона у порта"
     label(panel,28,128,880,24,A.galaxies[region.galaxy].name.."    /    "..zone.."    /    Порт «"..region.byId.port.name.."»",16,ice,bold)
-    label(panel,28,155,880,30,guide.intro,16,white)
+    local intro=region.id=="rune" and "Ковчег принимает отчёты. Только в P3/P4 игроки могут атаковать друг друга." or guide.intro
+    label(panel,28,155,880,30,intro,16,white)
     local distances={}
     for i,place in ipairs(guide.places) do
         local site=region.byId[place.id]
@@ -724,6 +735,9 @@ local function drawArchive(panel)
         label(card,17,7,680,28,i.."  •  "..row.name.."   /   "..A.systems[row.system].name,19,color,bold)
         if not read then button(card,704,7,158,28,pinTitle(row,i),function() togglePin(row) switchPage("archive") end,false,ice) end
         label(card,17,37,850,52,read and row.lore or nextRow==row and row.clue or "Раскроется после предыдущей записи",16,white).TextWrapped=true
+    end
+    if p.completed[A.civilRelay.receipt] then
+        label(panel,28,405,880,23,"✓ Связь с Артелью  •  "..A.civilRelay.log,14,ice)
     end
     if nextRow then
         local site=A.surveyLeg(p,nextRow.system,nextRow.id)
@@ -847,6 +861,7 @@ drawMap=function()
         rows[i]=label(panel,451,top,357,25,"",16,c,bold)
         local unlocked=site.to and snap.p.seen.lab and (not site.key or snap.p.seen[site.key])
         local desc=unlocked and ("Открыт переход  →  "..A.systems[site.to].name) or site.desc
+        if site.to=="rune" then desc=unlocked and "Открыто: Руна  •  P3/P4 PvP" or "Нужен Нефрит  •  Руна: P3/P4 PvP" end
         label(panel,451,top+24,360,20,desc,13,steel)
         button(panel,816,top+4,93,36,"Курс",go,i==selected)
         box(panel,451,top+51,458,1,edge)
@@ -1091,14 +1106,29 @@ function UI.shipyardPreview()
         return shipyardChoice,shipyardFit
     end
 end
--- N previews a site without changing the route. G confirms the open card.
+-- N previews a site without changing the route. Temporary markers are
+-- eligible only while the matching authoritative objective is still active.
+local function validObject(site,s)
+    if not site or not site.index or system.courses[site.index]~=site then return false end
+    if site.archive then
+        local row=A.archiveNext(s.p)
+        return row~=nil and row.system==system.id and row.site==site
+    elseif site.rare then
+        local row=A.rareEvents[s.rareEvent or 0]
+        return row~=nil and row.system==system.id and row.site==site
+            and s.rareStage~="return" and (s.rareSeconds or 0)>0 and not s.p.completed["rare:"..row.id]
+    end
+    return system.sites[site.index]==site
+end
 local function courseChoice()
-    if object and object.index and system.sites[object.index]==object then return object end
+    if object and validObject(object,snap) then return object end
     return system.courses[selected]
 end
 function UI.go()
     if not snap or mapOpen or snap.mode~="space" then return end
-    send("nav",courseChoice().index)
+    if object and object.index and not validObject(object,snap) then return end
+    local site=courseChoice()
+    if site and (not (site.archive or site.rare) or validObject(site,snap)) then send("nav",site.index) end
 end
 
 -- The navigator only sees charted sites and the next surface objective.
@@ -1153,11 +1183,21 @@ function UI.pickObject()
         if object and not projected(cam,object) then object=nil end
     else
         local choices={}
-        for _,site in ipairs(system.sites) do
-            if site.id=="rift" or site.id=="wreck" then continue end
+        local function add(site)
             local score=projected(cam,site)
             if score then table.insert(choices,{site=site,score=score}) end
         end
+        for _,site in ipairs(system.sites) do
+            if site.id~="rift" and site.id~="wreck" then add(site) end
+        end
+        -- Match the active marker presentation; don't reveal a closed or
+        -- distant optional objective merely because it exists in the atlas.
+        local function addMarker(row)
+            local site=row and row.site
+            if validObject(site,snap) and ((site.pos-snap.pos).Magnitude<1300 or selected==site.index) then add(site) end
+        end
+        addMarker(A.archiveNext(snap.p))
+        addMarker(A.rareEvents[snap.rareEvent or 0])
         table.sort(choices,function(a,b)
             if a.score==b.score then return a.site.index<b.site.index end
             return a.score<b.score
@@ -1174,6 +1214,11 @@ function UI.pickObject()
 end
 local function useObject()
     if not object or mapOpen then return end
+    if object.index and not validObject(object,snap) then
+        object=nil
+        displayObject()
+        return
+    end
     if (snap.pos-object.pos).Magnitude<=object.radius then
         send("use")
     elseif object.beacon then send("expedition")
@@ -1410,9 +1455,10 @@ function UI.update(s)
     if s.zone then
         zone="Риск "..s.risk.."  /  "..s.zone..(s.danger and "  •  ОПАСНО" or (s.etaRisk and "  •  "..s.etaRisk.." с" or "").."  /  H  уход")
     end
-    if s.pvp then zone="PvP  •  "..s.pvp.."  /  P игрок  •  H уход"
+    if s.pvp then
+        zone=(s.risk and ("P"..s.risk.." ") or "").."PvP  •  "..s.pvp.."  /  P игрок  •  H уход"
     elseif s.mode=="space" and system.id=="rune" and s.zone and (s.risk or 0)>=3 then
-        zone="PvP впереди  •  "..s.zone.."  /  H уход"
+        zone="P"..s.risk.." PvP впереди  •  "..s.zone..(s.etaRisk and ("  •  "..s.etaRisk.." с") or "").."  /  H уход"
     end
     hud.zone.TextColor3=(s.pvp or s.danger) and red or s.zone and amber or ice
     hud.zone.Text=s.mode=="down" and "АВАРИЙНОЕ ВОЗВРАЩЕНИЕ" or zone
@@ -1449,6 +1495,7 @@ function UI.update(s)
     hud.tasks.Visible=(count>0 or #active>0 or pinName~=nil) and s.mode~="down"
     hud.controls.Visible=s.mode~="down"
     hud.pick.Visible=not onAmber or p.beacons<#A.beacons
+    if object and object.index and not validObject(object,s) then object=nil end
     if object and surface then
         local nextObject=onAmber and A.beacons[p.beacons+1]
         if (object.beacon and (not nextObject or object.pos~=nextObject.pos)) or (object.sample and object.pos~=A.surface+A.samples[s.sample]) then object=nil end
@@ -1469,10 +1516,7 @@ function UI.update(s)
     hud.speed.Text=math.floor(s.speed).." м/с"..(not surface and stats.rockets>0 and "   R "..s.ammo or "")
     if s.nav and system.byId[s.nav] then selected=system.byId[s.nav].index end
     local selectedSite=system.courses[selected]
-    local activeRare=A.rareEvents[s.rareEvent or 0]
-    local activeArchive=A.archiveNext(p)
-    if not s.nav and selectedSite and selectedSite.rare and (not activeRare or activeRare.id~=selectedSite.id or s.rareStage=="return") then selected=1 end
-    if not s.nav and selectedSite and selectedSite.archive and (not activeArchive or activeArchive.id~=selectedSite.id) then selected=1 end
+    if not s.nav and selectedSite and (selectedSite.rare or selectedSite.archive) and not validObject(selectedSite,s) then selected=1 end
     local dest=s.nav and system.courses[selected] or courseChoice()
     local remaining,phase,eta,zoneHint=A.transit(s,stats)
     local distance=remaining or (dest.pos-s.pos).Magnitude
@@ -1493,6 +1537,7 @@ function UI.update(s)
     prompt.jade=p.seen.jade and "Планета изучена" or "F    Анализ облаков"
     prompt.lab=p.seen.lab and "Ключ получен   /   M → Врата" or "F    Ключ к вратам Таласа"
     hud.near.Text=surface and "F    Взять образец до 66 м" or site and prompt[site.id] or "M   Карта      L   Атлас  "..progress()
+    if s.mode=="space" and not s.nav and s.civilRelay then hud.near.Text="F   Связь: "..s.civilRelay end
     hud.keys.Text=surface and "W S   Тяга     A D   Поворот     X   Тормоз" or "Z  Цель   T  Авто   ЛКМ / B  Огонь"..(stats.rockets>0 and "   R  Ракета" or "")
     hud.tips.Text=surface and "Летите к маркеру образца" or "W S   Тяга     A D   Поворот     ↑ ↓   Тангаж     X   Стоп"
     hud.extra.Text=surface and "F   Сбор     H   Взлёт" or "C   Штурвал     N   Объект     Shift   Форсаж     M   Карта"
@@ -1669,16 +1714,16 @@ function UI.render(cam,contacts)
     elseif s.mode=="space" then
         local signal=system.courses[selected]
         local rare=A.rareEvents[s.rareEvent or 0]
-        if rare and s.rareStage~="return" and (not signal or signal.id~=rare.id) and (s.pos-rare.pos).Magnitude<1300 then
+        if rare and validObject(rare.site,s) and (not signal or signal.id~=rare.id) and (s.pos-rare.pos).Magnitude<1300 then
             blip(rare.id,rare.pos,amber)
             mark(rare.id,rare.pos,rare.name.."  "..lengthText((rare.pos-s.pos).Magnitude),amber,false,cam,w,h)
         end
         local archive=A.archiveNext(s.p)
-        if archive and archive.system==system.id and (not signal or signal.id~=archive.id) and (s.pos-archive.pos).Magnitude<1300 then
+        if archive and validObject(archive.site,s) and (not signal or signal.id~=archive.id) and (s.pos-archive.pos).Magnitude<1300 then
             blip(archive.id,archive.pos,ice)
             mark(archive.id,archive.pos,archive.name.."  "..lengthText((archive.pos-s.pos).Magnitude),ice,false,cam,w,h)
         end
-        if signal and signal.index>100 and (not signal.archive or archive and archive.id==signal.id) and (not signal.rare or rare and rare.id==signal.id and s.rareStage~="return") then
+        if signal and signal.index>100 and (not (signal.archive or signal.rare) or validObject(signal,s)) then
             blip(signal.id,signal.pos,amber)
             mark(signal.id,signal.pos,signal.name.."  "..lengthText((signal.pos-s.pos).Magnitude),amber,true,cam,w,h)
         end

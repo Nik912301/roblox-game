@@ -267,6 +267,25 @@ local function eliteInteract(w,s)
     return true
 end
 
+-- The contact is deliberately a fallback, not an alternative to docking,
+-- gateways, existing research or an active return mission.
+local function civilContact(w,s)
+    local rule=A.civilRelay
+    if w.system.id~=rule.system or s.world~=w or w.players[s.id]~=s or s.mode~="space" or s.hp<=0 or s.nav or s.p.completed[rule.receipt]
+        or not A.protected(w.system,s.pos) or A.near(s.pos,w.system) or A.archiveAt(s.p,s.mode,s.pos)
+        or A.surveyAt(w.system,s.pos) or (s.rare and s.rare.stage=="return") then return end
+    local rare=A.rareOpen(s.p,w:rareNow())
+    if rare and (s.pos-rare.pos).Magnitude<=rare.radius then return end
+    local contact,nearest=nil,math.huge
+    for _,b in ipairs(w.haulers) do
+        local distance=(s.pos-b.pos).Magnitude
+        if b.cargo and distance>=rule.minimum and distance<=rule.maximum and distance<nearest then
+            contact,nearest=b,distance
+        end
+    end
+    return contact
+end
+
 function World:interact(s)
     local p=s.p
     if s.mode=="surface" then
@@ -288,6 +307,12 @@ function World:interact(s)
     if row then research(self,s,row) return end
     local site=A.near(s.pos,self.system)
     if not site then
+        local contact=civilContact(self,s)
+        if contact then
+            p.completed[A.civilRelay.receipt]=true
+            self:note(s,"Связь: "..A.civilRelay.log.."  •  L архив")
+            return
+        end
         local pirate=A.pirateAt(self.system,s.pos)
         self:note(s,pirate and "Пиратская зона  /  Z захват цели  •  H уход" or "Нет объектов рядом  /  M откроет карту")
         return
@@ -695,6 +720,8 @@ function World:snapshot(s)
     if s.mode=="space" then
         snap.zone,snap.danger,snap.risk,snap.etaRisk=A.warning(s.p,s.pos,s.vel,os.time())
         snap.safe=A.protected(self.system,s.pos)
+        local civic=civilContact(self,s)
+        if civic then snap.civilRelay=civic.name end
         local pocket=A.pvpSector(self.system,s.pos)
         snap.pvp=pocket and pocket.name or nil
         local other=s.pvpTarget

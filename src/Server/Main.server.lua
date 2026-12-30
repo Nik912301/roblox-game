@@ -15,13 +15,25 @@ local saves=0
 local function join(player)
     if clients[player] or pending[player] or closing then return end
     pending[player]=true
-    local p,storage=Storage.load(player)
-    pending[player]=nil
-    if not p then
-        player:Kick("Профиль занят или недоступен. Повторите вход через несколько минут.")
+    local ok,p,storage=pcall(Storage.load,player)
+    if not ok or not p then
+        pending[player]=nil
+        if not ok then warn("[Perigee] Initial load failed") end
+        if player.Parent==Players and not closing then
+            player:Kick("Профиль занят или недоступен. Повторите вход через несколько минут.")
+        end
         return
     end
-    if player.Parent~=Players or closing then Storage.save(player,p,true) return end
+    if player.Parent~=Players or closing then
+        -- A load that finishes after disconnect/shutdown still owns a lease.
+        -- Keep the pending marker through this yielding release so close and
+        -- duplicate joins cannot overlook the in-flight operation.
+        local released,saved=pcall(Storage.save,player,p,true)
+        pending[player]=nil
+        if not released or not saved then warn("[Perigee] Pending join release failed") end
+        return
+    end
+    pending[player]=nil
     local s=worlds[p.system]:add(player.UserId,player.DisplayName,p,storage)
     s.port=function(cmd,index) return Storage.port(player,p,cmd,index,s.mode,s.pos) end
     clients[player]={pilot=s,budget=30}
@@ -32,7 +44,9 @@ local function leave(player)
     local c=clients[player]
     if not c then return end
     clients[player]=nil
-    c.pilot.world.players[player.UserId]=nil
+    -- A late removal must not delete a replacement pilot for the same ID.
+    local w=c.pilot.world
+    if w.players[player.UserId]==c.pilot then w.players[player.UserId]=nil end
     saves+=1
     Profile.remember(c.pilot)
     if not Storage.save(player,c.pilot.p,true) then warn("[Perigee] Final save failed") end
@@ -46,12 +60,15 @@ remote.OnServerEvent:Connect(function(player,cmd,arg)
     if c.budget<cost then return end
     c.budget-=cost
     local w=c.pilot.world
+    -- The injected Player identifies its client, but a stale client can no
+    -- longer act if its pilot was replaced by a newer lease in this world.
+    if w.players[player.UserId]~=c.pilot then return end
     if Storage.claimPending(player) then
         -- Hold new player actions until the exact durable claim is known.
         -- Do not replay a stale UI command after recovering the profile.
         if cmd=="input" or c.pilot.saving then return end
         local restored=Storage.resolveClaim(player,c.pilot.p)
-        if clients[player]~=c then return end
+        if clients[player]~=c or c.pilot.world.players[player.UserId]~=c.pilot then return end
         if restored then
             c.pilot.stats=require(root.Atlas).stats(c.pilot.p)
             c.pilot.world:note(c.pilot,"Сохранение восстановлено. Повторите действие.")
@@ -114,5 +131,6 @@ game:BindToClose(function()
     for player in pairs(clients) do task.spawn(leave,player) end
     local untilTime=os.clock()+25
     while (saves>0 or next(pending)) and os.clock()<untilTime do task.wait(.1) end
+    if saves>0 or next(pending) then warn("[Perigee] Shutdown save deadline reached") end
 end)
 print("[Perigee] Server online")

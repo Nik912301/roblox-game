@@ -242,6 +242,34 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             assert(verify()["Купить 4900 кр."])()
             assert(issued=="ship" and index==5)
             issued,index=nil,nil
+            -- The same authoritative first-purchase price is shown at 640x360.
+            local priorCompleted,priorSail,priorScout=profile.completed,profile.sail,profile.owned["3"]
+            profile.completed={} profile.sail=false profile.owned["3"]=nil profile.credits=1430
+            s.seq+=1 UI.update(s)
+            assert(verify()["Лоцман"])()
+            assert(not issued and hasLesson(root,"Грант исследователя: 2200→1430 кр. · 0/5"))
+            assert(hasLesson(root,"Нужно: Атлас Кромки, 3 архива, Полевой атлас, Экспедиция, Маяк P3"))
+            assert(verify()["Не хватает"])()
+            assert(not issued,"incomplete grant attempted purchase")
+            profile.completed["faction:spectrumAtlas"]=true
+            profile.completed["faction:spectrumDeepAtlas"]=true
+            profile.completed["faction:fieldAtlas"]=true
+            profile.completed[A.fieldStart]=true
+            for _,row in ipairs(A.archiveTrail) do profile.completed[A.archiveKey(row)]=true end
+            for _,row in ipairs(A.fieldRoute) do profile.completed[A.fieldKey(row)]=true end
+            profile.sail=true
+            s.seq+=1 UI.update(s)
+            assert(hasLesson(root,"Нужно: Маяк P3") and verify()["Не хватает"])
+            profile.completed["rare:rareBeacon"]=true
+            s.seq+=1 UI.update(s)
+            assert(hasLesson(root,"Грант исследователя: 2200→1430 кр. · 5/5") and hasLesson(root,"2200→1430 кр."))
+            assert(verify()["Купить 1430 кр."])()
+            assert(issued=="ship" and index==3 and profile.credits==1430,"preview grant and command price disagree")
+            issued,index=nil,nil
+            profile.owned["3"]=true
+            s.seq+=1 UI.update(s)
+            assert(not hasLesson(root,"Грант исследователя: 2200→1430 кр. · 5/5") and verify()["Выбрать"])
+            profile.completed,profile.sail,profile.owned["3"]=priorCompleted,priorSail,priorScout
             profile.ship,profile.cells,profile.silk=priorShip,priorCells,priorSilk
             profile.special,profile.credits=priorSpecial,priorCredits
             profile.owned["4"],profile.owned["5"]=priorBarge,priorHeavy
@@ -573,6 +601,22 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
                     UI.update(s)
                     verify()
                 end
+                if cases==1 and profile.system=="thalas" then
+                    s.civilRelay="Артель 01"
+                    s.nav=nil UI.update(s)
+                    assert(hasLesson(root,"F   Связь: Артель 01"),"civil prompt absent")
+                    s.nav="gate" UI.update(s)
+                    assert(not hasLesson(root,"F   Связь: Артель 01"),"civil prompt displaced navigation")
+                    s.nav=nil s.civilRelay=nil
+                    profile.completed[A.civilRelay.receipt]=true
+                    s.seq+=1 UI.update(s)
+                    verify()["Журнал"]()
+                    verify()["Архив маршрутов  •  0/3"]()
+                    assert(hasLesson(root,"✓ Связь с Артелью  •  "..A.civilRelay.log))
+                    verify()["Закрыть  M"]()
+                    profile.completed[A.civilRelay.receipt]=nil
+                    s.seq+=1 UI.update(s)
+                end
                 UI.ward() verify()["Закрыть  K"]()
                 profile.progress=2 profile.seen.echo=true profile.sail=true profile.ending="public" profile.chapter2.done={C01=true,C02=true,C03=true,C04=true,C05=true,C06=true,C07=true,C08=true,C09=true,C10=true}
                 UI.update(s)
@@ -612,6 +656,75 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
                 local site=A.systems[profile.system].sites[index]
                 assert(issued=="nav" and site and site.id~="rift" and site.id~="wreck")
                 verify()["×"]()
+                if cases==1 then
+                    local priorPos,priorNav,priorSystem=s.pos,s.nav,profile.system
+                    local priorCamera,priorEye=camera.WorldToViewportPoint,camera.CFrame.Position
+                    local priorCompleted=table.clone(profile.completed)
+                    local function look(site,distance)
+                        s.pos=site.pos+Vector3.new(0,0,-distance)
+                        camera.CFrame.Position=s.pos
+                        camera.WorldToViewportPoint=function(self,pos)
+                            return {X=self.ViewportSize.X/2,Y=self.ViewportSize.Y/2,Z=2},pos==site.pos
+                        end
+                        s.seq+=1 UI.update(s)
+                    end
+                    local function choose(site,distance)
+                        look(site,distance)
+                        issued,index=nil,nil
+                        UI.pickObject()
+                        assert(not issued,"N changed authoritative course")
+                        assert(verify()["×"],"visible marker not selectable")
+                        UI.go()
+                        assert(issued=="nav" and index==site.index,"G sent unrelated route")
+                    end
+                    local archive
+                    for _,row in ipairs(A.archiveTrail) do
+                        if row.system==profile.system then archive=row break end
+                        profile.completed[A.archiveKey(row)]=true
+                    end
+                    s.nav="port"
+                    choose(archive.site,500)
+                    assert(s.nav=="port","preview replaced current nav without server acknowledgement")
+                    profile.completed[A.archiveKey(archive)]=true
+                    s.seq+=1 UI.update(s)
+                    assert(not verify()["×"],"completed archive card remained")
+                    issued,index=nil,nil
+                    UI.pickObject()
+                    assert(not verify()["×"] and not issued,"completed archive could be selected")
+                    profile.completed=table.clone(priorCompleted)
+                    local rare=A.rareBySystem[profile.system]
+                    s.rareEvent,s.rareStage,s.rareSeconds=rare.index,"open",180
+                    choose(rare.site,500)
+                    s.rareStage="return"
+                    s.seq+=1 UI.update(s)
+                    assert(not verify()["×"],"return-state signal remained selectable")
+                    issued,index=nil,nil
+                    UI.pickObject()
+                    assert(not verify()["×"] and not issued)
+                    s.rareStage,s.rareSeconds="open",180
+                    choose(rare.site,500)
+                    s.rareSeconds=0
+                    s.seq+=1 UI.update(s)
+                    assert(not verify()["×"],"expired signal card remained")
+                    issued,index=nil,nil
+                    UI.pickObject()
+                    assert(not verify()["×"] and not issued)
+                    s.rareEvent,s.rareStage,s.rareSeconds=nil,nil,nil
+                    -- Existing Field Atlas stops are normal sites, not temporary markers.
+                    local field
+                    for _,row in ipairs(A.fieldRoute) do if row.system==profile.system then field=row break end end
+                    choose(A.systems[field.system].byId[field.id],500)
+                    profile.system=priorSystem=="nacre" and "thalas" or "nacre"
+                    s.nav=nil s.pos=Vector3.zero
+                    s.seq+=1 UI.update(s)
+                    assert(not verify()["×"],"object leaked across systems")
+                    profile.system=priorSystem
+                    s.pos,s.nav=priorPos,priorNav
+                    camera.WorldToViewportPoint,camera.CFrame.Position=priorCamera,priorEye
+                    profile.completed=priorCompleted
+                    s.seq+=1 UI.update(s)
+                    verify()
+                end
                 if profile.system~="thalas" then
                     s.mode="surface" s.sample=1 s.pos=A.surface
                     UI.update(s)
@@ -624,8 +737,38 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
                     assert(issued=="use")
                     s.mode="space" s.pos=Vector3.zero UI.update(s)
                 end
+        if cases==1 or (X==640 and Y==360 and kind=="none") then
+            s.zone,s.risk,s.etaRisk,s.danger="Дальний дозор",3,4,false
+            s.pvp=nil
+            UI.update(s)
+            if profile.system=="rune" then
+                assert(hasLesson(root,"P3 PvP впереди  •  Дальний дозор  •  4 с  /  H уход"),"PvP approach lost risk/ETA")
+                s.pvp,s.zone,s.risk,s.etaRisk,s.danger="Логово мародёров","Логово мародёров",4,nil,true
+                UI.update(s)
+                assert(hasLesson(root,"P4 PvP  •  Логово мародёров  /  P игрок  •  H уход"),"active PvP lost risk")
+            else
+                assert(hasLesson(root,"Риск 3  /  Дальний дозор  •  4 с  /  H  уход"),"cooperative warning changed")
+            end
+            s.zone,s.risk,s.etaRisk,s.danger,s.pvp=nil,nil,nil,nil,nil
+            UI.update(s)
+        end
         assert(b["M   Карта"])()
         UI.update(s)
+        if profile.system=="thalas" and (cases==1 or (X==640 and Y==360 and kind=="none")) then
+            assert(hasLesson(root,"Открыто: Руна  •  P3/P4 PvP"),"unlocked arch not warned")
+            local prior=profile.seen.jade
+            profile.seen.jade=nil
+            UI.toggleMap()
+            UI.toggleMap()
+            assert(hasLesson(root,"Нужен Нефрит  •  Руна: P3/P4 PvP"),"locked arch not warned")
+            profile.seen.jade=prior
+            UI.toggleGuide()
+            local count,total=A.surveyProgress(profile,"rune")
+            assert(verify()["Руна    "..count.."/"..total])()
+            assert(hasLesson(root,"Ковчег принимает отчёты. Только в P3/P4 игроки могут атаковать друг друга."),"remote Rune guide not warned")
+            assert(hasLesson(root,"Кромка    /    Коридоры защищены  •  P3/P4 PvP    /    Порт «Ковчег»"),"protected corridors not distinguished")
+            verify()["К карте"]()
+        end
         if profile.system=="rune" then
             local pvpMap=verify()
             assert(pvpMap["P3 PvP"] and pvpMap["P4 PvP"],"Rune map missing PvP warning")

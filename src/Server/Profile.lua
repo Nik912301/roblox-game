@@ -118,6 +118,7 @@ function Profile.read(data)
     end
     p.job=data.version==2 and (A.jobIndex[data.jobId] or 0) or uint(data.job,#A.jobs)
     if type(data.completed)=="table" then
+        if data.completed[A.civilRelay.receipt]==true then p.completed[A.civilRelay.receipt]=true end
         for _,row in ipairs(A.rareEvents) do
             local key="rare:"..row.id
             if data.completed[key]==true then p.completed[key]=true end
@@ -361,8 +362,9 @@ function Profile.port(p,action,index,now)
         if A.capacity(p,index)<A.cargo(p) then return "Сначала разгрузите трюм" end
         local key=tostring(index)
         if not p.owned[key] then
-            if p.credits<ship.price then return "Не хватает кредитов" end
-            p.credits-=ship.price
+            local price=A.shipPrice(p,index)
+            if p.credits<price then return "Не хватает кредитов" end
+            p.credits-=price
             p.owned[key]=true
         end
         p.ship=index
