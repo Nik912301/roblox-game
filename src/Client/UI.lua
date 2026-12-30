@@ -194,7 +194,7 @@ local function lessonRows(p)
         {done=learned.flight,title="Первый вылет",text="Enter — вылет. W/S — тяга, A/D — поворот, X — стоп. Оставайтесь у порта."},
         {done=learned.course,title="Выбор объекта и курс",text="N — объект, G — подтвердить курс. M — карта: «Курс» у порта. X — отмена."},
         {done=learned.returned,title="Возвращение и стыковка",text="H — автопилот и стыковка. Вблизи порта: X (стоп), F (стыковка)."},
-        {done=completed,title="Первый контракт",text="«Задания»: например, 6 т руды для верфи. Сдайте в порту. Избегайте P3–4."},
+        {done=completed,title="Первый контракт",text="«Задания»: отмените боевой, возьмите «Сырьё». M → Россыпь, F до 6 т, H домой — награда."},
         {done=upgrade,title="Первая прокачка",text="«Модули»: Обшивка улучшает корпус и броню. Цена "..bodyCost.." кр. (если доступен слот)."},
     }
 end
@@ -231,7 +231,9 @@ local function route(p)
     if page==6 or system.peaceful then
         return p.seen.lab and system.byId.gate or system.byId.lab
     end
-    return system.byId[(A.jobs[p.job] or {}).site or "rift"]
+    local job=A.jobs[p.job]
+    -- With no accepted contract, never offer the pirate rift as a fallback.
+    return system.byId[job and job.site or A.destination(p,"space") or "port"] or system.byId.port
 end
 
 local dockPage
@@ -469,13 +471,15 @@ dockPage=function(s)
             label(body,0,y,290,24,j.name,16,active and ice or white,bold)
             label(body,0,y+24,412,21,j.desc,14,steel)
             label(body,0,y+46,408,18,j.faction.."    +"..j.reward.." кр."..(active and "     "..p.progress.."/"..j.goal or ""),13,amber)
-            button(body,297,y,111,30,done and "Забрать" or active and "Отменить" or "Принять",function()
-                send(active and not done and "cancel" or "job",i)
-            end,done)
+            local occupied=job~=nil and not active
+            button(body,297,y,111,30,done and "Забрать" or active and "Отменить" or occupied and "Занято" or "Принять",function()
+                if not occupied then send(active and not done and "cancel" or "job",i) end
+            end,done,occupied and steel or nil)
             line(body,y+74,408)
         end
         if visible==0 then label(body,0,0,410,24,"Все контракты закрыты",17,ice,bold) end
-        label(body,0,265,410,20,system.peaceful and "Эти контракты выполняются в Нейре." or "Одновременно можно взять один контракт.",14,steel)
+        local hint=job and (p.progress>=job.goal and "Сначала заберите награду." or "Сначала отмените текущий контракт.") or "Выберите один контракт."
+        label(body,0,265,410,20,(system.peaceful and "Нейра: " or "")..hint,14,steel)
     elseif page==5 then
         label(body,0,0,400,28,"Трюм    "..A.cargo(p).." / "..stats.hold.." т",21,white,bold)
         label(body,0,35,410,22,"Кобальт "..p.ore.."   Батареи "..p.cells.."   Биошёлк "..p.silk..(A.reserved(p)>0 and "   Почта 2 т" or ""),14,steel)

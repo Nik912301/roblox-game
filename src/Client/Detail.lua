@@ -60,8 +60,12 @@ function D.ship(m,id,l,e)
         -- freighter and heavy cruiser have a separately identifiable base shell.
         local plate=e and 0 or (id>=4 and 1 or 0)
         if hp>0 or plate>0 then
-            local stage=math.max(hp,plate)
-            panel(m,at(3.13,.14,0),V(.3+stage*.09,1.65,5+stage*.6),silver,Enum.Material.DiamondPlate)
+            -- Factory heavy shell is shorter than the first add-on plate.
+            -- It keeps visible armor on bare freighters/cruisers without
+            -- making level 0 and the purchased level 1 visually identical.
+            local stock=hp==0
+            panel(m,at(3.13,.14,0),V(stock and .39 or .3+hp*.09,1.65,stock and 3.8 or 5+hp*.6),
+                stock and rgb(106,126,143) or silver,Enum.Material.DiamondPlate)
         end
         for j=1,math.min(4,l.speed or 0) do
             panel(m,at(2.35,.1,5.61-.36*(j-1))*R(0,math.pi/2,0),V(.16,2.18,2.18),j%2==1 and glow or silver,nil,"disc")

@@ -571,9 +571,11 @@ function Atlas.available(row,now)
     return row.risk~=4 or Atlas.window(now)%4==0
 end
 function Atlas.duration(p,row)
-    if p.ship~=3 or not Atlas.specialized(p,3) then return row.duration end
-    if Atlas.specialTier(p,3)==2 then return math.max(1,math.ceil(row.duration*Atlas.special[3].rare.scan)) end
-    return math.max(2,math.ceil(row.duration*.65))
+    -- Ordinary surveys and dangerous radio signals share the same scanner.
+    local base=row.duration or row.seconds
+    if p.ship~=3 or not Atlas.specialized(p,3) then return base end
+    if Atlas.specialTier(p,3)==2 then return math.max(1,math.ceil(base*Atlas.special[3].rare.scan)) end
+    return math.max(2,math.ceil(base*.65))
 end
 function Atlas.surveyAt(sys,pos)
     if sys.id~="nacre" then return end

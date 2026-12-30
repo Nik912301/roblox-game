@@ -3,8 +3,11 @@ local Http={n=0}
 function Http:GenerateGUID() self.n+=1 return tostring(self.n) end
 local db={}
 local record
-local lost,locked=false,false
-function db:GetAsync() return copy(record) end
+local lost,locked,readBlocked=false,false,false
+function db:GetAsync()
+    if readBlocked then return nil end
+    return copy(record)
+end
 function db:UpdateAsync(_,fn)
     local value=fn(copy(record))
     if not value then return nil end
@@ -336,5 +339,67 @@ do
 end
 print("PASS same-server rejoin fenced, expired takeover, stale release rejected, lost load acknowledgement recovered")
 print("PASS simulated UpdateAsync replay, failed writes, stale revision, session, readback and rejoin")
+-- Autosave can commit with both the acknowledgement and immediate lookup
+-- unavailable. A later real leave must preserve progress after that snapshot,
+-- use the original receipt to recover its revision and release the lease.
+do
+    record=nil
+    local leaving={UserId=12}
+    local p=Storage.load(leaving)
+    local w=modules.World.new(p.system)
+    local s=w:add(12,"ShutdownQA",p,"test")
+    s.hp=55
+    Profile.remember(s)
+    lost,readBlocked=true,true
+    assert(not Storage.save(leaving,p,false))
+    assert(p.rev==0 and record.data.rev==1 and record.data.wear["1"].hp==23)
+    lost,readBlocked=false,false
+    s.hp=40
+    p.credits+=15
+    Profile.remember(s) -- exact step in Main.leave before Storage.save release
+    assert(Storage.save(leaving,p,true),"final save after ambiguous autosave rejected")
+    assert(record.owner=="" and record.data.rev==2 and record.data.wear["1"].hp==38 and record.data.credits==115)
+    local fresh=Storage.load({UserId=12})
+    assert(fresh and fresh.rev==2 and fresh.credits==115 and fresh.wear["1"].hp==38)
+end
+print("PASS final disconnect write after real autosave commit plus double acknowledgement/read loss, latest hull damage and credits recovered")
+do
+    record=nil
+    local isolated={UserId=13}
+    local p=Storage.load(isolated)
+    lost,readBlocked=true,true
+    assert(not Storage.save(isolated,p,false))
+    local receipt,owner=record.receipt,record.owner
+    p.credits+=45
+    assert(not Storage.save(isolated,p,true),"unconfirmed pending receipt must fail safely")
+    assert(record.receipt==receipt and record.owner==owner and record.data.rev==1 and record.data.credits==100 and p.rev==0)
+    lost,readBlocked=false,false
+    record.expires=os.time()-1
+    local other={UserId=13}
+    local takeover=Storage.load(other)
+    assert(takeover and takeover.rev==1 and takeover.credits==100)
+    assert(not Storage.save(isolated,p,true))
+    assert(Storage.save(other,takeover,true))
+end
+print("PASS unresolved acknowledgement rejects unsafe release and revision advance; expiry permits clean takeover")
+do
+    record=nil
+    local pilot={UserId=14}
+    local p=Storage.load(pilot)
+    Storage.port(pilot,p,"cancel",1)
+    Storage.port(pilot,p,"job",2)
+    Profile.progress(p,"ore",6)
+    lost,readBlocked=true,true
+    assert(not Storage.save(pilot,p,false))
+    lost,readBlocked=false,false
+    Storage.port(pilot,p,"job",2)
+    Storage.port(pilot,p,"job",2)
+    assert(p.credits==155 and p.rev==2 and record.data.credits==155 and record.data.completed.ore)
+    assert(Storage.save(pilot,p,true))
+    local fresh=Storage.load({UserId=14})
+    assert(fresh and fresh.credits==155 and fresh.completed.ore)
+end
+print("PASS pending autosave reconciles before durable quest claim; reward remains one-time")
+
 end)
 if not ok then print("FAIL STORAGE "..tostring(why)) end

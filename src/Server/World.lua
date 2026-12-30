@@ -148,12 +148,13 @@ local function rareInteract(w,s)
     local row=A.rareOpen(s.p,w:rareNow())
     if not row or (s.pos-row.pos).Magnitude>row.radius then return false end
     if not validRareScan(w,s,row) then w:note(s,"X   остановитесь у радиосигнала") return true end
+    local duration=A.duration(s.p,row)
     if not s.rare or s.rare.index~=row.index then
         s.rare={index=row.index,stage="scan",started=w.time}
-        w:note(s,row.action.."  /  удерживайте позицию "..row.seconds.." с")
+        w:note(s,row.action.."  /  удерживайте позицию "..duration.." с")
         return true
     end
-    if w.time-s.rare.started<row.seconds then return true end
+    if w.time-s.rare.started<duration then return true end
     s.rare.stage="return"
     s.nav,s.track,s.input=row.retreat,false,{}
     w:note(s,"Принято  /  курс к «"..w.system.byId[row.retreat].name.."»")
@@ -722,7 +723,7 @@ function World:snapshot(s)
             snap.rareEvent,snap.rareSeconds=event.index,left
             if state and state.index==event.index and state.stage=="scan" then
                 snap.rareStage="scan"
-                snap.rareProgress=math.clamp((self.time-state.started)/event.seconds,0,1)
+                snap.rareProgress=math.clamp((self.time-state.started)/A.duration(s.p,event),0,1)
             end
         end
     end

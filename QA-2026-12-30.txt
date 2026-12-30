@@ -177,3 +177,11 @@ Layout 135 scenarios, 11960 views, 124408 bounds PASS, including small viewport 
 Combat-audio and audio-mix fixtures PASS configured IDs and fallback, smooth music-only duck and release, overlap/tail, no spam, unchanged engine/cabin/cue/system levels. Real playback not verified.
 Agent optional danger-progression mock 12 variants passed against identical gameplay in Depth: moving starter P3 54 credits/58 repair, P4 no payout/58 repair; upgraded survey/heavy can return positive. Not a claim for all strategies/actual live players. No Atlas changes and optional suite not added to standard QA.
 No unnecessary repeated route or full QA. No live Studio, protected media, new audio uploads or Roblox experience publication.
+
+FRONTIER PATHFINDER — 30.12.2026
+Build --release MATCH SHA256 3304b4fcd54f1f4581c569a3782803a4683abb9c9345214cb12316a76d215511; compile43 PASS.
+Storage PASS prior cases and three new: real autosave commit plus double acknowledgement/read loss and final disconnect recovery of current damage/credits, unresolved safe rejection and expiry takeover, pending autosave reconcile before one-time durable claim. Production DataStore untouched; a double-lost ACK of the durable claim itself is separate.
+Layout 135 scenarios, 11961 views, 124418 bounds PASS, including actual cancel1 -> job2 -> belt, safe G without job. 
+ScoutRadio PASS: P3 scan 5/4/3s; point2 HUD 40.7/50.8/67.8%; journey duration 27.1/26.1/25.1s, one reward 28; other hulls and regular surveys unchanged. Frontier15 PASS.
+Module fixture PASS 31 fittings, factory to level1 plate 3.8 to 5.6 (+47%), same AABB/count/flags, only factory plates changed, further levels/rare/light/NPC unchanged. 
+No live Roblox Studio or production experience publication; no unrelated full/route repetition.

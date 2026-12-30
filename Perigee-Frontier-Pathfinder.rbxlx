@@ -31664,7 +31664,7 @@ local function lessonRows(p)
         {done=learned.flight,title="Первый вылет",text="Enter — вылет. W/S — тяга, A/D — поворот, X — стоп. Оставайтесь у порта."},
         {done=learned.course,title="Выбор объекта и курс",text="N — объект, G — подтвердить курс. M — карта: «Курс» у порта. X — отмена."},
         {done=learned.returned,title="Возвращение и стыковка",text="H — автопилот и стыковка. Вблизи порта: X (стоп), F (стыковка)."},
-        {done=completed,title="Первый контракт",text="«Задания»: например, 6 т руды для верфи. Сдайте в порту. Избегайте P3–4."},
+        {done=completed,title="Первый контракт",text="«Задания»: отмените боевой, возьмите «Сырьё». M → Россыпь, F до 6 т, H домой — награда."},
         {done=upgrade,title="Первая прокачка",text="«Модули»: Обшивка улучшает корпус и броню. Цена "..bodyCost.." кр. (если доступен слот)."},
     }
 end
@@ -31701,7 +31701,9 @@ local function route(p)
     if page==6 or system.peaceful then
         return p.seen.lab and system.byId.gate or system.byId.lab
     end
-    return system.byId[(A.jobs[p.job] or {}).site or "rift"]
+    local job=A.jobs[p.job]
+    -- With no accepted contract, never offer the pirate rift as a fallback.
+    return system.byId[job and job.site or A.destination(p,"space") or "port"] or system.byId.port
 end
 
 local dockPage
@@ -31939,13 +31941,15 @@ dockPage=function(s)
             label(body,0,y,290,24,j.name,16,active and ice or white,bold)
             label(body,0,y+24,412,21,j.desc,14,steel)
             label(body,0,y+46,408,18,j.faction.."    +"..j.reward.." кр."..(active and "     "..p.progress.."/"..j.goal or ""),13,amber)
-            button(body,297,y,111,30,done and "Забрать" or active and "Отменить" or "Принять",function()
-                send(active and not done and "cancel" or "job",i)
-            end,done)
+            local occupied=job~=nil and not active
+            button(body,297,y,111,30,done and "Забрать" or active and "Отменить" or occupied and "Занято" or "Принять",function()
+                if not occupied then send(active and not done and "cancel" or "job",i) end
+            end,done,occupied and steel or nil)
             line(body,y+74,408)
         end
         if visible==0 then label(body,0,0,410,24,"Все контракты закрыты",17,ice,bold) end
-        label(body,0,265,410,20,system.peaceful and "Эти контракты выполняются в Нейре." or "Одновременно можно взять один контракт.",14,steel)
+        local hint=job and (p.progress&gt;=job.goal and "Сначала заберите награду." or "Сначала отмените текущий контракт.") or "Выберите один контракт."
+        label(body,0,265,410,20,(system.peaceful and "Нейра: " or "")..hint,14,steel)
     elseif page==5 then
         label(body,0,0,400,28,"Трюм    "..A.cargo(p).." / "..stats.hold.." т",21,white,bold)
         label(body,0,35,410,22,"Кобальт "..p.ore.."   Батареи "..p.cells.."   Биошёлк "..p.silk..(A.reserved(p)&gt;0 and "   Почта 2 т" or ""),14,steel)
@@ -33266,8 +33270,12 @@ function D.ship(m,id,l,e)
         -- freighter and heavy cruiser have a separately identifiable base shell.
         local plate=e and 0 or (id&gt;=4 and 1 or 0)
         if hp&gt;0 or plate&gt;0 then
-            local stage=math.max(hp,plate)
-            panel(m,at(3.13,.14,0),V(.3+stage*.09,1.65,5+stage*.6),silver,Enum.Material.DiamondPlate)
+            -- Factory heavy shell is shorter than the first add-on plate.
+            -- It keeps visible armor on bare freighters/cruisers without
+            -- making level 0 and the purchased level 1 visually identical.
+            local stock=hp==0
+            panel(m,at(3.13,.14,0),V(stock and .39 or .3+hp*.09,1.65,stock and 3.8 or 5+hp*.6),
+                stock and rgb(106,126,143) or silver,Enum.Material.DiamondPlate)
         end
         for j=1,math.min(4,l.speed or 0) do
             panel(m,at(2.35,.1,5.61-.36*(j-1))*R(0,math.pi/2,0),V(.16,2.18,2.18),j%2==1 and glow or silver,nil,"disc")
@@ -34832,9 +34840,11 @@ function Atlas.available(row,now)
     return row.risk~=4 or Atlas.window(now)%4==0
 end
 function Atlas.duration(p,row)
-    if p.ship~=3 or not Atlas.specialized(p,3) then return row.duration end
-    if Atlas.specialTier(p,3)==2 then return math.max(1,math.ceil(row.duration*Atlas.special[3].rare.scan)) end
-    return math.max(2,math.ceil(row.duration*.65))
+    -- Ordinary surveys and dangerous radio signals share the same scanner.
+    local base=row.duration or row.seconds
+    if p.ship~=3 or not Atlas.specialized(p,3) then return base end
+    if Atlas.specialTier(p,3)==2 then return math.max(1,math.ceil(base*Atlas.special[3].rare.scan)) end
+    return math.max(2,math.ceil(base*.65))
 end
 function Atlas.surveyAt(sys,pos)
     if sys.id~="nacre" then return end
@@ -36614,11 +36624,9 @@ function Storage.load(player)
     return record.data,"cloud"
 end
 -- One in-flight write per lease. A retried UpdateAsync reuses the same receipt.
-local function commit(lease,p,release,claim)
-    local expected=p.rev
-    local nextProfile=Profile.read(p)
-    local receipt=Http:GenerateGUID(false)
-    nextProfile.rev=expected+1
+local function write(lease,tx)
+    local expected,nextProfile,receipt=tx.expected,tx.profile,tx.receipt
+    local release,claim=tx.release,tx.claim
     local record=update(lease.key,function(old)
         if not old then return nil end
         if old.receipt==receipt then return old end
@@ -36656,8 +36664,38 @@ local function commit(lease,p,release,claim)
         local ok,latest=pcall(function() return store:GetAsync(lease.key) end)
         if ok then record=latest end
     end
-    if not record or record.receipt~=receipt then return false end
-    p.rev=nextProfile.rev
+    return record
+end
+
+local function commit(lease,p,release,claim)
+    local tx={expected=p.rev,profile=Profile.read(p),receipt=Http:GenerateGUID(false),release=release,claim=claim}
+    tx.profile.rev=tx.expected+1
+    local record=write(lease,tx)
+    if record and record.receipt==tx.receipt then
+        p.rev=tx.profile.rev
+        return true
+    end
+    -- A routine autosave can have committed even if both responses were
+    -- lost. Retain the immutable snapshot and receipt, not just its revision.
+    -- Never do this for a reward/claim, whose application requires its own
+    -- transaction reconciliation, or for a final release.
+    if not release and not claim and (not record or
+        (record.owner==lease.owner and record.data.rev==tx.expected)) then
+        lease.pendingSave=tx
+    end
+    return false
+end
+
+local function reconcileSave(lease,p)
+    local tx=lease.pendingSave
+    if not tx then return true end
+    if p.rev~=tx.expected then return false end
+    -- One bounded replay of exactly the previous receipt. If confirmation
+    -- is still unavailable, do not advance the revision or write new state.
+    local record=write(lease,tx)
+    if not record or record.receipt~=tx.receipt then return false end
+    p.rev=tx.profile.rev
+    lease.pendingSave=nil
     return true
 end
 function Storage.save(player,p,release)
@@ -36667,7 +36705,12 @@ function Storage.save(player,p,release)
     while lease.busy do task.wait(.1) end
     if leases[player]~=lease then return false end
     lease.busy=true
-    local ok,saved=pcall(commit,lease,p,release)
+    local ok,saved=pcall(function()
+        if not reconcileSave(lease,p) then return false end
+        -- Snapshot current state only after the old receipt is confirmed:
+        -- damage, credits and progress acquired since that snapshot survive.
+        return commit(lease,p,release)
+    end)
     lease.busy=false
     if release then leases[player]=nil end
     return ok and saved
@@ -36717,6 +36760,12 @@ function Storage.port(player,p,cmd,index,mode,pos)
     if not store or not claim then return apply(p) end
     local lease=leases[player]
     if not lease or lease.busy then return "Идёт сохранение. Повторите сдачу через секунду." end
+    if lease.pendingSave then
+        lease.busy=true
+        local ok,saved=pcall(reconcileSave,lease,p)
+        lease.busy=false
+        if not ok or not saved then return "Сохранение не подтверждено. Повторите позднее." end
+    end
     local candidate=Profile.read(p)
     local message=apply(candidate)
     if cmd=="find" then
@@ -36933,12 +36982,13 @@ local function rareInteract(w,s)
     local row=A.rareOpen(s.p,w:rareNow())
     if not row or (s.pos-row.pos).Magnitude&gt;row.radius then return false end
     if not validRareScan(w,s,row) then w:note(s,"X   остановитесь у радиосигнала") return true end
+    local duration=A.duration(s.p,row)
     if not s.rare or s.rare.index~=row.index then
         s.rare={index=row.index,stage="scan",started=w.time}
-        w:note(s,row.action.."  /  удерживайте позицию "..row.seconds.." с")
+        w:note(s,row.action.."  /  удерживайте позицию "..duration.." с")
         return true
     end
-    if w.time-s.rare.started&lt;row.seconds then return true end
+    if w.time-s.rare.started&lt;duration then return true end
     s.rare.stage="return"
     s.nav,s.track,s.input=row.retreat,false,{}
     w:note(s,"Принято  /  курс к «"..w.system.byId[row.retreat].name.."»")
@@ -37507,7 +37557,7 @@ function World:snapshot(s)
             snap.rareEvent,snap.rareSeconds=event.index,left
             if state and state.index==event.index and state.stage=="scan" then
                 snap.rareStage="scan"
-                snap.rareProgress=math.clamp((self.time-state.started)/event.seconds,0,1)
+                snap.rareProgress=math.clamp((self.time-state.started)/A.duration(s.p,event),0,1)
             end
         end
     end

@@ -156,6 +156,43 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
         help["К модулям"]()
         verify()["Помощь пилоту"]()
         verify()["К контрактам"]()
+        if cases==1 and profile.system=="nacre" then
+            local contracts=verify()
+            assert(contracts["Занято"] and not contracts["Принять"],"other contracts look available")
+            contracts["Занято"]()
+            assert(not issued,"busy contract sent rejected request")
+            contracts["Отменить"]()
+            assert(issued=="cancel" and index==1)
+            issued,index=nil,nil
+            profile.job=0 profile.progress=0
+            s.seq+=1 UI.update(s)
+            local function oreButton(t)
+                if not t.Visible then return end
+                if t.class=="TextButton" and t.Text=="Принять" and t.Position[4]==86 then return t.Activated.fn end
+                for _,child in ipairs(t.children) do
+                    local result=oreButton(child)
+                    if result then return result end
+                end
+            end
+            assert(oreButton(root))()
+            assert(issued=="job" and index==2,"starter could not select ore")
+            issued,index=nil,nil
+            -- A cancelled job leaves no stale dangerous default course.
+            s.mode="space"
+            s.seq+=1 UI.update(s)
+            UI.go()
+            assert(issued=="nav" and index==A.byId[A.destination(profile,"space")].index and index~=A.byId.rift.index,"free flight default rift")
+            issued,index=nil,nil
+            s.mode="dock" profile.job=2
+            s.seq+=1 UI.update(s)
+            s.mode="space"
+            s.seq+=1 UI.update(s)
+            UI.go()
+            assert(issued=="nav" and index==A.byId.belt.index,"accepted ore course lost")
+            issued,index=nil,nil
+            s.mode="dock" profile.job=1
+            s.seq+=1 UI.update(s)
+        end
         verify()["База"]()
         assert(not issued,"help navigation sent command")
         buttons=verify()

@@ -40,11 +40,9 @@ function Storage.load(player)
     return record.data,"cloud"
 end
 -- One in-flight write per lease. A retried UpdateAsync reuses the same receipt.
-local function commit(lease,p,release,claim)
-    local expected=p.rev
-    local nextProfile=Profile.read(p)
-    local receipt=Http:GenerateGUID(false)
-    nextProfile.rev=expected+1
+local function write(lease,tx)
+    local expected,nextProfile,receipt=tx.expected,tx.profile,tx.receipt
+    local release,claim=tx.release,tx.claim
     local record=update(lease.key,function(old)
         if not old then return nil end
         if old.receipt==receipt then return old end
@@ -82,8 +80,38 @@ local function commit(lease,p,release,claim)
         local ok,latest=pcall(function() return store:GetAsync(lease.key) end)
         if ok then record=latest end
     end
-    if not record or record.receipt~=receipt then return false end
-    p.rev=nextProfile.rev
+    return record
+end
+
+local function commit(lease,p,release,claim)
+    local tx={expected=p.rev,profile=Profile.read(p),receipt=Http:GenerateGUID(false),release=release,claim=claim}
+    tx.profile.rev=tx.expected+1
+    local record=write(lease,tx)
+    if record and record.receipt==tx.receipt then
+        p.rev=tx.profile.rev
+        return true
+    end
+    -- A routine autosave can have committed even if both responses were
+    -- lost. Retain the immutable snapshot and receipt, not just its revision.
+    -- Never do this for a reward/claim, whose application requires its own
+    -- transaction reconciliation, or for a final release.
+    if not release and not claim and (not record or
+        (record.owner==lease.owner and record.data.rev==tx.expected)) then
+        lease.pendingSave=tx
+    end
+    return false
+end
+
+local function reconcileSave(lease,p)
+    local tx=lease.pendingSave
+    if not tx then return true end
+    if p.rev~=tx.expected then return false end
+    -- One bounded replay of exactly the previous receipt. If confirmation
+    -- is still unavailable, do not advance the revision or write new state.
+    local record=write(lease,tx)
+    if not record or record.receipt~=tx.receipt then return false end
+    p.rev=tx.profile.rev
+    lease.pendingSave=nil
     return true
 end
 function Storage.save(player,p,release)
@@ -93,7 +121,12 @@ function Storage.save(player,p,release)
     while lease.busy do task.wait(.1) end
     if leases[player]~=lease then return false end
     lease.busy=true
-    local ok,saved=pcall(commit,lease,p,release)
+    local ok,saved=pcall(function()
+        if not reconcileSave(lease,p) then return false end
+        -- Snapshot current state only after the old receipt is confirmed:
+        -- damage, credits and progress acquired since that snapshot survive.
+        return commit(lease,p,release)
+    end)
     lease.busy=false
     if release then leases[player]=nil end
     return ok and saved
@@ -143,6 +176,12 @@ function Storage.port(player,p,cmd,index,mode,pos)
     if not store or not claim then return apply(p) end
     local lease=leases[player]
     if not lease or lease.busy then return "Идёт сохранение. Повторите сдачу через секунду." end
+    if lease.pendingSave then
+        lease.busy=true
+        local ok,saved=pcall(reconcileSave,lease,p)
+        lease.busy=false
+        if not ok or not saved then return "Сохранение не подтверждено. Повторите позднее." end
+    end
     local candidate=Profile.read(p)
     local message=apply(candidate)
     if cmd=="find" then
