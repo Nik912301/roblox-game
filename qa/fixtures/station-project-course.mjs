@@ -15,7 +15,8 @@ try {
  let modules=''
  const shared=['SettlementRules','StationPilotRules','PilotRaidRules','RaidRepeatPolicy','Atlas','Chapter','DebrisField']
  if([d,b].some(x=>existsSync(join(x,'src/Shared/PortHubGeometry.lua')))) shared.push('PortHubGeometry')
- for(const name of [...shared,'Profile','Obstacles','Collisions','Flight','StationProduction','Raid','Combat','World']){
+ if([d,b].some(x=>existsSync(join(x,'src/Shared/TycoonDeliveryRules.lua')))) shared.push('TycoonDeliveryRules')
+ for(const name of [...shared,'Profile','Obstacles','Collisions','Flight','StationProduction',...([d,b].some(x=>existsSync(join(x,'src/Server/TycoonManual.lua')))?['TycoonManual']:[]),'Raid','Combat','World']){
    const dir=shared.includes(name)?'Shared':'Server'
    modules+='modules.'+name+'=(function()\n'+source('src/'+dir+'/'+name+'.lua')+'\nend)()\n'
  }

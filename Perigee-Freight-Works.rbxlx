@@ -30550,9 +30550,10 @@ local bossVisual={
     weak={color=Color3.fromRGB(232,181,101),opacity=.64},
     recover={color=Color3.fromRGB(178,144,230),opacity=.38},
 }
-local function vessel(id,hostile,courier,caravan,variant,fit,raidEvent)
+local function vessel(id,hostile,courier,caravan,variant,fit,raidEvent,service)
     local model,damage
     if raidEvent then model=RaidDetail.cruiser(workspace,CFrame.identity)
+    elseif service then model=Civil.place("Courier",workspace,CFrame.identity,.75)
     elseif courier then model=Civil.place(caravan and "Caravan" or "Courier",workspace,CFrame.identity,caravan and 1.1 or 1.35)
     else model,damage=M.ship(workspace,id,hostile,fittings(fit,id),variant) end
     local obj={model=model,id=id,parts={},lights={},trails={},fade=0,damage=damage}
@@ -30672,7 +30673,7 @@ local function sync(list)
         local variant=not e.ship and (e.variant or ((e.id==1 or e.id==2) and 1 or e.id==3 and 2 or e.id==4 and 3 or 4)) or nil
         if not obj or obj.id~=id or obj.fit~=e.fit or obj.variant~=variant or obj.raidEvent~=raidEvent then
             if obj then obj.model:Destroy() end
-            obj=vessel(id,not e.ship,e.courier,e.id=="cargo2",variant,e.fit,raidEvent)
+            obj=vessel(id,not e.ship,e.courier,e.id=="cargo2",variant,e.fit,raidEvent,e.service==true)
             obj.fit,obj.variant,obj.raidEvent=e.fit,variant,raidEvent
         end
         if obj.bossLights then obj.bossPhase=e.bossPhase end
@@ -32001,6 +32002,42 @@ end
 local function inOutlands(s)
     return settlementEnabled(s) and s.p.system==A.settlement.system
 end
+-- Factory controls display the authoritative status, never the persisted
+-- owner ledger or a locally estimated payout. One small state table.
+local tycoonUI={}
+function tycoonUI.state(s)
+    return settlementEnabled(s) and A.settlement.tycoon==true and s.station.tycoon or nil
+end
+function tycoonUI.key(s)
+    local q=tycoonUI.state(s)
+    if not q then return end
+    return table.concat({tostring(q.active),tostring(q.enabled),tostring(q.stock),tostring(q.capacity),
+        tostring(math.floor((q.work or 0)*100)),tostring(q.pending),tostring(q.manualPhase),tostring(q.manualHull),
+        tostring(q.canEnable),tostring(q.canPause),tostring(q.canLoad),tostring(q.canUnload),
+        tostring(q.canSell),tostring(q.redoRoute),tostring(s.stationPending),tostring(s.p.credits)},":")
+end
+function tycoonUI.available(s)
+    return tycoonUI.state(s) and (inOutlands(s) or s.p.system=="nacre")
+end
+function tycoonUI.destination(s)
+    local q=tycoonUI.state(s)
+    if not q or q.manualPhase=="empty" then return end
+    local sys=A.systems[s.p.system]
+    if inOutlands(s) then
+        if q.redoRoute and s.mode=="space" then return sys.byId.port end
+        return sys.byId[A.settlement.returnGate]
+    elseif s.p.system=="nacre" then
+        if q.redoRoute or q.manualPhase=="reserved" then return sys.byId.settlementGate end
+        return sys.byId.port
+    end
+end
+function tycoonUI.command(flag,cmd,arg)
+    local q=tycoonUI.state(snap)
+    if snap and snap.mode=="dock" and q and not q.pending and not snap.stationPending and q[flag]==true
+        and ((cmd=="tycoonSell" and snap.p.system=="nacre" and q.manualPhase=="arrived") or (cmd~="tycoonSell" and inOutlands(snap))) then
+        send(cmd,arg)
+    end
+end
 -- Commissioning is one acknowledged sequence, not repeatable production.
 local function productionState(s)
     if not inOutlands(s) or A.settlement.production~=true then return end
@@ -32311,6 +32348,9 @@ end
 
 local compare
 local function route(p,freshSystem)
+    -- Factory tab recommends only a real charted route; G remains explicit.
+    local cargoRoute=page==17 and tycoonUI.destination(snap)
+    if cargoRoute then return cargoRoute end
     if inOutlands(snap) or inRaid(snap) then return system.byId.port end
     if not freshSystem and page==6 and system.id=="thalas" and compare=="rune" then
         return p.seen.jade and system.byId.arch or system.byId.jade
@@ -32524,6 +32564,61 @@ local function journal(body,p)
     label(body,0,266,410,22,p.sail and "Экспедиция завершена" or "J    Следующая точка      F    Действие      H    Взлёт",14,steel)
 end
 
+function tycoonUI.draw(body,s)
+    local q=tycoonUI.state(s)
+    if not q then return end
+    local own=inOutlands(s)
+    local phase=q.manualPhase
+    local waiting=q.pending or s.stationPending
+    label(body,0,0,408,26,"ФАБРИКА   /   РУЧНАЯ ДОСТАВКА",18,ice,bold)
+    local cargo=phase~="empty"
+    local reserved=phase=="reserved" and 1 or 0
+    local stock=tostring(q.stock).." / "..tostring(q.capacity).." партий"
+    label(body,0,31,408,24,"Склад: "..stock..(reserved==1 and "  •  1 занята загрузкой" or ""),15,white,bold)
+    local progress=math.floor(math.clamp(q.work or 0,0,1)*100)
+    local status=not q.active and "Фабрика ещё не запущена" or not q.enabled and "Производство на паузе"
+        or not own and "Производство только в порту станции"
+        or q.stock+reserved&gt;=q.capacity and "Склад заполнен"
+        or s.p.credits&lt;q.fabricationCost and "Не хватает средств на следующую партию"
+        or "Производство: "..progress.."%  •  "..q.cycleSeconds.." с / в порту"
+    label(body,0,57,408,22,status,14,steel)
+    box(body,0,83,408,5,edge)
+    if progress&gt;0 then box(body,0,83,408*progress/100,5,ice) end
+    label(body,0,94,408,23,"Изготовление "..q.fabricationCost.." кр.  •  продажа "..q.salePrice.." кр.",15,white)
+    label(body,0,119,408,20,"Разница +"..(q.salePrice-q.fabricationCost).." кр. / партия, до расходов на полёт",13,steel)
+    if waiting then
+        label(body,0,145,408,32,"Подтверждение сохранения • подождите",15,amber,bold)
+    elseif own and q.canEnable then
+        button(body,0,145,408,32,q.active and "Возобновить производство" or "Запустить фабрику • бесплатно",function() tycoonUI.command("canEnable","tycoonFactory",1) end,true,ice)
+    elseif own and q.canPause then
+        button(body,0,145,408,32,"Приостановить производство",function() tycoonUI.command("canPause","tycoonFactory",2) end,false,ice)
+    else
+        label(body,0,145,408,32,own and "Управление временно недоступно" or "Производство: только онлайн, на станции",14,steel)
+    end
+    line(body,184,408)
+    local hull=q.manualHull and A.ships[q.manualHull]
+    label(body,0,190,408,22,cargo and ("Груз: 1 партия • "..(hull and hull.name or "этот корабль")) or "Груз: нет",16,white,bold)
+    local instruction
+    if waiting then instruction="Груз и баланс изменятся после подтверждения."
+    elseif phase=="empty" then instruction=own and "Загрузите партию со склада для доставки в Гавань." or "За грузом летите на собственную станцию."
+    elseif q.redoRoute then instruction=own and "Повторите вылет из порта станции. Груз сохранён." or "Вернитесь в порт станции и повторите маршрут. Груз сохранён."
+    elseif phase=="reserved" then instruction="Вылет → шлюз → Гавань. До вылета можно выгрузить."
+    elseif phase=="outbound" then instruction="Шлюз → Гавань → стыковка. Награда только после сдачи."
+    elseif phase=="arrived" then instruction="Доставка подтверждена. Продайте партию в Гавани."
+    end
+    label(body,0,214,408,45,instruction or "",14,steel).TextWrapped=true
+    if not waiting and own and q.canLoad and phase=="empty" then
+        button(body,0,265,408,36,"Загрузить 1 партию",function() tycoonUI.command("canLoad","tycoonLoad",1) end,true,ice)
+    elseif not waiting and own and q.canUnload and phase=="reserved" then
+        button(body,0,265,408,36,"Выгрузить на склад",function() tycoonUI.command("canUnload","tycoonUnload",1) end,false,ice)
+    elseif not waiting and s.p.system=="nacre" and q.canSell and phase=="arrived" then
+        button(body,0,265,408,36,"Продать партию   +"..q.salePrice.." кр.",function() tycoonUI.command("canSell","tycoonSell",1) end,true,amber)
+    elseif cargo then
+        label(body,0,265,408,36,"Корабль привязан к грузу до сдачи или выгрузки.",14,amber)
+    else
+        label(body,0,265,408,36,own and "Дождитесь готовой партии на складе." or "M — карта • маршрут к личной станции",14,steel)
+    end
+end
 local function drawSettlementDock(body,s,stats)
     local q=s.station
     if page==13 then
@@ -33080,7 +33175,7 @@ local dockGroups={
 local function dockGroup()
     if page==1 or page==10 then return 1 end
     if page==2 or page==3 or page==16 then return 2 end
-    if page==5 or page==6 then return 3 end
+    if page==5 or page==6 or page==17 then return 3 end
     return 4 -- 4,7,8,9,11 (including nested archive/field notes)
 end
 local function chooseDockPage(section)
@@ -33097,6 +33192,7 @@ local function drawDockNavigation(panel,p)
         tab.TextSize=17
     end
     local tabs=table.clone(dockGroups[group].tabs)
+    if group==3 and tycoonUI.available(snap) then table.insert(tabs,{17,"Фабрика"}) end
     if group==4 and p.sail then table.insert(tabs,{0,"K  Палата 7"}) end
     if group~=1 or page~=1 then table.insert(tabs,{-1,"Назад"}) end
     local width=math.floor((408-(#tabs-1)*4)/#tabs)
@@ -33117,6 +33213,7 @@ local function drawDockNavigation(panel,p)
     end
 end
 dockPage=function(s)
+    if page==17 and not tycoonUI.available(s) then page=inOutlands(s) and 12 or 1 end
     if lastDockScrollPage~=page then
         menuScroll.CanvasPosition=Vector2.new(0,0)
         lastDockScrollPage=page
@@ -33135,8 +33232,15 @@ dockPage=function(s)
         page=14
         label(panel,23,80,408,34,repeatRaid(s) and "Рейд / безопасная гавань" or "Первый рейд / безопасная гавань",17,ice,bold)
     elseif inOutlands(s) then
-        if page~=13 then page=12 end
-        label(panel,23,80,225,34,"Станция • развитие",17,ice,bold)
+        if page~=13 and not (page==17 and tycoonUI.available(s)) then page=12 end
+        if tycoonUI.available(s) then
+            button(panel,23,80,110,34,"Станция",function() page=12 dockPage(snap) end,page~=17,ice)
+            button(panel,137,80,111,34,"Фабрика",function()
+                if tycoonUI.available(snap) then page=17 dockPage(snap) end
+            end,page==17,ice)
+        else
+            label(panel,23,80,225,34,"Станция • развитие",17,ice,bold)
+        end
         button(panel,252,80,180,34,"Дерево улучшений",openUpgradeGraph,false,ice)
     else
         drawDockNavigation(panel,p)
@@ -33145,6 +33249,8 @@ dockPage=function(s)
     local job=A.jobs[p.job]
     if inRaid(s) then
         drawRaidDock(body,s,stats)
+    elseif page==17 and tycoonUI.available(s) then
+        tycoonUI.draw(body,s)
     elseif inOutlands(s) then
         drawSettlementDock(body,s,stats)
     elseif page==1 then
@@ -33397,7 +33503,8 @@ dockPage=function(s)
         button(panel,23,461,410,48,text.."     /     J",UI.expedition,true)
         return
     end
-    button(panel,23,461,410,48,page==6 and "ВЫЛЕТЕТЬ     /     G  →  "..route(p).name or "ВЫЛЕТЕТЬ      /      ENTER",function() send("launch") end,true)
+    local delivery=page==17 and tycoonUI.destination(s)
+    button(panel,23,461,410,48,(page==6 or delivery) and "ВЫЛЕТЕТЬ     /     G  →  "..route(p).name or "ВЫЛЕТЕТЬ      /      ENTER",function() send("launch") end,true)
 end
 
 function UI.expedition()
@@ -34543,6 +34650,8 @@ function UI.update(s)
         end
         if dock.Visible then
             page=inRaid(s) and 14 or inOutlands(s) and 12 or (A.destination(p,"dock")=="port" and 7 or 1)
+            local factory=tycoonUI.state(s)
+            if s.p.system=="nacre" and factory and factory.manualPhase~="empty" then page=17 end
             stationChoice=nil
             following=false
         end
@@ -34570,11 +34679,15 @@ function UI.update(s)
         dockPage(s)
     elseif s.mode=="dock" and inOutlands(s) and (lastStationPending~=s.stationPending or lastProductionKey~=productionKey(s)) then
         dockPage(s)
+    elseif s.mode=="dock" and page==17 and tycoonUI.lastKey~=tycoonUI.key(s) then
+        if not tycoonUI.available(s) then page=inOutlands(s) and 12 or 1 end
+        dockPage(s)
     elseif s.mode=="dock" and page==1 and lastStarterChoice~=starterChoiceKey(s) then
         dockPage(s)
     elseif s.mode=="dock" and page==6 and lastMarketQuote~=A.marketQuote(p,1,s.now) then
         dockPage(s)
     end
+    tycoonUI.lastKey=tycoonUI.key(s)
     lastStationPending=s.stationPending
     lastProductionKey=productionKey(s)
     lastRaidDockKey=raidDockKey(s)
@@ -34877,6 +34990,15 @@ function UI.update(s)
     local loom=firstTips and not object and optionalLoom(s)
     if loom then
         hud.extra.Text="Необязательно: L Архив Линзы • "..loom.seconds.." с / +"..loom.reward.." кр."
+    end
+    local factory=tycoonUI.state(s)
+    if s.mode=="space" and factory and factory.manualPhase~="empty" and s.safe and not s.danger and not s.pvp
+        and not s.target and not s.pvpTarget and not s.rocketAlert and not s.elitePhase and not s.rareStage
+        and not s.archiveProgress and not s.research and not s.stationProject and not s.stationProgress
+        and not s.neutralProgress and not s.civilRelay and s.speedRelayLeft==nil and not mouseMode then
+        local dest=tycoonUI.destination(s)
+        if factory.pending then hud.extra.Text="Груз: подтверждение • подождите"
+        elseif dest then hud.extra.Text="Груз: "..dest.name.." • "..(selected==dest.index and "G курс" or "M карта") end
     end
     -- Replace just the existing third control line, never any combat/context alert.
     if s.mode=="space" and firstFlightEligible(p) and s.safe and not s.zone and not s.danger and not s.pvp
@@ -36913,7 +37035,7 @@ end
 -- until the authoritative entrance, ownership and UI contracts are integrated.
 -- All provisional coordinates below are already in metres (not multiplied by spacing).
 local settlement={
-    enabled=true,id="outlands",production=true,system="outlands",galaxy="frontier",returnGate="gate",
+    enabled=true,id="outlands",production=true,system="outlands",tycoon=true,galaxy="frontier",returnGate="gate",
     entry={id="settlementGate",index=9,name="Дальний шлюз",tag="Верфи",pos=V(0,1100,12300),radius=240,stop=140,to="outlands",settlement=true,
         desc="Внешние Верфи  •  после экспедиции и поручения C03"},
     arena={enabled=true,id="outlandsArena",name="Испытательный полигон",pos=V(0,0,6500),r=1400,buffer=600,staging=V(0,0,4500),stagingR=170}
@@ -38645,6 +38767,310 @@ function Rules.propose(p,owner,action,expected,proof)
 end
 
 return table.freeze(Rules)
+</ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBXPerigeeTycoonDeliveryRules"><Properties><string name="Name">TycoonDeliveryRules</string><ProtectedString name="Source">-- Isolated pure fictional tycoon state machine. No wallet mutation, clock,
+-- position, NPC simulation, network or live persistence. All proofs and policy
+-- are TRUSTED server inputs; never pass client claims to these functions.
+local Rules={}
+local MAX=1000000000000
+local function uint(x,max) return type(x)=="number" and x&gt;=0 and x&lt;=max and x%1==0 end
+local function positive(x,max) return uint(x,max) and x&gt;0 end
+local function owner(x) return type(x)=="string" and #x&gt;0 and #x&lt;=64 and x:match("^[%w_%-]+$")~=nil end
+local function array(t,n)
+    if type(t)~="table" or #t~=n then return false end
+    local count=0;for k in pairs(t) do if not positive(k,n) then return false end;count+=1 end
+    return count==n
+end
+local function keys(t,k)
+    if type(t)~="table" then return false end
+    for a in pairs(t) do if not k[a] then return false end end
+    return true
+end
+local function clone(t)
+    if type(t)~="table" then return t end
+    local r={};for k,v in pairs(t) do r[k]=clone(v) end;return r
+end
+local function freeze(t)
+    for _,v in pairs(t) do if type(v)=="table" then freeze(v) end end
+    return table.freeze(t)
+end
+local function policyValid(p)
+    if type(p)~="table" or not owner(p.id) or type(p.factory)~="table" or #p.factory&lt;1 or #p.factory&gt;4 or not array(p.factory,#p.factory)
+        or type(p.slots)~="table" or #p.slots&lt;1 or #p.slots&gt;4 or not array(p.slots,#p.slots)
+        or not positive(p.manufactureCost,1e9) or not uint(p.autoFee,1e9) or not positive(p.salePrice,1e9) or not uint(p.escortCount,4)
+        or not owner(p.routeId) or not positive(p.outbound,16) or not positive(p.returning,16) or not uint(p.maxEscorts,3) or not positive(p.escortHirePrice,1e9)
+        or type(p.defensePrices)~="table" or #p.defensePrices&gt;3 or not array(p.defensePrices,#p.defensePrices) or type(p.escortPrices)~="table" or #p.escortPrices&gt;3 or not array(p.escortPrices,#p.escortPrices) then return false end
+    for _,price in ipairs(p.defensePrices) do if not positive(price,1e9) then return false end end
+    for _,price in ipairs(p.escortPrices) do if not positive(price,1e9) then return false end end
+    local previous=0
+    for i,r in ipairs(p.factory) do
+        if type(r)~="table" or not positive(r.stationLevel,3) or type(r.commissioned)~="boolean" or not positive(r.cap,64) or r.cap&lt;previous
+            or not positive(r.batch,r.cap) or not positive(r.cycleSeconds,3600) or not uint(r.price,1e9) or i==1 and r.price~=0 then return false end
+        previous=r.cap
+    end
+    for _,r in ipairs(p.slots) do
+        if type(r)~="table" or not positive(r.rentLevel,3) or not positive(r.pilotLevel,3) or type(r.commissioned)~="boolean"
+            or not positive(r.rentPrice,1e9) or not positive(r.pilotPrice,1e9) then return false end
+    end
+    return true
+end
+local function gate(g,id,level,commissioned)
+    return type(g)=="table" and g.owner==id and g.online==true and positive(g.stationLevel,3) and g.stationLevel&gt;=level and (not commissioned or g.commissioned==true)
+end
+local function funds(value,amount) return uint(value,1e9) and value&gt;=amount end
+local function receipt(s,kind,a,b) return "tycoon:"..s.owner..":"..kind..":"..tostring(a)..(b and ":"..tostring(b) or "") end
+local function carrier(kind) return {kind=kind,issued=0,retired=0,autoEnabled=false} end
+local stateKeys={schema=true,policyId=true,owner=true,factory=true,cycle=true,batchSeq=true,rentalSeq=true,stock=true,carriers=true,defenseByShip=true}
+local carrierKeys={kind=true,issued=true,retired=true,autoEnabled=true,shipId=true,escorts=true,rentalId=true,rentalFee=true,manifest=true}
+local manifestKeys={id=true,batch=true,seq=true,route=true,phase=true,checkpoint=true,fee=true,paused=true}
+local function slotId(s,i,c) return i==0 and "manual" or c.kind=="rental" and c.rentalId or "owned-"..i end
+local function manifestId(s,i,c,batch,seq) return receipt(s,"delivery",slotId(s,i,c),tostring(seq).."-"..batch) end
+function Rules.valid(s,p)
+    if not policyValid(p) or not keys(s,stateKeys) or s.schema~=1 or s.policyId~=p.id or not owner(s.owner)
+        or not positive(s.factory,#p.factory) or not uint(s.cycle,MAX) or not uint(s.batchSeq,MAX) or not uint(s.rentalSeq,MAX)
+        or type(s.stock)~="table" or not array(s.stock,#s.stock) or not array(s.carriers,#p.slots+1) then return false end
+    local seen,reserved={},0
+    local assigned={}
+    if type(s.defenseByShip)~="table" then return false end
+    local defenseCount=0;for id,level in pairs(s.defenseByShip) do
+        defenseCount+=1;local n=type(id)=="string" and tonumber(id)
+        if defenseCount&gt;64 or not positive(n,64) or tostring(n)~=id or not positive(level,#p.defensePrices) then return false end
+    end
+    for _,batch in ipairs(s.stock) do if not positive(batch,s.batchSeq) or seen[batch] then return false end;seen[batch]=true end
+    local rentalIds={}
+    for j,c in ipairs(s.carriers) do
+        local i=j-1;local slot=p.slots[i]
+        if not keys(c,carrierKeys) or not uint(c.issued,MAX) or not uint(c.retired,c.issued) or c.issued-c.retired&gt;1 then return false end
+        if type(c.autoEnabled)~="boolean" then return false end
+        if i==0 then if c.kind~="manual" or c.shipId~=nil or c.escorts~=nil or c.autoEnabled then return false end
+        elseif c.kind=="owned" or c.kind=="pilot" then
+            if type(c.escorts)~="table" or #c.escorts&gt;p.maxEscorts or not array(c.escorts,#c.escorts) then return false end
+            if c.kind=="owned" then
+                if not positive(c.shipId,64) or assigned[c.shipId] then return false end;assigned[c.shipId]=true
+            elseif c.shipId~=nil or c.autoEnabled then return false end
+            for _,e in ipairs(c.escorts) do
+                if not keys(e,{shipId=true,level=true}) or not uint(e.level,#p.escortPrices) then return false end
+                if e.shipId~=nil then
+                    if c.kind~="owned" or not positive(e.shipId,64) or assigned[e.shipId] then return false end;assigned[e.shipId]=true
+                end
+            end
+        elseif c.kind=="empty" or c.kind=="rental" then if c.shipId~=nil or c.escorts~=nil or c.autoEnabled then return false end
+        else return false end
+        if c.kind=="rental" then
+            local n=type(c.rentalId)=="string" and tonumber(c.rentalId:match("^rent%-(%d+)$"))
+            if not positive(n,s.rentalSeq) or c.rentalId~="rent-"..n or rentalIds[c.rentalId] or c.rentalFee~=slot.rentPrice then return false end
+            rentalIds[c.rentalId]=true
+        elseif c.rentalId~=nil or c.rentalFee~=nil then return false end
+        local m=c.manifest
+        if m then
+            if c.kind=="empty" or c.kind=="pilot" or not keys(m,manifestKeys) or not positive(m.batch,s.batchSeq) or seen[m.batch] or m.seq~=c.issued
+                or m.id~=manifestId(s,i,c,m.batch,m.seq) or m.route~=p.routeId or m.fee~=(c.kind=="owned" and p.autoFee or 0) or type(m.paused)~="boolean" then return false end
+            seen[m.batch]=true
+            if m.phase=="returning" then
+                if c.kind~="owned" or c.retired~=m.seq or not uint(m.checkpoint,p.returning-1) then return false end
+            else
+                if c.retired+1~=m.seq then return false end
+                if m.phase=="reserved" then if m.checkpoint~=0 or m.paused then return false end;reserved+=1
+                elseif m.phase=="outbound" then if not uint(m.checkpoint,p.outbound-1) then return false end
+                elseif m.phase=="arrived" then if m.checkpoint~=p.outbound or m.paused then return false end
+                else return false end
+            end
+        elseif c.issued~=c.retired then return false end
+    end
+    return #s.stock+reserved&lt;=p.factory[s.factory].cap
+end
+local function outcome(next,p,code,key,debit,credit)
+    assert(Rules.valid(next,p),"invalid transition")
+    return freeze(next),table.freeze({code=code,receipt=key,debit=debit or 0,credit=credit or 0})
+end
+local function active(s,p,g)
+    return Rules.valid(s,p) and gate(g,s.owner,1,false)
+end
+function Rules.new(g,p)
+    if not policyValid(p) or type(g)~="table" or not owner(g.owner) or not gate(g,g.owner,p.factory[1].stationLevel,p.factory[1].commissioned) then return nil,"locked" end
+    local slots={carrier("manual")};for _=1,#p.slots do table.insert(slots,carrier("empty")) end
+    return outcome({schema=1,policyId=p.id,owner=g.owner,factory=1,cycle=0,batchSeq=0,rentalSeq=0,stock={},carriers=slots,defenseByShip={}},p,"initialized",nil)
+end
+local function reservedStock(s)
+    local n=#s.stock;for _,c in ipairs(s.carriers) do if c.manifest and c.manifest.phase=="reserved" then n+=1 end end;return n
+end
+-- Server completes actual active-session work externally. No catch-up by
+-- elapsed offline time, no client-provided cycle completion or amount.
+function Rules.produce(s,p,g,wallet,cycle,proof)
+    if not active(s,p,g) then return nil,"locked" end
+    local r=p.factory[s.factory]
+    if not gate(g,s.owner,r.stationLevel,r.commissioned) or cycle~=s.cycle+1 or not uint(cycle,MAX) or s.batchSeq&gt;MAX-r.batch
+        or type(proof)~="table" or proof.owner~=s.owner or proof.cycle~=cycle or proof.observed~=true or proof.online~=true then return nil,"invalid_cycle" end
+    if reservedStock(s)+r.batch&gt;r.cap then return nil,"stock_full" end
+    local cost=r.batch*p.manufactureCost;if not funds(wallet,cost) then return nil,"funds" end
+    local n=clone(s);n.cycle=cycle;for _=1,r.batch do n.batchSeq+=1;table.insert(n.stock,n.batchSeq) end
+    return outcome(n,p,"produced",receipt(s,"cycle",cycle),cost,0)
+end
+function Rules.upgradeFactory(s,p,g,wallet,target)
+    if not active(s,p,g) or target~=s.factory+1 then return nil,"not_next" end
+    local r=p.factory[target];if not r or not gate(g,s.owner,r.stationLevel,r.commissioned) or not funds(wallet,r.price) then return nil,"locked_or_funds" end
+    local n=clone(s);n.factory=target;return outcome(n,p,"factory_upgraded",receipt(s,"factory",target),r.price,0)
+end
+local function emptySlot(s,p,g,i,own)
+    if not active(s,p,g) or not positive(i,#p.slots) then return nil end
+    local c,r=s.carriers[i+1],p.slots[i]
+    if c.kind~="empty" or not gate(g,s.owner,own and r.pilotLevel or r.rentLevel,r.commissioned) then return nil end
+    return r
+end
+-- Paying hires a pilot; it NEVER grants a ship. Assignment is separate and
+-- must refer to an already owned eligible global hull, not a fictional copy.
+function Rules.hirePilot(s,p,g,wallet,i)
+    local r=emptySlot(s,p,g,i,true);if not r or not funds(wallet,r.pilotPrice) then return nil,"locked_or_funds" end
+    local n=clone(s);local c=n.carriers[i+1];c.kind="pilot";c.escorts={}
+    return outcome(n,p,"pilot_hired",receipt(s,"pilot",i),r.pilotPrice,0)
+end
+function Rules.shipLocked(s,p,shipId)
+    if not positive(shipId,64) then return false end
+    if not Rules.valid(s,p) then return true end -- invalid ledger never frees a hull
+    for _,c in ipairs(s.carriers) do
+        if c.shipId==shipId then return true end
+        for _,e in ipairs(c.escorts or {}) do if e.shipId==shipId then return true end end
+    end
+    return false
+end
+local function ownsRole(g,shipId,role)
+    return positive(shipId,64) and g.selfShip~=shipId and type(g.owned)=="table" and g.owned[tostring(shipId)]==true
+        and type(g[role])=="table" and g[role][tostring(shipId)]==true
+end
+local function availableShip(s,p,g,shipId,role) return ownsRole(g,shipId,role) and not Rules.shipLocked(s,p,shipId) end
+function Rules.assign(s,p,g,i,shipId)
+    if not active(s,p,g) or not positive(i,#p.slots) then return nil,"locked" end
+    local c,r=s.carriers[i+1],p.slots[i]
+    if c.kind~="pilot" or not gate(g,s.owner,r.pilotLevel,r.commissioned) or not availableShip(s,p,g,shipId,"freighters") then return nil,"ship_unavailable" end
+    local n=clone(s);local next=n.carriers[i+1];next.kind="owned";next.shipId=shipId;return outcome(n,p,"assigned",nil,0,0)
+end
+function Rules.unassign(s,p,g,i)
+    if not active(s,p,g) or not positive(i,#p.slots) then return nil,"locked" end
+    local c=s.carriers[i+1];if c.kind~="owned" or c.manifest then return nil,"busy" end
+    local n=clone(s);local next=n.carriers[i+1];next.kind="pilot";next.shipId=nil;next.autoEnabled=false
+    for _,e in ipairs(next.escorts) do e.shipId=nil end
+    return outcome(n,p,"unassigned",nil,0,0)
+end
+function Rules.setAuto(s,p,g,i,enabled)
+    if not active(s,p,g) or not positive(i,#p.slots) or type(enabled)~="boolean" or s.carriers[i+1].kind~="owned" then return nil,"locked" end
+    local n=clone(s);n.carriers[i+1].autoEnabled=enabled;return outcome(n,p,"auto_changed",nil,0,0)
+end
+function Rules.rentCarrier(s,p,g,wallet,i)
+    local r=emptySlot(s,p,g,i,false);if not r or not funds(wallet,r.rentPrice) or s.rentalSeq&gt;=MAX then return nil,"locked_or_funds" end
+    local n=clone(s);n.rentalSeq+=1;local c=n.carriers[i+1];c.kind="rental";c.rentalId="rent-"..n.rentalSeq;c.rentalFee=r.rentPrice
+    return outcome(n,p,"rented",receipt(s,"rental",n.rentalSeq),r.rentPrice,0)
+end
+function Rules.upgradeDefense(s,p,g,wallet,i,target)
+    if not active(s,p,g) or not positive(i,#p.slots) then return nil,"locked" end
+    local c=s.carriers[i+1];local price=positive(target,#p.defensePrices) and p.defensePrices[target] or nil
+    if c.kind~="owned" or c.manifest or not ownsRole(g,c.shipId,"freighters") or target~=(s.defenseByShip[tostring(c.shipId)] or 0)+1 or not price or not funds(wallet,price) then return nil,"locked_or_funds" end
+    local n=clone(s);n.defenseByShip[tostring(c.shipId)]=target;return outcome(n,p,"defense_upgraded",receipt(s,"defense",c.shipId,target),price,0)
+end
+-- Extra escorts only for a personally owned freighter. The pilot hire pays
+-- once and assigns a separately owned eligible ship; rental escorts fixed.
+function Rules.hireEscort(s,p,g,wallet,i,shipId)
+    if not active(s,p,g) or not positive(i,#p.slots) then return nil,"locked" end
+    local c=s.carriers[i+1]
+    if c.kind~="owned" or c.manifest or not ownsRole(g,c.shipId,"freighters") or #c.escorts&gt;=p.maxEscorts or not availableShip(s,p,g,shipId,"escorts") or not funds(wallet,p.escortHirePrice) then return nil,"escort_unavailable" end
+    local n=clone(s);table.insert(n.carriers[i+1].escorts,{shipId=shipId,level=0})
+    return outcome(n,p,"escort_hired",receipt(s,"escort-pilot",i,#c.escorts+1),p.escortHirePrice,0)
+end
+function Rules.assignEscort(s,p,g,i,j,shipId)
+    if not active(s,p,g) or not positive(i,#p.slots) then return nil,"locked" end
+    local c=s.carriers[i+1];local e=c.escorts and c.escorts[j]
+    if c.kind~="owned" or c.manifest or not ownsRole(g,c.shipId,"freighters") or not positive(j,#c.escorts) or e.shipId~=nil or not availableShip(s,p,g,shipId,"escorts") then return nil,"escort_unavailable" end
+    local n=clone(s);n.carriers[i+1].escorts[j].shipId=shipId;return outcome(n,p,"escort_assigned",nil,0,0)
+end
+function Rules.unassignEscort(s,p,g,i,j)
+    if not active(s,p,g) or not positive(i,#p.slots) then return nil,"locked" end
+    local c=s.carriers[i+1];if c.kind~="owned" or c.manifest or not positive(j,#c.escorts) or not c.escorts[j].shipId then return nil,"busy" end
+    local n=clone(s);n.carriers[i+1].escorts[j].shipId=nil;return outcome(n,p,"escort_unassigned",nil,0,0)
+end
+function Rules.upgradeEscort(s,p,g,wallet,i,j,target)
+    if not active(s,p,g) or not positive(i,#p.slots) then return nil,"locked" end
+    local c=s.carriers[i+1];local price=positive(target,#p.escortPrices) and p.escortPrices[target] or nil
+    if c.kind~="owned" or c.manifest or not ownsRole(g,c.shipId,"freighters") or not positive(j,#c.escorts) or not ownsRole(g,c.escorts[j].shipId,"escorts") or target~=c.escorts[j].level+1 or not price or not funds(wallet,price) then return nil,"locked_or_funds" end
+    local n=clone(s);n.carriers[i+1].escorts[j].level=target;return outcome(n,p,"escort_upgraded",receipt(s,"escort-upgrade",i.."-"..j,target),price,0)
+end
+local function allowedCarrier(s,p,g,i,identity)
+    if not active(s,p,g) or not uint(i,#p.slots) then return nil end
+    local c=s.carriers[i+1]
+    if c.kind=="empty" or c.kind=="pilot" or slotId(s,i,c)~=identity then return nil end
+    if i~=0 then local r=p.slots[i];if not gate(g,s.owner,c.kind=="owned" and r.pilotLevel or r.rentLevel,r.commissioned) then return nil end end
+    if c.kind=="owned" then
+        if not ownsRole(g,c.shipId,"freighters") then return nil end
+        for _,e in ipairs(c.escorts) do if e.shipId and not ownsRole(g,e.shipId,"escorts") then return nil end end
+    elseif c.kind=="manual" and (not positive(g.selfShip,64) or type(g.owned)~="table" or g.owned[tostring(g.selfShip)]~=true or Rules.shipLocked(s,p,g.selfShip)) then return nil
+    end
+    return c
+end
+-- Identity is manual, owned-N, or exact rent-N. FIFO shared stock is removed
+-- atomically with manifest reservation; a rental already paid its one-trip fee.
+function Rules.reserve(s,p,g,wallet,i,identity)
+    local c=allowedCarrier(s,p,g,i,identity)
+    if not c or c.manifest or c.kind=="owned" and not c.autoEnabled or c.issued&gt;=MAX or #s.stock==0 then return nil,"unavailable" end
+    local fee=c.kind=="owned" and p.autoFee or 0;if not funds(wallet,fee) then return nil,"funds" end
+    local n=clone(s);local next=n.carriers[i+1];next.issued+=1;local batch=table.remove(n.stock,1)
+    local id=manifestId(n,i,next,batch,next.issued)
+    next.manifest={id=id,batch=batch,seq=next.issued,route=p.routeId,phase="reserved",checkpoint=0,fee=fee,paused=false}
+    return outcome(n,p,"reserved",id..":reserve",fee,0)
+end
+-- Only an explicit pre-departure cancellation. No automatic re-rent/refund
+-- after departure; the product itself keeps its original batch identity.
+function Rules.cancel(s,p,g,i,identity,delivery)
+    local c=allowedCarrier(s,p,g,i,identity)
+    if not c then return nil,"unavailable" end
+    local m=c.manifest
+    if m and (m.id~=delivery or m.phase~="reserved") or not m and (c.kind~="rental" or delivery~=nil) then return nil,"departed_or_missing" end
+    local n=clone(s);local next=n.carriers[i+1];local refund=0;local key
+    if m then table.insert(n.stock,m.batch);next.manifest=nil;next.retired=next.issued;refund=m.fee;key=m.id..":cancel" end
+    if c.kind=="rental" then refund+=c.rentalFee;key=receipt(s,"cancel-rental",c.rentalId);next.kind="empty";next.rentalId=nil;next.rentalFee=nil end
+    return outcome(n,p,"cancelled",key,0,refund)
+end
+local function mission(s,p,g,i,identity,id)
+    local c=allowedCarrier(s,p,g,i,identity)
+    if not c or not c.manifest or c.manifest.id~=id then return nil end
+    return c.manifest,c
+end
+local function proofAt(proof,s,m,stage,index)
+    return type(proof)=="table" and proof.owner==s.owner and proof.delivery==m.id and proof.route==m.route and proof.stage==stage
+        and proof.checkpoint==index and proof.observed==true and proof.online==true
+end
+function Rules.depart(s,p,g,i,identity,id,proof)
+    local m=mission(s,p,g,i,identity,id)
+    if not m or m.phase~="reserved" or not proofAt(proof,s,m,"departure",0) then return nil,"not_departed" end
+    local n=clone(s);n.carriers[i+1].manifest.phase="outbound";return outcome(n,p,"departed",id..":depart",0,0)
+end
+function Rules.checkpoint(s,p,g,i,identity,id,index,proof)
+    local m=mission(s,p,g,i,identity,id)
+    if not m or m.paused or (m.phase~="outbound" and m.phase~="returning") or index~=m.checkpoint+1 or not proofAt(proof,s,m,m.phase,index) then return nil,"wrong_checkpoint" end
+    local n=clone(s);local c=n.carriers[i+1];local next=c.manifest;next.checkpoint=index
+    if m.phase=="outbound" and index==p.outbound then next.phase="arrived"
+    elseif m.phase=="returning" and index==p.returning then c.manifest=nil end
+    return outcome(n,p,"checkpoint",id..":"..m.phase..":"..index,0,0)
+end
+-- A destination sale, NOT production/dispatch/arrival, returns a credit
+-- outcome. Storage commits outcome.credit + state together exactly once.
+function Rules.sell(s,p,g,i,identity,id,proof)
+    local m,c=mission(s,p,g,i,identity,id)
+    if not m or m.phase~="arrived" or m.paused or not proofAt(proof,s,m,"sale",p.outbound) then return nil,"not_sale" end
+    local n=clone(s);local next=n.carriers[i+1];next.retired=next.issued
+    if c.kind=="owned" then next.manifest.phase="returning";next.manifest.checkpoint=0
+    else next.manifest=nil;if c.kind=="rental" then next.kind="empty";next.rentalId=nil;next.rentalFee=nil end end
+    return outcome(n,p,"sold",id..":sale",0,p.salePrice)
+end
+-- Abstract disabled/repair events; no invented repair price or combat effect.
+-- The same durable manifest is resumed after verified external repair.
+function Rules.suspend(s,p,g,i,identity,id,proof)
+    local m=mission(s,p,g,i,identity,id)
+    if not m or m.paused or (m.phase~="outbound" and m.phase~="returning") or not proofAt(proof,s,m,"disabled",m.checkpoint) then return nil,"not_disabled" end
+    local n=clone(s);n.carriers[i+1].manifest.paused=true;return outcome(n,p,"paused",nil,0,0)
+end
+function Rules.resume(s,p,g,i,identity,id,proof)
+    local m=mission(s,p,g,i,identity,id)
+    if not m or not m.paused or not proofAt(proof,s,m,"repaired",m.checkpoint) or proof.repairConfirmed~=true then return nil,"not_repaired" end
+    local n=clone(s);n.carriers[i+1].manifest.paused=false;return outcome(n,p,"resumed",nil,0,0)
+end
+return table.freeze(Rules)
 </ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBXPerigeeNebulaField"><Properties><string name="Name">NebulaField</string><ProtectedString name="Source">-- Visual geography only. Coordinates are final local-system metres, never
 -- scaled again. No dependency on Atlas or on server/mission/combat state.
 local V,C=Vector3.new,Color3.fromRGB
@@ -39789,6 +40215,7 @@ local function join(player)
     s.raidPort=function(receipt) return Storage.raidSale(player,p,receipt,s.mode) end
     s.raidTxn=function(op,receipt) return Storage.raidTransition(player,p,op,receipt,s.mode) end
     s.stationCommission=function(ticket) return Storage.stationCommission(player,p,ticket) end
+    s.tycoonPort=function(ticket) return Storage.tycoon(player,p,ticket) end
     clients[player]={pilot=s,budget=30}
     print("[Perigee] Pilot ready",storage)
 end
@@ -39800,6 +40227,7 @@ local function leave(player)
     -- A late removal must not delete a replacement pilot for the same ID.
     local w=c.pilot.world
     if c.pilot.productionEpoch then c.pilot.productionEpoch+=1;c.pilot.stationProductionTicket=nil end
+    c.pilot.tycoonFlight=nil;c.pilot.tycoonQueued=nil;c.pilot.tycoonWork=nil
     if w.players[player.UserId]==c.pilot then
         if w.raid then w:raidDisconnect(c.pilot) end
         w.players[player.UserId]=nil
@@ -40035,7 +40463,7 @@ end
 function Profile.read(data)
     local p=Profile.new()
     if data==nil then return p end
-    assert(type(data)=="table" and (data.version==1 or data.version==2 or data.version==3 or data.version==4),"Unknown profile")
+    assert(type(data)=="table" and (data.version==1 or data.version==2 or data.version==3 or data.version==4 or data.version==6),"Unknown profile")
     p.rev=uint(data.rev,1e12)
     for id,spec in pairs(A.special) do
         local k=tostring(id)
@@ -40106,7 +40534,7 @@ function Profile.read(data)
         p.seen.lab,p.seen.jade,p.seen.echo,p.beacons=true,true,true,#A.beacons
         if data.system~=stationSystem and data.system~=raidSystem and A.systems[data.system] then p.system=data.system end
     end
-    if data.version==3 or data.version==4 and data.raidLedger~=nil then
+    if data.version==3 or (data.version==4 or data.version==6) and data.raidLedger~=nil then
         assert(repeatRules().valid(data.raidLedger),"Invalid repeat raid ledger")
         local first=data.raidLedger.firstReceipt
         assert(not Profile.raidReceipt(first) or type(data.completed)=="table" and data.completed[first]==true,"Missing legacy paid receipt")
@@ -40214,13 +40642,19 @@ function Profile.read(data)
         p.ending=data.ending
         p.completed.return_log=true
     end
-    if data.version==4 then
+    if data.version==4 or data.version==6 and data.stationPilot~=nil then
         assert(type(data.stationPilot)=="table" and type(data.stationPilot.owner)=="string","Invalid commissioning record")
         p.stationPilot=data.stationPilot
         local Pilot=require(game.ReplicatedStorage.Perigee.StationPilotRules)
         assert(Pilot.snapshot(p,p.stationPilot.owner),"Invalid commissioning prefix")
-        p.version=4
+        p.version=data.version
     else assert(data.stationPilot==nil,"Unmigrated commissioning record") end
+    if data.version==6 then
+        assert(type(data.tycoon)=="table" and type(data.tycoon.owner)=="string","Invalid tycoon state")
+        p.version=6;p.tycoon=data.tycoon;p.tycoonFactoryEnabled=data.tycoonFactoryEnabled;p.tycoonManualHull=data.tycoonManualHull
+        local Manual=require(script.Parent.TycoonManual)
+        assert(Manual.profileValid(p,tonumber(data.tycoon.owner)),"Invalid bound tycoon state")
+    else assert(data.tycoon==nil and data.tycoonFactoryEnabled==nil and data.tycoonManualHull==nil,"Unmigrated tycoon state") end
     return p
 end
 
@@ -40366,6 +40800,7 @@ function Profile.settlementProject(p,index,mode,pos)
     return row.title.."  /  подтверждено"
 end
 function Profile.port(p,action,index,now)
+    if action=="ship" and p.tycoonManualHull~=nil then return "Сначала завершите доставку груза" end
     if action=="settlementBuy" or action=="settlementStage" then
         if not Profile.settlementAccess(p) then return end
         local Rules=stationRules()
@@ -40563,7 +40998,7 @@ function Storage.load(player)
     local record=update(key,function(old)
         if old and old.owner~=owner and (old.expires or 0)&gt;os.time() then return nil end
         local p=Profile.read(old and old.data)
-        if p.stationPilot and p.stationPilot.owner~=tostring(player.UserId) then return nil end
+        if p.stationPilot and p.stationPilot.owner~=tostring(player.UserId) or p.tycoon and p.tycoon.owner~=tostring(player.UserId) then return nil end
         if A.raid and A.raid.repeatable and (not old or old.owner~=owner) then Profile.raidAcquireLease(p,os.time()) end
         return {owner=owner,expires=os.time()+180,data=p}
     end)
@@ -40588,6 +41023,7 @@ local function write(lease,tx)
         if old.receipt==receipt then proposed=true return old end
         if old.owner~=lease.owner or old.data.rev~=expected then return nil end
         if tx.productionTicket and not require(script.Parent.StationProduction).recheck(tx.productionTicket) then cancelled=true;return nil end
+        if tx.tycoonTicket and not require(script.Parent.TycoonManual).recheck(tx.tycoonTicket) then cancelled=true;return nil end
         local before=old.data.postal or {step=0}
         local after=nextProfile.postal
         if before.mode and before.mode~=after.mode or before.branch and before.branch~=after.branch then return nil end
@@ -40621,6 +41057,11 @@ local function write(lease,tx)
         if old.data.stationPilot or nextProfile.stationPilot or tx.productionTicket then
             if not require(script.Parent.StationProduction).permits(old.data,nextProfile,lease.id,claim) then return nil end
         end
+        local tycoonClaim=type(claim)=="string" and string.sub(claim,1,7)=="tycoon:"
+        if tycoonClaim and not tx.tycoonTicket then return nil end
+        if old.data.tycoon or nextProfile.tycoon or tx.tycoonTicket then
+            if not require(script.Parent.TycoonManual).permits(old.data,nextProfile,lease.id,claim,tx.tycoonBefore,tx.tycoonTicket) then return nil end
+        end
         -- A purchased district is immutable; only the same profile key may own its personal plot.
         if Profile.settlementDistrict(old.data.settlementDistrict) and old.data.settlementDistrict~=nextProfile.settlementDistrict then return nil end
         if claim and string.sub(claim,1,5)=="raid:" and
@@ -40638,8 +41079,8 @@ local function write(lease,tx)
     return record,transportFailed or proposed,cancelled and not transportFailed
 end
 
-local function commit(lease,p,release,claim,productionTicket)
-    local tx={expected=p.rev,profile=Profile.read(p),receipt=Http:GenerateGUID(false),release=release,claim=claim,productionTicket=productionTicket}
+local function commit(lease,p,release,claim,productionTicket,tycoonTicket,tycoonBefore)
+    local tx={expected=p.rev,profile=Profile.read(p),receipt=Http:GenerateGUID(false),release=release,claim=claim,productionTicket=productionTicket,tycoonTicket=tycoonTicket,tycoonBefore=tycoonBefore}
     tx.profile.rev=tx.expected+1
     local record,ambiguous,cancelled=write(lease,tx)
     if record and record.receipt==tx.receipt then
@@ -40712,7 +41153,7 @@ local function reconcileClaim(lease,p)
     local tx=pending.tx
     if p.rev~=tx.expected then return false end
     local record,_,cancelled=write(lease,tx)
-    if cancelled and tx.productionTicket then lease.pendingClaim=nil;return true end
+    if cancelled and (tx.productionTicket or tx.tycoonTicket) then lease.pendingClaim=nil;return true end
     if not record or record.receipt~=tx.receipt or record.owner~=lease.owner or record.data.rev~=tx.profile.rev then return false end
     local ok,merged=mergeClaim(pending.before,tx.profile,Profile.read(p),"")
     if not ok then return false end
@@ -40796,6 +41237,42 @@ function Storage.stationCommission(player,p,ticket)
     end
     lease.busy=false
     return status
+end
+
+-- Manual-only tycoon: one profile key, exact opaque ticket, no client receipt.
+function Storage.tycoon(player,p,ticket)
+    local cfg=A.settlement
+    if not cfg or not cfg.tycoon or type(ticket)~="table" or ticket.id~=player.UserId or ticket.profile~=p then return "rejected" end
+    local Manual=require(script.Parent.TycoonManual)
+    if not store then
+        local before,candidate=Profile.read(p),Profile.read(p)
+        local claim=Manual.stage(ticket,candidate,before);if not claim then return "rejected" end
+        candidate.rev=before.rev+1
+        if not Manual.permits(before,candidate,player.UserId,claim,before,ticket) then return "rejected" end
+        table.clear(p);for k,v in pairs(candidate) do p[k]=v end;return "committed"
+    end
+    local lease=leases[player]
+    if not lease or lease.id~=player.UserId or lease.busy or lease.pendingClaim then return "retry" end
+    lease.busy=true
+    if lease.pendingSave then
+        local ok,saved=pcall(reconcileSave,lease,p)
+        if not ok or not saved then lease.busy=false;return "retry" end
+    end
+    local ok,before,candidate=pcall(function()return Profile.read(p),Profile.read(p)end)
+    local staged,claim=pcall(function()return ok and Manual.stage(ticket,candidate,before)end)
+    if not staged or not claim then lease.busy=false;return "rejected" end
+    local success,saved,tx,record,ambiguous,cancelled=pcall(commit,lease,candidate,false,claim,nil,ticket,before)
+    local status="pending"
+    if success and saved then
+        local mergeRun,mergedOK,merged=pcall(function()return mergeClaim(before,candidate,Profile.read(p),"")end)
+        if mergeRun and mergedOK then table.clear(p);for k,v in pairs(merged) do p[k]=v end;status="committed"
+        elseif tx then lease.pendingClaim={tx=tx,before=before} end
+    elseif success and tx then
+        if cancelled then status="rejected"
+        elseif ambiguous and (not record or record.owner==lease.owner and record.data.rev==tx.expected) then lease.pendingClaim={tx=tx,before=before}
+        elseif not ambiguous then status="rejected" end
+    end
+    lease.busy=false;return status
 end
 
 -- Repeat raid operations share the existing immutable profile claim/lease path.
@@ -41034,7 +41511,7 @@ function World.new(id,network)
     local system=A.systems[id or A.active]
     local w=setmetatable({time=0,system=system,network=network,enemies={},players={},missiles={},effects={}},World)
     w.zones,w.haulers=Obstacles.forSystem(system),{}
-    if system.peaceful then Collisions.traffic(w) end
+    Collisions.traffic(w)
     -- Dense stable IDs simplify contacts, rewards and saved bounty timers.
     -- Only slots belonging to this system may ever become active.
     for i,spec in ipairs(A.enemies) do
@@ -41057,9 +41534,92 @@ local function bumpProduction(s)
     s.productionEpoch=(s.productionEpoch or 0)+1
     s.stationProductionTicket=nil
 end
+local function tycoonEnabled() return A.settlement and A.settlement.enabled and A.settlement.tycoon==true end
+local function tycoonManual() return require(script.Parent.TycoonManual) end
+local tycoonNotes={enable="Фабрика включена",pause="Фабрика остановлена",produce="Партия произведена",load="Партия погружена",unload="Партия возвращена",depart="Доставка началась",arrive="Груз доставлен  /  продайте в порту",sell="Груз продан"}
+local function runTycoon(w,s,op)
+    if not tycoonEnabled() or s.world~=w or w.players[s.id]~=s or s.saving or s.tycoonUncertain or s.claimPending and s.claimPending() then return false end
+    local Manual=tycoonManual();local ticket=Manual.prepare(w,s,s.id,op)
+    if not ticket then w:note(s,"Проверьте этап и доступ к терминалу");return false end
+    local before=Profile.read(s.p)
+    s.saving=true;s.tycoonOperation=op
+    local ok,status=pcall(function()
+        if s.tycoonPort then return s.tycoonPort(ticket) end
+        if s.storage=="session" then
+            local candidate=Profile.read(s.p);local claim=Manual.stage(ticket,candidate,before)
+            if not claim then return "rejected" end
+            candidate.rev=before.rev+1;if not Manual.permits(before,candidate,s.id,claim,before,ticket) then return "rejected" end
+            table.clear(s.p);for k,v in pairs(candidate) do s.p[k]=v end;return "committed"
+        end
+        return "rejected"
+    end)
+    s.saving=nil;s.tycoonOperation=nil
+    if ok and status=="committed" then
+        if op=="produce" then s.tycoonWork=0 end
+        if op=="arrive" or op=="sell" then Manual.invalidate(s) end
+        if w.players[s.id]==s then w:note(s,tycoonNotes[op].."  /  подтверждено") end
+    elseif not ok or status=="pending" then
+        s.tycoonUncertain={op=op,before=before,ticket=ticket,hasClaim=s.claimPending and s.claimPending()==true or false}
+        if w.players[s.id]==s then w:note(s,"Операция ожидает подтверждения") end
+    elseif ok and status=="retry" then
+        -- Definitive busy lease: same trusted action may retry; never retry an
+        -- ambiguous write, which is held by Storage.claimPending instead.
+        if op=="depart" or op=="arrive" or op=="produce" then s.tycoonQueued={world=w,op=op,retryAt=w.time+2} end
+        if w.players[s.id]==s then w:note(s,"Ожидаем свободную запись") end
+    else
+        if op=="produce" then s.tycoonRetryAt=w.time+2 end
+        if w.players[s.id]==s then w:note(s,"Операция не подтверждена") end
+    end
+    return true
+end
+local function pumpTycoon(w,s)
+    local q=s.tycoonQueued
+    if not q or q.scheduled then return end
+    if q.world~=w or w.players[s.id]~=s then s.tycoonQueued=nil;return end
+    if s.saving or s.tycoonUncertain or s.claimPending and s.claimPending() or w.time&lt;(q.retryAt or 0) then return end
+    q.scheduled=true
+    task.defer(function()
+        if s.tycoonQueued~=q then return end
+        q.scheduled=nil
+        if s.world~=w or w.players[s.id]~=s then s.tycoonQueued=nil;return end
+        if s.saving or s.tycoonUncertain or s.claimPending and s.claimPending() then return end
+        s.tycoonQueued=nil;runTycoon(w,s,q.op)
+    end)
+end
+local function queueTycoon(w,s,op)
+    if not tycoonEnabled() or s.tycoonQueued or s.tycoonUncertain then return end
+    s.tycoonQueued={world=w,op=op};pumpTycoon(w,s)
+end
+local function tycoonDeparturePending(s)
+    return s.tycoonOperation=="depart" or s.tycoonQueued and s.tycoonQueued.op=="depart" or s.tycoonUncertain and s.tycoonUncertain.op=="depart"
+end
+local function tickTycoon(w,s,dt)
+    if not tycoonEnabled() then return end
+    local Manual=tycoonManual()
+    if s.tycoonUncertain then
+        local u=s.tycoonUncertain
+        if Manual.matches(u.before,u.ticket,s.p) then
+            s.tycoonUncertain=nil
+            if u.op=="produce" then s.tycoonWork=0 end
+            if u.op=="arrive" or u.op=="sell" then Manual.invalidate(s) end
+        elseif u.hasClaim and s.claimPending and not s.claimPending() then s.tycoonUncertain=nil end
+    end
+    if tycoonDeparturePending(s) then s.vel=Vector3.zero;s.input={} end
+    if s.mode=="down" then Manual.invalidate(s) end
+    pumpTycoon(w,s)
+    if s.saving or s.tycoonQueued or s.tycoonUncertain or s.claimPending and s.claimPending() then return end
+    if Manual.canWork(w,s,s.id) and w.time&gt;=(s.tycoonRetryAt or 0) then
+        s.tycoonWork=math.min(Manual.workNeeded(),(s.tycoonWork or 0)+math.clamp(dt,0,.2))
+        if s.tycoonWork&gt;=Manual.workNeeded() then queueTycoon(w,s,"produce") end
+    end
+end
 local function launchPilot(s)
+    local fromDock=s.mode=="dock" and s.world.system.id=="outlands" and s.world.system.byId.port and (s.pos-s.world.system.byId.port.pos).Magnitude&lt;=s.world.system.byId.port.radius
     if commissioningEnabled() then bumpProduction(s) end
     Flight.launch(s)
+    if tycoonEnabled() and tycoonManual().launched(s.world,s,fromDock) then
+        s.vel=Vector3.zero;s.input={};queueTycoon(s.world,s,"depart")
+    end
 end
 function World:add(id,name,p,storage)
     local s={id=id,name=name,p=p,world=self,storage=storage,nextScan=0,nextJump=0,sample=1,seq=0,productionEpoch=0}
@@ -41078,6 +41638,7 @@ function World:effect(kind,a,b)
 end
 
 function World:dock(s)
+    local delivered=tycoonEnabled() and tycoonManual().docked(self,s)
     if commissioningEnabled() then bumpProduction(s) end
     if Raid and Raid.isWorld(self) and s.mode=="down" then Raid.down(self,s) end
     s.speedRelay=nil
@@ -41085,6 +41646,7 @@ function World:dock(s)
     s.stationArenaOptIn,s.stationScan=nil,nil
     if s.mode=="down" then s.rare=nil end
     Flight.reset(s)
+    if delivered then queueTycoon(self,s,"arrive") end
     local q=A.repairQuote(s.stats,s.hp,s.armor,s.p.credits)
     self:note(s,q.total&gt;0 and ("В доке  /  ремонт на базе "..q.total.." кр.") or "В доке  /  корабль готов")
     if s.rare and s.rare.stage=="return" and not s.saving then
@@ -41109,6 +41671,7 @@ local function axis(n)
 end
 
 function World:input(s,u)
+    if tycoonEnabled() and tycoonDeparturePending(s) then s.input={};return end
     if typeof(u)~="table" or (s.mode~="space" and s.mode~="surface") then return end
     s.input={time=self.time,thrust=axis(u[1]),yaw=axis(u[2]),pitch=axis(u[3]),
         brake=u[5]==true,boost=u[6]==true,fire=u[7]==true}
@@ -41149,6 +41712,7 @@ local function jump(w,s,gate)
     s.vel,s.dir=Vector3.zero,-arrival.pos.Unit
     s.pos=arrival.pos+s.dir*arrival.stop
     s.nav,s.bank,s.input=nil,0,{}
+    if tycoonEnabled() then tycoonManual().crossed(w,s,gate) end
     s.yawRate,s.pitchRate=0,0
     dest:note(s,A.galaxies[dest.system.galaxy].name.."  •  "..dest.system.name.."  /  H в порт  •  J экспедиция")
 end
@@ -41516,7 +42080,7 @@ local function civilContact(w,s)
     local contact,nearest=nil,math.huge
     for _,b in ipairs(w.haulers) do
         local distance=(s.pos-b.pos).Magnitude
-        if b.cargo and distance&gt;=rule.minimum and distance&lt;=rule.maximum and distance&lt;nearest then
+        if b.cargo and not b.service and distance&gt;=rule.minimum and distance&lt;=rule.maximum and distance&lt;nearest then
             contact,nearest=b,distance
         end
     end
@@ -41740,6 +42304,8 @@ local function scrubRaidAttack(s)
 end
 function World:command(s,cmd,arg)
     if type(cmd)~="string" or s.mode=="down" then return end
+    if tycoonEnabled() and (s.tycoonQueued or s.tycoonUncertain) then return end
+    if cmd=="ship" and s.p.tycoonManualHull~=nil then self:note(s,"Сначала завершите доставку груза");return end
     if self:raidPending(s) and cmd~="home" then return end
     if s.saving and not self:raidPending(s) then return end
     if s.mode~="space" then s.pvpTarget=nil end
@@ -41748,6 +42314,13 @@ function World:command(s,cmd,arg)
     local limit=cmd=="repair" and 10000 or cmd=="sellGoods" and A.saleArgumentMax or (cmd=="buy" or cmd=="fill") and A.marketArgumentMax or 128
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg&lt;1 or arg&gt;limit then arg=0 end
     if cmd=="find" or cmd=="rare" or cmd=="archive" or cmd=="settlementProject" or cmd=="raidSale" then return end -- internal claims, never accept a remote receipt
+    if cmd=="tycoonFactory" or cmd=="tycoonLoad" or cmd=="tycoonUnload" or cmd=="tycoonSell" then
+        if tycoonEnabled() then
+            local op=cmd=="tycoonFactory" and (arg==1 and "enable" or arg==2 and "pause") or cmd=="tycoonLoad" and arg==1 and "load" or cmd=="tycoonUnload" and arg==1 and "unload" or cmd=="tycoonSell" and arg==1 and "sell"
+            if op then runTycoon(self,s,op) end
+        end
+        return
+    end
     if cmd=="stationCommission" then
         stationCommission(self,s,arg);return
     end
@@ -42078,6 +42651,7 @@ end
 function World:step(dt)
     self.time+=dt
     for _,s in pairs(self.players) do
+        tickTycoon(self,s,dt)
         if s.stationProductionUncertain then
             local state=productionRules().snapshot(s.p,tostring(s.id))
             if state and state.revision&gt;s.stationProductionUncertain.revision or s.stationProductionUncertain.hasClaim and s.claimPending and not s.claimPending() then
@@ -42200,7 +42774,7 @@ function World:step(dt)
     local counts,cap,extraId=encounterDemand(self)
     for i,e in ipairs(self.enemies) do if not e.spec.raid then patrolSlot(self,i,e,dt,counts,cap,extraId) end end
     if Raid and Raid.isWorld(self) then Raid.step(self,dt); Combat.raidDefense(self) end
-    if self.system.peaceful then Collisions.traffic(self) end
+    Collisions.traffic(self)
     Collisions.ships(self)
     for _,s in pairs(self.players) do
         if s.mode=="down" then
@@ -42232,7 +42806,7 @@ end
 function World:contacts()
     local list={}
     for _,b in ipairs(self.haulers) do
-        table.insert(list,{id=b.id,name=b.name,pos=b.pos,dir=b.dir,ship=4,courier=true,mode="space"})
+        table.insert(list,{id=b.id,name=b.name,pos=b.pos,dir=b.dir,ship=4,courier=true,service=b.service,mode="space"})
     end
     for i,e in ipairs(self.enemies) do
         if e.hp&gt;0 then
@@ -42328,6 +42902,7 @@ function World:snapshot(s)
         local Rules=require(game.ReplicatedStorage.Perigee.SettlementRules)
         snap.station=Rules.snapshot(s.p)
         snap.station.district=s.p.settlementDistrict
+        if tycoonEnabled() then snap.station.tycoon=tycoonManual().snapshot(self,s) end
         if cfg.production then
             local state=productionRules().snapshot(s.p,tostring(s.id))
             if state then
@@ -42469,7 +43044,7 @@ local function pair(w,a,b)
     impact(w,b,"ship",closing)
 end
 
-function Collisions.traffic(w)
+local function gateTraffic(w)
     local route=w.system.byId.gate.pos
     local side=route.Unit:Cross(Vector3.yAxis)
     -- Keep both trade lanes on the far side of the port's -Z launch corridor.
@@ -42489,6 +43064,27 @@ function Collisions.traffic(w)
         local b=w.haulers[i] or {id="cargo"..i,cargo=true,mode="space",name="Артель 0"..i}
         b.previous,b.pos,b.dir,b.vel=b.pos or pos,pos,tangent.Unit,tangent*rate
         w.haulers[i]=b
+    end
+end
+
+-- Distinct local service shuttles, in protected orbital lanes separated
+-- from the old charted freight ellipse. No cargo, radio receipt or rewards.
+function Collisions.traffic(w)
+    if w.system.peaceful then gateTraffic(w) end
+    local id=w.system.id
+    if id~="nacre" and id~="thalas" and id~="rune" then return end
+    local offset=w.system.peaceful and 2 or 0
+    local height=id=="nacre" and 470 or 800
+    local radius,rate=480,25/480
+    for i=1,2 do
+        local a=w.time*rate+(i-1)*math.pi
+        local y=i==1 and height or -height
+        local pos=Vector3.new(radius*math.cos(a),y,radius*math.sin(a))
+        local tangent=Vector3.new(-math.sin(a),0,math.cos(a))
+        local index=offset+i
+        local b=w.haulers[index] or {id="service"..i,cargo=true,service=true,mode="space",name="Техслужба 0"..i}
+        b.previous,b.pos,b.dir,b.vel=b.pos or pos,pos,tangent,tangent*25
+        w.haulers[index]=b
     end
 end
 
@@ -43338,6 +43934,185 @@ function Production.permits(old,nextProfile,id,claim)
     return before.nextStep~=nil and claim==before.nextStep.receipt and after.revision==before.revision+1
 end
 return table.freeze(Production)
+</ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBXPerigeeTycoonManual"><Properties><string name="Name">TycoonManual</string><ProtectedString name="Source">-- Manual-only station tycoon bridge, feature gated off until full integration.
+-- No hired/rented/escort endpoints or real money. All route proofs below are
+-- issued by actual World events, never by client payload or elapsed time alone.
+local shared=game.ReplicatedStorage.Perigee
+local A=require(shared.Atlas)
+local Rules=require(shared.TycoonDeliveryRules)
+local Settlement=require(shared.SettlementRules)
+local Pilot=require(shared.StationPilotRules)
+local Manual={}
+local policy={id="tycoon-manual-preview-1",manufactureCost=25,autoFee=25,salePrice=150,escortCount=2,maxEscorts=2,escortHirePrice=200,defensePrices={100,200},escortPrices={80,160},routeId="outlands-nacre-port",outbound=2,returning=2,
+ factory={{stationLevel=1,commissioned=false,cap=2,batch=1,cycleSeconds=120,price=0}},
+ slots={{rentLevel=1,pilotLevel=2,commissioned=false,rentPrice=60,pilotPrice=600}}}
+local tickets=setmetatable({},{__mode="k"})
+local flights=setmetatable({},{__mode="k"})
+local function same(a,b)
+    if a==b then return true end
+    if type(a)~="table" or type(b)~="table" then return false end
+    for k,v in pairs(a) do if not same(v,b[k]) then return false end end
+    for k in pairs(b) do if a[k]==nil then return false end end
+    return true
+end
+local function actorId(id) return type(id)=="number" and id~=0 and id%1==0 and math.abs(id)&lt;=9007199254740991 end
+function Manual.enabled() return A.settlement and A.settlement.enabled==true and A.settlement.tycoon==true end
+local function eligible(p,id)
+    return actorId(id) and type(p)=="table" and Settlement.eligible(p) and (Settlement.level(p) or 0)&gt;=1
+        and A.settlement.districtById[p.settlementDistrict]~=nil
+end
+local function gate(p,id)
+    local commissioned=p.stationPilot and Pilot.snapshot(p,tostring(id))
+    return {owner=tostring(id),online=true,stationLevel=Settlement.level(p),commissioned=commissioned and commissioned.installed==true or false,
+        selfShip=p.ship,owned=p.owned,freighters={},escorts={}}
+end
+local function manifest(p) return p.tycoon and p.tycoon.carriers[1].manifest end
+-- Validate even when flag off. In this manual release no rental/owned/escort
+-- or upgrade state is accepted: hidden state cannot activate unimplemented code.
+function Manual.profileValid(p,id)
+    if not actorId(id) or type(p)~="table" then return false end
+    if p.tycoon==nil then return p.version~=6 and p.tycoonFactoryEnabled==nil and p.tycoonManualHull==nil end
+    if p.version~=6 or not eligible(p,id) or type(p.tycoonFactoryEnabled)~="boolean" or not Rules.valid(p.tycoon,policy)
+        or p.tycoon.owner~=tostring(id) or p.tycoon.factory~=1 or p.tycoon.rentalSeq~=0 or next(p.tycoon.defenseByShip) then return false end
+    for i=2,#p.tycoon.carriers do local c=p.tycoon.carriers[i];if c.kind~="empty" or c.issued~=0 or c.retired~=0 or c.manifest~=nil then return false end end
+    local m=manifest(p)
+    return m and p.tycoonManualHull==p.ship and type(p.owned)=="table" and p.owned[tostring(p.tycoonManualHull)]==true
+        or not m and p.tycoonManualHull==nil
+end
+local function live(w,s,id)
+    return Manual.enabled() and actorId(id) and type(w)=="table" and type(s)=="table" and type(s.p)=="table"
+        and w.players[id]==s and s.id==id and s.world==w and s.p.system==w.system.id and s.hp&gt;0
+        and eligible(s.p,id) and Manual.profileValid(s.p,id)
+end
+local function dockAt(w,s,system)
+    local port=w.system.byId.port
+    return w.system.id==system and port and s.mode=="dock" and not s.nav and s.vel.Magnitude&lt;=A.surveySpeed
+        and (s.pos-port.pos).Magnitude&lt;=port.radius and A.protected(w.system,s.pos)
+end
+local function flightValid(s,m)
+    local f=s.tycoonFlight
+    return type(f)=="table" and flights[f]==true and f.actor==s and f.profile==s.p and f.id==m.id and f.hull==s.p.ship
+end
+-- Called ONLY immediately after the World has successfully launched from its
+-- actual Outlands port. Rejoin/respawn port appearance never calls this hook.
+function Manual.launched(w,s,fromDock)
+    local m=manifest(s.p)
+    s.tycoonFlight=nil
+    if not fromDock or not m or not live(w,s,s.id) or w.system.id~=A.settlement.system or s.mode~="space"
+        or (m.phase~="reserved" and m.phase~="outbound") then return false end
+    local f={actor=s,profile=s.p,id=m.id,hull=s.p.ship,origin=true,gate=false,arrived=false};flights[f]=true;s.tycoonFlight=f
+    return m.phase=="reserved"
+end
+-- Called after an actual successful gate transition. The World supplies the
+-- authoritative old World, exact old gate and destination, not a remote arg.
+function Manual.crossed(old,s,gate)
+    local m=manifest(s.p);local f=s.tycoonFlight
+    if not m or not flightValid(s,m) or not live(s.world,s,s.id) or m.phase~="outbound" or old.system.id~=A.settlement.system
+        or gate~=old.system.byId[A.settlement.returnGate] or s.world.system.id~="nacre" then s.tycoonFlight=nil;return end
+    f.gate=true
+end
+-- Called BEFORE Flight.reset only on real space proximity docking. Down or
+-- fabricated dock state never marks arrival. One live origin+gate+destination.
+function Manual.docked(w,s)
+    local m=manifest(s.p);local f=s.tycoonFlight;local port=w.system.byId.port
+    if not m or not flightValid(s,m) or not f.gate or not live(w,s,s.id) or m.phase~="outbound" or w.system.id~="nacre" or s.mode~="space"
+        or not port or (s.pos-port.pos).Magnitude&gt;port.radius or not A.protected(w.system,s.pos) then s.tycoonFlight=nil;return false end
+    f.arrived=true;return true
+end
+function Manual.invalidate(s) s.tycoonFlight=nil end
+function Manual.workNeeded() return policy.factory[1].cycleSeconds end
+function Manual.canWork(w,s,id)
+    return live(w,s,id) and dockAt(w,s,A.settlement.system) and s.p.tycoon~=nil and s.p.tycoonFactoryEnabled==true
+        and #s.p.tycoon.stock+(manifest(s.p) and manifest(s.p).phase=="reserved" and 1 or 0)&lt;policy.factory[1].cap
+        and s.p.credits&gt;=policy.manufactureCost
+end
+local function context(w,s,id,op)
+    if not live(w,s,id) then return false end
+    local p=s.p;local m=manifest(p)
+    if op=="enable" then return dockAt(w,s,A.settlement.system) and (not p.tycoon or not p.tycoonFactoryEnabled) end
+    if op=="pause" then return dockAt(w,s,A.settlement.system) and p.tycoon~=nil and p.tycoonFactoryEnabled==true end
+    if op=="produce" then return Manual.canWork(w,s,id) and (s.tycoonWork or 0)&gt;=Manual.workNeeded() end
+    if op=="load" then return dockAt(w,s,A.settlement.system) and p.tycoon~=nil and not m and #p.tycoon.stock&gt;0 end
+    if op=="unload" then return dockAt(w,s,A.settlement.system) and m and m.phase=="reserved" end
+    if op=="depart" then return m and m.phase=="reserved" and flightValid(s,m) and s.tycoonFlight.origin and w.system.id==A.settlement.system and s.mode=="space" end
+    if op=="arrive" then return m and m.phase=="outbound" and flightValid(s,m) and s.tycoonFlight.gate and s.tycoonFlight.arrived and dockAt(w,s,"nacre") end
+    if op=="sell" then return m and m.phase=="arrived" and dockAt(w,s,"nacre") end
+    return false
+end
+function Manual.ready(w,s,id,op) return context(w,s,id,op)==true end
+function Manual.prepare(w,s,id,op)
+    if not context(w,s,id,op) then return nil,"context" end
+    local t=table.freeze({world=w,pilot=s,profile=s.p,id=id,op=op,expected=s.p.rev,flight=s.tycoonFlight,hull=s.p.ship})
+    tickets[t]=true;return t
+end
+function Manual.recheck(t)
+    if type(t)~="table" or not tickets[t] then return false end
+    local s=t.pilot
+    return s.p==t.profile and s.p.rev==t.expected and s.p.ship==t.hull and (t.op~="depart" and t.op~="arrive" or s.tycoonFlight==t.flight)
+        and context(t.world,s,t.id,t.op)==true
+end
+local function proof(g,m,stage,index) return {owner=g.owner,delivery=m.id,route=m.route,stage=stage,checkpoint=index,observed=true,online=true} end
+local function plan(p,t)
+    local g=gate(p,t.id);local m=manifest(p);local n,result;local enabled=p.tycoonFactoryEnabled;local hull=p.tycoonManualHull
+    if t.op=="enable" then
+        if p.tycoon then n=p.tycoon;result={receipt="tycoon:"..g.owner..":enable:"..(p.rev+1),debit=0,credit=0}
+        else n=Rules.new(g,policy);result={receipt="tycoon:"..g.owner..":activate",debit=0,credit=0} end;enabled=true
+    elseif t.op=="pause" then n=p.tycoon;enabled=false;result={receipt="tycoon:"..g.owner..":pause:"..(p.rev+1),debit=0,credit=0}
+    elseif t.op=="produce" then local cycle=p.tycoon.cycle+1;n,result=Rules.produce(p.tycoon,policy,g,p.credits,cycle,{owner=g.owner,cycle=cycle,observed=true,online=true})
+    elseif t.op=="load" then n,result=Rules.reserve(p.tycoon,policy,g,p.credits,0,"manual");hull=p.ship
+    elseif t.op=="unload" then n,result=Rules.cancel(p.tycoon,policy,g,0,"manual",m.id);hull=nil
+    elseif t.op=="depart" then n,result=Rules.depart(p.tycoon,policy,g,0,"manual",m.id,proof(g,m,"departure",0))
+    elseif t.op=="arrive" then
+        -- Both canonical checkpoints proved by World; no time-only payout.
+        local staged=p.tycoon
+        for i=m.checkpoint+1,policy.outbound do staged,result=Rules.checkpoint(staged,policy,g,0,"manual",m.id,i,proof(g,m,"outbound",i));if not staged then return nil end end
+        n=staged
+    elseif t.op=="sell" then n,result=Rules.sell(p.tycoon,policy,g,0,"manual",m.id,proof(g,m,"sale",policy.outbound));hull=nil
+    end
+    if not n or not result or type(result.receipt)~="string" then return nil end
+    local money=p.credits-result.debit+result.credit
+    if money&lt;0 or money&gt;1e9 or money%1~=0 then return nil end
+    return {tycoon=n,enabled=enabled,hull=hull,credits=money,receipt=result.receipt}
+end
+function Manual.stage(t,candidate,before)
+    if not Manual.recheck(t) or type(candidate)~="table" or type(before)~="table" or candidate==before or before==t.profile or candidate==t.profile
+        or not same(candidate,before) or before.rev~=t.expected or not Manual.profileValid(before,t.id) or before.credits~=t.profile.credits
+        or before.ship~=t.profile.ship or before.system~=t.profile.system or not same(before.tycoon,t.profile.tycoon) or before.tycoonFactoryEnabled~=t.profile.tycoonFactoryEnabled or before.tycoonManualHull~=t.profile.tycoonManualHull then return nil end
+    local next=plan(before,t);if not next then return nil end
+    candidate.tycoon,candidate.tycoonFactoryEnabled,candidate.tycoonManualHull,candidate.credits,candidate.version=next.tycoon,next.enabled,next.hull,next.credits,6
+    return next.receipt
+end
+function Manual.permits(old,nextProfile,id,claim,before,ticket)
+    if not Manual.profileValid(old,id) or not Manual.profileValid(nextProfile,id) or nextProfile.version&lt;old.version then return false end
+    local internal=type(claim)=="string" and string.sub(claim,1,7)=="tycoon:"
+    if not internal then return same(old.tycoon,nextProfile.tycoon) and old.tycoonFactoryEnabled==nextProfile.tycoonFactoryEnabled and old.tycoonManualHull==nextProfile.tycoonManualHull end
+    if not tickets[ticket] or ticket.id~=id or not Manual.profileValid(before,id) or before.rev~=ticket.expected or old.rev~=before.rev or nextProfile.rev~=before.rev+1
+        or not same(old.tycoon,before.tycoon) or old.tycoonFactoryEnabled~=before.tycoonFactoryEnabled or old.tycoonManualHull~=before.tycoonManualHull then return false end
+    local expected=plan(before,ticket)
+    if not expected or expected.receipt~=claim or not same(expected.tycoon,nextProfile.tycoon) or expected.enabled~=nextProfile.tycoonFactoryEnabled
+        or expected.hull~=nextProfile.tycoonManualHull or expected.credits~=nextProfile.credits or nextProfile.version~=6 then return false end
+    local allowed={tycoon=true,tycoonFactoryEnabled=true,tycoonManualHull=true,credits=true,version=true,rev=true}
+    for k,v in pairs(before) do if not allowed[k] and not same(v,nextProfile[k]) then return false end end
+    for k in pairs(nextProfile) do if not allowed[k] and before[k]==nil then return false end end
+    return true
+end
+-- Local HUD reconciliation only; compare exact expected tycoon transition,
+-- not merely a newer profile revision or a possibly stale absent receipt.
+function Manual.matches(before,t,current)
+    if not tickets[t] or not Manual.profileValid(current,t.id) then return false end
+    local expected=plan(before,t)
+    return expected~=nil and same(expected.tycoon,current.tycoon) and expected.enabled==current.tycoonFactoryEnabled and expected.hull==current.tycoonManualHull
+end
+function Manual.snapshot(w,s)
+    if not Manual.enabled() or not eligible(s.p,s.id) then return nil end
+    local p=s.p;local m=manifest(p);local pending=s.saving==true or s.tycoonQueued~=nil or s.tycoonUncertain~=nil or s.claimPending and s.claimPending()==true or false
+    return {active=p.tycoon~=nil,enabled=p.tycoonFactoryEnabled==true,stock=p.tycoon and #p.tycoon.stock or 0,capacity=policy.factory[1].cap,
+        work=math.clamp((s.tycoonWork or 0)/Manual.workNeeded(),0,1),pending=pending,manualPhase=m and m.phase or "empty",manualHull=p.tycoonManualHull,
+        canEnable=not pending and Manual.ready(w,s,s.id,"enable"),canPause=not pending and Manual.ready(w,s,s.id,"pause"),
+        canLoad=not pending and Manual.ready(w,s,s.id,"load"),canUnload=not pending and Manual.ready(w,s,s.id,"unload"),canSell=not pending and Manual.ready(w,s,s.id,"sell"),
+        redoRoute=m~=nil and (m.phase=="outbound" and not flightValid(s,m) or m.phase=="reserved" and p.system~=A.settlement.system) or false,fabricationCost=policy.manufactureCost,salePrice=policy.salePrice,cycleSeconds=Manual.workNeeded()}
+end
+return table.freeze(Manual)
 </ProtectedString></Properties></Item></Item>
 	</Item>
 	<Item class="ServerStorage" referent="RBX6C8B458587F34A8D80937B09CA39D30F">

@@ -71,7 +71,7 @@ id_ed25519*
 # The only playable release. Keep Studio and test copies local.
 *.rbxl
 *.rbxlx
-!/Perigee-Grand-Frontier.rbxlx
+!/Perigee-Freight-Works.rbxlx
 *.rbxm
 *.rbxlx.*
 *.rbxl.*

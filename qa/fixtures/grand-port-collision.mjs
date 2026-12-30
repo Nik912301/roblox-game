@@ -3,17 +3,19 @@ import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {join,resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync,existsSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {strict as assert} from 'node:assert';
 const root=resolve(process.argv[2]||join(dirname(fileURLToPath(import.meta.url)),'../..')), geometry=resolve(process.argv[3]||join(root,'src/Shared/PortHubGeometry.lua')), obstacles=resolve(process.argv[4]||join(root,'src/Server/Obstacles.lua'));
 const read=p=>readFileSync(p,'utf8').replace(/\r\n/g,'\n');
 const require=createRequire(import.meta.url);
 const {LuauState}=await import(pathToFileURL(require.resolve('luau-web',{paths:[join(root,'qa'),join(root,'../../.local/qa')]})));
-let shim=read(join(root,'qa/fixtures/flight-shim.lua')).replace('--STATION--',()=>execFileSync('python',['-B',join(root,'qa/fixtures/station.py'),join(root,'Perigee-Grand-Frontier.rbxlx')],{encoding:'utf8',windowsHide:true}));
+const places=readdirSync(root,{withFileTypes:true}).filter(x=>x.isFile()&&x.name.toLowerCase().endsWith('.rbxlx'));
+assert.equal(places.length,1,'Expected one place in candidate root');
+let shim=read(join(root,'qa/fixtures/flight-shim.lua')).replace('--STATION--',()=>execFileSync('python',['-B',join(root,'qa/fixtures/station.py'),join(root,places[0].name)],{encoding:'utf8',windowsHide:true}));
 let modules='';
-for(const name of ['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','Atlas','Chapter','DebrisField','Profile','PortHubGeometry','Obstacles','Collisions','Flight','StationProduction','Raid','Combat','World']){
- const dir=['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','Atlas','Chapter','DebrisField','PortHubGeometry'].includes(name)?'Shared':'Server';
+for(const name of ['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules',...(existsSync(join(root,'src/Shared/TycoonDeliveryRules.lua'))?['TycoonDeliveryRules']:[]),'Atlas','Chapter','DebrisField','Profile','PortHubGeometry','Obstacles','Collisions','Flight','StationProduction',...(existsSync(join(root,'src/Server/TycoonManual.lua'))?['TycoonManual']:[]),'Raid','Combat','World']){
+ const dir=['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','TycoonDeliveryRules','Atlas','Chapter','DebrisField','PortHubGeometry'].includes(name)?'Shared':'Server';
  const value=read(name==='PortHubGeometry'?geometry:name==='Obstacles'?obstacles:join(root,'src/'+dir+'/'+name+'.lua'));
  if(name==='Obstacles'){
    modules+='modules.PortHubGeometry.enabled=false\nlocal off=(function()\n'+value+'\nend)()\nfor _,id in ipairs({"nacre","thalas","rune"}) do for _,z in ipairs(off.forSystem(modules.Atlas.systems[id]).space) do assert(not z.id or not string.find(z.id,"portExterior:",1,true)) end end\nmodules.PortHubGeometry.enabled=true\n';

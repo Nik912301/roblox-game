@@ -28,7 +28,7 @@ function Storage.load(player)
     local record=update(key,function(old)
         if old and old.owner~=owner and (old.expires or 0)>os.time() then return nil end
         local p=Profile.read(old and old.data)
-        if p.stationPilot and p.stationPilot.owner~=tostring(player.UserId) then return nil end
+        if p.stationPilot and p.stationPilot.owner~=tostring(player.UserId) or p.tycoon and p.tycoon.owner~=tostring(player.UserId) then return nil end
         if A.raid and A.raid.repeatable and (not old or old.owner~=owner) then Profile.raidAcquireLease(p,os.time()) end
         return {owner=owner,expires=os.time()+180,data=p}
     end)
@@ -53,6 +53,7 @@ local function write(lease,tx)
         if old.receipt==receipt then proposed=true return old end
         if old.owner~=lease.owner or old.data.rev~=expected then return nil end
         if tx.productionTicket and not require(script.Parent.StationProduction).recheck(tx.productionTicket) then cancelled=true;return nil end
+        if tx.tycoonTicket and not require(script.Parent.TycoonManual).recheck(tx.tycoonTicket) then cancelled=true;return nil end
         local before=old.data.postal or {step=0}
         local after=nextProfile.postal
         if before.mode and before.mode~=after.mode or before.branch and before.branch~=after.branch then return nil end
@@ -86,6 +87,11 @@ local function write(lease,tx)
         if old.data.stationPilot or nextProfile.stationPilot or tx.productionTicket then
             if not require(script.Parent.StationProduction).permits(old.data,nextProfile,lease.id,claim) then return nil end
         end
+        local tycoonClaim=type(claim)=="string" and string.sub(claim,1,7)=="tycoon:"
+        if tycoonClaim and not tx.tycoonTicket then return nil end
+        if old.data.tycoon or nextProfile.tycoon or tx.tycoonTicket then
+            if not require(script.Parent.TycoonManual).permits(old.data,nextProfile,lease.id,claim,tx.tycoonBefore,tx.tycoonTicket) then return nil end
+        end
         -- A purchased district is immutable; only the same profile key may own its personal plot.
         if Profile.settlementDistrict(old.data.settlementDistrict) and old.data.settlementDistrict~=nextProfile.settlementDistrict then return nil end
         if claim and string.sub(claim,1,5)=="raid:" and
@@ -103,8 +109,8 @@ local function write(lease,tx)
     return record,transportFailed or proposed,cancelled and not transportFailed
 end
 
-local function commit(lease,p,release,claim,productionTicket)
-    local tx={expected=p.rev,profile=Profile.read(p),receipt=Http:GenerateGUID(false),release=release,claim=claim,productionTicket=productionTicket}
+local function commit(lease,p,release,claim,productionTicket,tycoonTicket,tycoonBefore)
+    local tx={expected=p.rev,profile=Profile.read(p),receipt=Http:GenerateGUID(false),release=release,claim=claim,productionTicket=productionTicket,tycoonTicket=tycoonTicket,tycoonBefore=tycoonBefore}
     tx.profile.rev=tx.expected+1
     local record,ambiguous,cancelled=write(lease,tx)
     if record and record.receipt==tx.receipt then
@@ -177,7 +183,7 @@ local function reconcileClaim(lease,p)
     local tx=pending.tx
     if p.rev~=tx.expected then return false end
     local record,_,cancelled=write(lease,tx)
-    if cancelled and tx.productionTicket then lease.pendingClaim=nil;return true end
+    if cancelled and (tx.productionTicket or tx.tycoonTicket) then lease.pendingClaim=nil;return true end
     if not record or record.receipt~=tx.receipt or record.owner~=lease.owner or record.data.rev~=tx.profile.rev then return false end
     local ok,merged=mergeClaim(pending.before,tx.profile,Profile.read(p),"")
     if not ok then return false end
@@ -261,6 +267,42 @@ function Storage.stationCommission(player,p,ticket)
     end
     lease.busy=false
     return status
+end
+
+-- Manual-only tycoon: one profile key, exact opaque ticket, no client receipt.
+function Storage.tycoon(player,p,ticket)
+    local cfg=A.settlement
+    if not cfg or not cfg.tycoon or type(ticket)~="table" or ticket.id~=player.UserId or ticket.profile~=p then return "rejected" end
+    local Manual=require(script.Parent.TycoonManual)
+    if not store then
+        local before,candidate=Profile.read(p),Profile.read(p)
+        local claim=Manual.stage(ticket,candidate,before);if not claim then return "rejected" end
+        candidate.rev=before.rev+1
+        if not Manual.permits(before,candidate,player.UserId,claim,before,ticket) then return "rejected" end
+        table.clear(p);for k,v in pairs(candidate) do p[k]=v end;return "committed"
+    end
+    local lease=leases[player]
+    if not lease or lease.id~=player.UserId or lease.busy or lease.pendingClaim then return "retry" end
+    lease.busy=true
+    if lease.pendingSave then
+        local ok,saved=pcall(reconcileSave,lease,p)
+        if not ok or not saved then lease.busy=false;return "retry" end
+    end
+    local ok,before,candidate=pcall(function()return Profile.read(p),Profile.read(p)end)
+    local staged,claim=pcall(function()return ok and Manual.stage(ticket,candidate,before)end)
+    if not staged or not claim then lease.busy=false;return "rejected" end
+    local success,saved,tx,record,ambiguous,cancelled=pcall(commit,lease,candidate,false,claim,nil,ticket,before)
+    local status="pending"
+    if success and saved then
+        local mergeRun,mergedOK,merged=pcall(function()return mergeClaim(before,candidate,Profile.read(p),"")end)
+        if mergeRun and mergedOK then table.clear(p);for k,v in pairs(merged) do p[k]=v end;status="committed"
+        elseif tx then lease.pendingClaim={tx=tx,before=before} end
+    elseif success and tx then
+        if cancelled then status="rejected"
+        elseif ambiguous and (not record or record.owner==lease.owner and record.data.rev==tx.expected) then lease.pendingClaim={tx=tx,before=before}
+        elseif not ambiguous then status="rejected" end
+    end
+    lease.busy=false;return status
 end
 
 -- Repeat raid operations share the existing immutable profile claim/lease path.

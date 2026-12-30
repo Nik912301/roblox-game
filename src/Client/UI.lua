@@ -160,6 +160,42 @@ end
 local function inOutlands(s)
     return settlementEnabled(s) and s.p.system==A.settlement.system
 end
+-- Factory controls display the authoritative status, never the persisted
+-- owner ledger or a locally estimated payout. One small state table.
+local tycoonUI={}
+function tycoonUI.state(s)
+    return settlementEnabled(s) and A.settlement.tycoon==true and s.station.tycoon or nil
+end
+function tycoonUI.key(s)
+    local q=tycoonUI.state(s)
+    if not q then return end
+    return table.concat({tostring(q.active),tostring(q.enabled),tostring(q.stock),tostring(q.capacity),
+        tostring(math.floor((q.work or 0)*100)),tostring(q.pending),tostring(q.manualPhase),tostring(q.manualHull),
+        tostring(q.canEnable),tostring(q.canPause),tostring(q.canLoad),tostring(q.canUnload),
+        tostring(q.canSell),tostring(q.redoRoute),tostring(s.stationPending),tostring(s.p.credits)},":")
+end
+function tycoonUI.available(s)
+    return tycoonUI.state(s) and (inOutlands(s) or s.p.system=="nacre")
+end
+function tycoonUI.destination(s)
+    local q=tycoonUI.state(s)
+    if not q or q.manualPhase=="empty" then return end
+    local sys=A.systems[s.p.system]
+    if inOutlands(s) then
+        if q.redoRoute and s.mode=="space" then return sys.byId.port end
+        return sys.byId[A.settlement.returnGate]
+    elseif s.p.system=="nacre" then
+        if q.redoRoute or q.manualPhase=="reserved" then return sys.byId.settlementGate end
+        return sys.byId.port
+    end
+end
+function tycoonUI.command(flag,cmd,arg)
+    local q=tycoonUI.state(snap)
+    if snap and snap.mode=="dock" and q and not q.pending and not snap.stationPending and q[flag]==true
+        and ((cmd=="tycoonSell" and snap.p.system=="nacre" and q.manualPhase=="arrived") or (cmd~="tycoonSell" and inOutlands(snap))) then
+        send(cmd,arg)
+    end
+end
 -- Commissioning is one acknowledged sequence, not repeatable production.
 local function productionState(s)
     if not inOutlands(s) or A.settlement.production~=true then return end
@@ -470,6 +506,9 @@ end
 
 local compare
 local function route(p,freshSystem)
+    -- Factory tab recommends only a real charted route; G remains explicit.
+    local cargoRoute=page==17 and tycoonUI.destination(snap)
+    if cargoRoute then return cargoRoute end
     if inOutlands(snap) or inRaid(snap) then return system.byId.port end
     if not freshSystem and page==6 and system.id=="thalas" and compare=="rune" then
         return p.seen.jade and system.byId.arch or system.byId.jade
@@ -683,6 +722,61 @@ local function journal(body,p)
     label(body,0,266,410,22,p.sail and "Экспедиция завершена" or "J    Следующая точка      F    Действие      H    Взлёт",14,steel)
 end
 
+function tycoonUI.draw(body,s)
+    local q=tycoonUI.state(s)
+    if not q then return end
+    local own=inOutlands(s)
+    local phase=q.manualPhase
+    local waiting=q.pending or s.stationPending
+    label(body,0,0,408,26,"ФАБРИКА   /   РУЧНАЯ ДОСТАВКА",18,ice,bold)
+    local cargo=phase~="empty"
+    local reserved=phase=="reserved" and 1 or 0
+    local stock=tostring(q.stock).." / "..tostring(q.capacity).." партий"
+    label(body,0,31,408,24,"Склад: "..stock..(reserved==1 and "  •  1 занята загрузкой" or ""),15,white,bold)
+    local progress=math.floor(math.clamp(q.work or 0,0,1)*100)
+    local status=not q.active and "Фабрика ещё не запущена" or not q.enabled and "Производство на паузе"
+        or not own and "Производство только в порту станции"
+        or q.stock+reserved>=q.capacity and "Склад заполнен"
+        or s.p.credits<q.fabricationCost and "Не хватает средств на следующую партию"
+        or "Производство: "..progress.."%  •  "..q.cycleSeconds.." с / в порту"
+    label(body,0,57,408,22,status,14,steel)
+    box(body,0,83,408,5,edge)
+    if progress>0 then box(body,0,83,408*progress/100,5,ice) end
+    label(body,0,94,408,23,"Изготовление "..q.fabricationCost.." кр.  •  продажа "..q.salePrice.." кр.",15,white)
+    label(body,0,119,408,20,"Разница +"..(q.salePrice-q.fabricationCost).." кр. / партия, до расходов на полёт",13,steel)
+    if waiting then
+        label(body,0,145,408,32,"Подтверждение сохранения • подождите",15,amber,bold)
+    elseif own and q.canEnable then
+        button(body,0,145,408,32,q.active and "Возобновить производство" or "Запустить фабрику • бесплатно",function() tycoonUI.command("canEnable","tycoonFactory",1) end,true,ice)
+    elseif own and q.canPause then
+        button(body,0,145,408,32,"Приостановить производство",function() tycoonUI.command("canPause","tycoonFactory",2) end,false,ice)
+    else
+        label(body,0,145,408,32,own and "Управление временно недоступно" or "Производство: только онлайн, на станции",14,steel)
+    end
+    line(body,184,408)
+    local hull=q.manualHull and A.ships[q.manualHull]
+    label(body,0,190,408,22,cargo and ("Груз: 1 партия • "..(hull and hull.name or "этот корабль")) or "Груз: нет",16,white,bold)
+    local instruction
+    if waiting then instruction="Груз и баланс изменятся после подтверждения."
+    elseif phase=="empty" then instruction=own and "Загрузите партию со склада для доставки в Гавань." or "За грузом летите на собственную станцию."
+    elseif q.redoRoute then instruction=own and "Повторите вылет из порта станции. Груз сохранён." or "Вернитесь в порт станции и повторите маршрут. Груз сохранён."
+    elseif phase=="reserved" then instruction="Вылет → шлюз → Гавань. До вылета можно выгрузить."
+    elseif phase=="outbound" then instruction="Шлюз → Гавань → стыковка. Награда только после сдачи."
+    elseif phase=="arrived" then instruction="Доставка подтверждена. Продайте партию в Гавани."
+    end
+    label(body,0,214,408,45,instruction or "",14,steel).TextWrapped=true
+    if not waiting and own and q.canLoad and phase=="empty" then
+        button(body,0,265,408,36,"Загрузить 1 партию",function() tycoonUI.command("canLoad","tycoonLoad",1) end,true,ice)
+    elseif not waiting and own and q.canUnload and phase=="reserved" then
+        button(body,0,265,408,36,"Выгрузить на склад",function() tycoonUI.command("canUnload","tycoonUnload",1) end,false,ice)
+    elseif not waiting and s.p.system=="nacre" and q.canSell and phase=="arrived" then
+        button(body,0,265,408,36,"Продать партию   +"..q.salePrice.." кр.",function() tycoonUI.command("canSell","tycoonSell",1) end,true,amber)
+    elseif cargo then
+        label(body,0,265,408,36,"Корабль привязан к грузу до сдачи или выгрузки.",14,amber)
+    else
+        label(body,0,265,408,36,own and "Дождитесь готовой партии на складе." or "M — карта • маршрут к личной станции",14,steel)
+    end
+end
 local function drawSettlementDock(body,s,stats)
     local q=s.station
     if page==13 then
@@ -1239,7 +1333,7 @@ local dockGroups={
 local function dockGroup()
     if page==1 or page==10 then return 1 end
     if page==2 or page==3 or page==16 then return 2 end
-    if page==5 or page==6 then return 3 end
+    if page==5 or page==6 or page==17 then return 3 end
     return 4 -- 4,7,8,9,11 (including nested archive/field notes)
 end
 local function chooseDockPage(section)
@@ -1256,6 +1350,7 @@ local function drawDockNavigation(panel,p)
         tab.TextSize=17
     end
     local tabs=table.clone(dockGroups[group].tabs)
+    if group==3 and tycoonUI.available(snap) then table.insert(tabs,{17,"Фабрика"}) end
     if group==4 and p.sail then table.insert(tabs,{0,"K  Палата 7"}) end
     if group~=1 or page~=1 then table.insert(tabs,{-1,"Назад"}) end
     local width=math.floor((408-(#tabs-1)*4)/#tabs)
@@ -1276,6 +1371,7 @@ local function drawDockNavigation(panel,p)
     end
 end
 dockPage=function(s)
+    if page==17 and not tycoonUI.available(s) then page=inOutlands(s) and 12 or 1 end
     if lastDockScrollPage~=page then
         menuScroll.CanvasPosition=Vector2.new(0,0)
         lastDockScrollPage=page
@@ -1294,8 +1390,15 @@ dockPage=function(s)
         page=14
         label(panel,23,80,408,34,repeatRaid(s) and "Рейд / безопасная гавань" or "Первый рейд / безопасная гавань",17,ice,bold)
     elseif inOutlands(s) then
-        if page~=13 then page=12 end
-        label(panel,23,80,225,34,"Станция • развитие",17,ice,bold)
+        if page~=13 and not (page==17 and tycoonUI.available(s)) then page=12 end
+        if tycoonUI.available(s) then
+            button(panel,23,80,110,34,"Станция",function() page=12 dockPage(snap) end,page~=17,ice)
+            button(panel,137,80,111,34,"Фабрика",function()
+                if tycoonUI.available(snap) then page=17 dockPage(snap) end
+            end,page==17,ice)
+        else
+            label(panel,23,80,225,34,"Станция • развитие",17,ice,bold)
+        end
         button(panel,252,80,180,34,"Дерево улучшений",openUpgradeGraph,false,ice)
     else
         drawDockNavigation(panel,p)
@@ -1304,6 +1407,8 @@ dockPage=function(s)
     local job=A.jobs[p.job]
     if inRaid(s) then
         drawRaidDock(body,s,stats)
+    elseif page==17 and tycoonUI.available(s) then
+        tycoonUI.draw(body,s)
     elseif inOutlands(s) then
         drawSettlementDock(body,s,stats)
     elseif page==1 then
@@ -1556,7 +1661,8 @@ dockPage=function(s)
         button(panel,23,461,410,48,text.."     /     J",UI.expedition,true)
         return
     end
-    button(panel,23,461,410,48,page==6 and "ВЫЛЕТЕТЬ     /     G  →  "..route(p).name or "ВЫЛЕТЕТЬ      /      ENTER",function() send("launch") end,true)
+    local delivery=page==17 and tycoonUI.destination(s)
+    button(panel,23,461,410,48,(page==6 or delivery) and "ВЫЛЕТЕТЬ     /     G  →  "..route(p).name or "ВЫЛЕТЕТЬ      /      ENTER",function() send("launch") end,true)
 end
 
 function UI.expedition()
@@ -2702,6 +2808,8 @@ function UI.update(s)
         end
         if dock.Visible then
             page=inRaid(s) and 14 or inOutlands(s) and 12 or (A.destination(p,"dock")=="port" and 7 or 1)
+            local factory=tycoonUI.state(s)
+            if s.p.system=="nacre" and factory and factory.manualPhase~="empty" then page=17 end
             stationChoice=nil
             following=false
         end
@@ -2729,11 +2837,15 @@ function UI.update(s)
         dockPage(s)
     elseif s.mode=="dock" and inOutlands(s) and (lastStationPending~=s.stationPending or lastProductionKey~=productionKey(s)) then
         dockPage(s)
+    elseif s.mode=="dock" and page==17 and tycoonUI.lastKey~=tycoonUI.key(s) then
+        if not tycoonUI.available(s) then page=inOutlands(s) and 12 or 1 end
+        dockPage(s)
     elseif s.mode=="dock" and page==1 and lastStarterChoice~=starterChoiceKey(s) then
         dockPage(s)
     elseif s.mode=="dock" and page==6 and lastMarketQuote~=A.marketQuote(p,1,s.now) then
         dockPage(s)
     end
+    tycoonUI.lastKey=tycoonUI.key(s)
     lastStationPending=s.stationPending
     lastProductionKey=productionKey(s)
     lastRaidDockKey=raidDockKey(s)
@@ -3036,6 +3148,15 @@ function UI.update(s)
     local loom=firstTips and not object and optionalLoom(s)
     if loom then
         hud.extra.Text="Необязательно: L Архив Линзы • "..loom.seconds.." с / +"..loom.reward.." кр."
+    end
+    local factory=tycoonUI.state(s)
+    if s.mode=="space" and factory and factory.manualPhase~="empty" and s.safe and not s.danger and not s.pvp
+        and not s.target and not s.pvpTarget and not s.rocketAlert and not s.elitePhase and not s.rareStage
+        and not s.archiveProgress and not s.research and not s.stationProject and not s.stationProgress
+        and not s.neutralProgress and not s.civilRelay and s.speedRelayLeft==nil and not mouseMode then
+        local dest=tycoonUI.destination(s)
+        if factory.pending then hud.extra.Text="Груз: подтверждение • подождите"
+        elseif dest then hud.extra.Text="Груз: "..dest.name.." • "..(selected==dest.index and "G курс" or "M карта") end
     end
     -- Replace just the existing third control line, never any combat/context alert.
     if s.mode=="space" and firstFlightEligible(p) and s.safe and not s.zone and not s.danger and not s.pvp

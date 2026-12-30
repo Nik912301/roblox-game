@@ -75,7 +75,8 @@ end
 `
 const shared=['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','Atlas','Chapter','DebrisField']
 if(existsSync(join(base,'src/Shared/PortHubGeometry.lua'))) shared.push('PortHubGeometry')
-for(const n of [...shared,'Profile','Obstacles','Collisions','Flight','StationProduction','Raid','Combat','World']){
+if(existsSync(join(base,'src/Shared/TycoonDeliveryRules.lua'))) shared.push('TycoonDeliveryRules')
+for(const n of [...shared,'Profile','Obstacles','Collisions','Flight','StationProduction',...(existsSync(join(base,'src/Server/TycoonManual.lua'))?['TycoonManual']:[]),'Raid','Combat','World']){
     const d=shared.includes(n)?'Shared':'Server'
     mods+='modules.'+n+'=(function()\n'+read('src/'+d+'/'+n+'.lua')+'\nend)()\n'
 }

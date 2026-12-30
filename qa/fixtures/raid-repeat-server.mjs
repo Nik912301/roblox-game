@@ -9,8 +9,10 @@ const shared=['SettlementRules','PilotRaidRules','RaidRepeatPolicy']
 if([draft,base].some(x=>existsSync(join(x,'src/Shared/StationPilotRules.lua')))) shared.push('StationPilotRules')
 shared.push('Atlas','Chapter','DebrisField')
 if([draft,base].some(x=>existsSync(join(x,'src/Shared/PortHubGeometry.lua')))) shared.push('PortHubGeometry')
+if([draft,base].some(x=>existsSync(join(x,'src/Shared/TycoonDeliveryRules.lua')))) shared.push('TycoonDeliveryRules')
 const server=['Profile','Obstacles','Collisions','Flight']
 if([draft,base].some(x=>existsSync(join(x,'src/Server/StationProduction.lua')))) server.push('StationProduction')
+if([draft,base].some(x=>existsSync(join(x,'src/Server/TycoonManual.lua')))) server.push('TycoonManual')
 server.push('Raid','Combat','World')
 for(const name of [...shared,...server]){const dir=shared.includes(name)?'Shared':'Server';let s=read('src/'+dir+'/'+name+'.lua');if(name==='Atlas')s=s.replace('repeatable=false','repeatable=true');modules+='modules.'+name+'=(function()\n'+s+'\nend)()\n'}
 const body=String.raw`

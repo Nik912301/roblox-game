@@ -28,7 +28,8 @@ local task={spawn=function(fn)fn()end,defer=function(fn)fn()end,wait=function()e
 `
 const shared=['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','UpgradeTree','Atlas','Chapter','DebrisField']
 if(existsSync(join(base,'src/Shared/PortHubGeometry.lua'))) shared.push('PortHubGeometry')
-for(const n of [...shared,'Profile','Obstacles','Flight','Collisions','StationProduction','Raid','Combat','World']){
+if(existsSync(join(base,'src/Shared/TycoonDeliveryRules.lua'))) shared.push('TycoonDeliveryRules')
+for(const n of [...shared,'Profile','Obstacles','Flight','Collisions','StationProduction',...(existsSync(join(base,'src/Server/TycoonManual.lua'))?['TycoonManual']:[]),'Raid','Combat','World']){
     mods+='modules.'+n+'=(function()\n'+(n==='World'?readFileSync(worldFile,'utf8'):read('src/'+(shared.includes(n)?'Shared':'Server')+'/'+n+'.lua'))+'\nend)()\n'
 }
 const body=String.raw`

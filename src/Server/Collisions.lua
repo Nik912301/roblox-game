@@ -73,7 +73,7 @@ local function pair(w,a,b)
     impact(w,b,"ship",closing)
 end
 
-function Collisions.traffic(w)
+local function gateTraffic(w)
     local route=w.system.byId.gate.pos
     local side=route.Unit:Cross(Vector3.yAxis)
     -- Keep both trade lanes on the far side of the port's -Z launch corridor.
@@ -93,6 +93,27 @@ function Collisions.traffic(w)
         local b=w.haulers[i] or {id="cargo"..i,cargo=true,mode="space",name="Артель 0"..i}
         b.previous,b.pos,b.dir,b.vel=b.pos or pos,pos,tangent.Unit,tangent*rate
         w.haulers[i]=b
+    end
+end
+
+-- Distinct local service shuttles, in protected orbital lanes separated
+-- from the old charted freight ellipse. No cargo, radio receipt or rewards.
+function Collisions.traffic(w)
+    if w.system.peaceful then gateTraffic(w) end
+    local id=w.system.id
+    if id~="nacre" and id~="thalas" and id~="rune" then return end
+    local offset=w.system.peaceful and 2 or 0
+    local height=id=="nacre" and 470 or 800
+    local radius,rate=480,25/480
+    for i=1,2 do
+        local a=w.time*rate+(i-1)*math.pi
+        local y=i==1 and height or -height
+        local pos=Vector3.new(radius*math.cos(a),y,radius*math.sin(a))
+        local tangent=Vector3.new(-math.sin(a),0,math.cos(a))
+        local index=offset+i
+        local b=w.haulers[index] or {id="service"..i,cargo=true,service=true,mode="space",name="Техслужба 0"..i}
+        b.previous,b.pos,b.dir,b.vel=b.pos or pos,pos,tangent,tangent*25
+        w.haulers[index]=b
     end
 end
 

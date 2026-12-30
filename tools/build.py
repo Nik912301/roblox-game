@@ -10,8 +10,8 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'assets'
-PLACE = ROOT / 'Perigee-Grand-Frontier.rbxlx'
-RELEASE_SHA256 = 'd9326f819ed60e5d460b4a9f15ba4ad65f8c6b5680eceaad7496938c09ca509c'
+PLACE = ROOT / 'Perigee-Freight-Works.rbxlx'
+RELEASE_SHA256 = '930300ceb62c0dfd83db5d9b4d75c9c20b7b66f1a9e54abd7d0021b2c00a3783'
 
 
 def require(valid, message):
@@ -101,11 +101,11 @@ def assemble():
     scripts = {name(item): item for item in doc.iter('Item')
                if item.get('class') in ('Script', 'ModuleScript', 'LocalScript')}
     files = list((ROOT / 'src').rglob('*.lua'))
-    require(len(scripts) == len(files) == 31, 'Expected 31 script slots')
+    require(len(scripts) == len(files) == 33, 'Expected 33 script slots')
     shared, = [p for p in doc.iter('Item') if scripts['Atlas'] in list(p)]
-    require(all(scripts[key] in list(shared) for key in ['SettlementRules', 'PilotRaidRules', 'RaidRepeatPolicy', 'StationPilotRules', 'NebulaField', 'UpgradeTree', 'PortHubGeometry']), 'Shared rules must be replicated with Atlas')
+    require(all(scripts[key] in list(shared) for key in ['SettlementRules', 'PilotRaidRules', 'RaidRepeatPolicy', 'StationPilotRules', 'TycoonDeliveryRules', 'NebulaField', 'UpgradeTree', 'PortHubGeometry']), 'Shared rules must be replicated with Atlas')
     server, = [p for p in doc.iter('Item') if scripts['Combat'] in list(p)]
-    require(all(scripts[key] in list(server) for key in ['Raid', 'StationProduction']), 'Raid/Production must be server-only with Combat')
+    require(all(scripts[key] in list(server) for key in ['Raid', 'StationProduction', 'TycoonManual']), 'Raid/Production must be server-only with Combat')
     parent, = [p for p in doc.iter('Item') if scripts['Pilot'] in list(p)]
     require(all(scripts[key] in list(parent) for key in ['Fx', 'Detail', 'RaidDetail', 'NebulaDetail', 'StationProductionDetail', 'UpgradeIcons']), 'Client dependencies')
     remaining = set(scripts)
@@ -127,7 +127,7 @@ def assemble():
     require(None not in ids and len(ids) == len(set(ids)), 'Invalid XML referents')
     require(doc.findtext(".//Item[@class='Workspace']/Properties/bool[@name='StreamingEnabled']") == 'false',
             'Unexpected streaming settings')
-    print(f'PASS 31 scripts, C01-C10 + D1-D6, 18 models ({parts} parts), 9 local WAVs')
+    print(f'PASS 33 scripts, C01-C10 + D1-D6, 18 models ({parts} parts), 9 local WAVs')
     return ET.tostring(doc, encoding='utf-8', short_empty_elements=False)
 
 

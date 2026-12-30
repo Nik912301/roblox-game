@@ -95,7 +95,7 @@ end
 function Profile.read(data)
     local p=Profile.new()
     if data==nil then return p end
-    assert(type(data)=="table" and (data.version==1 or data.version==2 or data.version==3 or data.version==4),"Unknown profile")
+    assert(type(data)=="table" and (data.version==1 or data.version==2 or data.version==3 or data.version==4 or data.version==6),"Unknown profile")
     p.rev=uint(data.rev,1e12)
     for id,spec in pairs(A.special) do
         local k=tostring(id)
@@ -166,7 +166,7 @@ function Profile.read(data)
         p.seen.lab,p.seen.jade,p.seen.echo,p.beacons=true,true,true,#A.beacons
         if data.system~=stationSystem and data.system~=raidSystem and A.systems[data.system] then p.system=data.system end
     end
-    if data.version==3 or data.version==4 and data.raidLedger~=nil then
+    if data.version==3 or (data.version==4 or data.version==6) and data.raidLedger~=nil then
         assert(repeatRules().valid(data.raidLedger),"Invalid repeat raid ledger")
         local first=data.raidLedger.firstReceipt
         assert(not Profile.raidReceipt(first) or type(data.completed)=="table" and data.completed[first]==true,"Missing legacy paid receipt")
@@ -274,13 +274,19 @@ function Profile.read(data)
         p.ending=data.ending
         p.completed.return_log=true
     end
-    if data.version==4 then
+    if data.version==4 or data.version==6 and data.stationPilot~=nil then
         assert(type(data.stationPilot)=="table" and type(data.stationPilot.owner)=="string","Invalid commissioning record")
         p.stationPilot=data.stationPilot
         local Pilot=require(game.ReplicatedStorage.Perigee.StationPilotRules)
         assert(Pilot.snapshot(p,p.stationPilot.owner),"Invalid commissioning prefix")
-        p.version=4
+        p.version=data.version
     else assert(data.stationPilot==nil,"Unmigrated commissioning record") end
+    if data.version==6 then
+        assert(type(data.tycoon)=="table" and type(data.tycoon.owner)=="string","Invalid tycoon state")
+        p.version=6;p.tycoon=data.tycoon;p.tycoonFactoryEnabled=data.tycoonFactoryEnabled;p.tycoonManualHull=data.tycoonManualHull
+        local Manual=require(script.Parent.TycoonManual)
+        assert(Manual.profileValid(p,tonumber(data.tycoon.owner)),"Invalid bound tycoon state")
+    else assert(data.tycoon==nil and data.tycoonFactoryEnabled==nil and data.tycoonManualHull==nil,"Unmigrated tycoon state") end
     return p
 end
 
@@ -426,6 +432,7 @@ function Profile.settlementProject(p,index,mode,pos)
     return row.title.."  /  подтверждено"
 end
 function Profile.port(p,action,index,now)
+    if action=="ship" and p.tycoonManualHull~=nil then return "Сначала завершите доставку груза" end
     if action=="settlementBuy" or action=="settlementStage" then
         if not Profile.settlementAccess(p) then return end
         local Rules=stationRules()

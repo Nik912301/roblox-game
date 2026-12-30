@@ -17,7 +17,7 @@ function World.new(id,network)
     local system=A.systems[id or A.active]
     local w=setmetatable({time=0,system=system,network=network,enemies={},players={},missiles={},effects={}},World)
     w.zones,w.haulers=Obstacles.forSystem(system),{}
-    if system.peaceful then Collisions.traffic(w) end
+    Collisions.traffic(w)
     -- Dense stable IDs simplify contacts, rewards and saved bounty timers.
     -- Only slots belonging to this system may ever become active.
     for i,spec in ipairs(A.enemies) do
@@ -40,9 +40,92 @@ local function bumpProduction(s)
     s.productionEpoch=(s.productionEpoch or 0)+1
     s.stationProductionTicket=nil
 end
+local function tycoonEnabled() return A.settlement and A.settlement.enabled and A.settlement.tycoon==true end
+local function tycoonManual() return require(script.Parent.TycoonManual) end
+local tycoonNotes={enable="Фабрика включена",pause="Фабрика остановлена",produce="Партия произведена",load="Партия погружена",unload="Партия возвращена",depart="Доставка началась",arrive="Груз доставлен  /  продайте в порту",sell="Груз продан"}
+local function runTycoon(w,s,op)
+    if not tycoonEnabled() or s.world~=w or w.players[s.id]~=s or s.saving or s.tycoonUncertain or s.claimPending and s.claimPending() then return false end
+    local Manual=tycoonManual();local ticket=Manual.prepare(w,s,s.id,op)
+    if not ticket then w:note(s,"Проверьте этап и доступ к терминалу");return false end
+    local before=Profile.read(s.p)
+    s.saving=true;s.tycoonOperation=op
+    local ok,status=pcall(function()
+        if s.tycoonPort then return s.tycoonPort(ticket) end
+        if s.storage=="session" then
+            local candidate=Profile.read(s.p);local claim=Manual.stage(ticket,candidate,before)
+            if not claim then return "rejected" end
+            candidate.rev=before.rev+1;if not Manual.permits(before,candidate,s.id,claim,before,ticket) then return "rejected" end
+            table.clear(s.p);for k,v in pairs(candidate) do s.p[k]=v end;return "committed"
+        end
+        return "rejected"
+    end)
+    s.saving=nil;s.tycoonOperation=nil
+    if ok and status=="committed" then
+        if op=="produce" then s.tycoonWork=0 end
+        if op=="arrive" or op=="sell" then Manual.invalidate(s) end
+        if w.players[s.id]==s then w:note(s,tycoonNotes[op].."  /  подтверждено") end
+    elseif not ok or status=="pending" then
+        s.tycoonUncertain={op=op,before=before,ticket=ticket,hasClaim=s.claimPending and s.claimPending()==true or false}
+        if w.players[s.id]==s then w:note(s,"Операция ожидает подтверждения") end
+    elseif ok and status=="retry" then
+        -- Definitive busy lease: same trusted action may retry; never retry an
+        -- ambiguous write, which is held by Storage.claimPending instead.
+        if op=="depart" or op=="arrive" or op=="produce" then s.tycoonQueued={world=w,op=op,retryAt=w.time+2} end
+        if w.players[s.id]==s then w:note(s,"Ожидаем свободную запись") end
+    else
+        if op=="produce" then s.tycoonRetryAt=w.time+2 end
+        if w.players[s.id]==s then w:note(s,"Операция не подтверждена") end
+    end
+    return true
+end
+local function pumpTycoon(w,s)
+    local q=s.tycoonQueued
+    if not q or q.scheduled then return end
+    if q.world~=w or w.players[s.id]~=s then s.tycoonQueued=nil;return end
+    if s.saving or s.tycoonUncertain or s.claimPending and s.claimPending() or w.time<(q.retryAt or 0) then return end
+    q.scheduled=true
+    task.defer(function()
+        if s.tycoonQueued~=q then return end
+        q.scheduled=nil
+        if s.world~=w or w.players[s.id]~=s then s.tycoonQueued=nil;return end
+        if s.saving or s.tycoonUncertain or s.claimPending and s.claimPending() then return end
+        s.tycoonQueued=nil;runTycoon(w,s,q.op)
+    end)
+end
+local function queueTycoon(w,s,op)
+    if not tycoonEnabled() or s.tycoonQueued or s.tycoonUncertain then return end
+    s.tycoonQueued={world=w,op=op};pumpTycoon(w,s)
+end
+local function tycoonDeparturePending(s)
+    return s.tycoonOperation=="depart" or s.tycoonQueued and s.tycoonQueued.op=="depart" or s.tycoonUncertain and s.tycoonUncertain.op=="depart"
+end
+local function tickTycoon(w,s,dt)
+    if not tycoonEnabled() then return end
+    local Manual=tycoonManual()
+    if s.tycoonUncertain then
+        local u=s.tycoonUncertain
+        if Manual.matches(u.before,u.ticket,s.p) then
+            s.tycoonUncertain=nil
+            if u.op=="produce" then s.tycoonWork=0 end
+            if u.op=="arrive" or u.op=="sell" then Manual.invalidate(s) end
+        elseif u.hasClaim and s.claimPending and not s.claimPending() then s.tycoonUncertain=nil end
+    end
+    if tycoonDeparturePending(s) then s.vel=Vector3.zero;s.input={} end
+    if s.mode=="down" then Manual.invalidate(s) end
+    pumpTycoon(w,s)
+    if s.saving or s.tycoonQueued or s.tycoonUncertain or s.claimPending and s.claimPending() then return end
+    if Manual.canWork(w,s,s.id) and w.time>=(s.tycoonRetryAt or 0) then
+        s.tycoonWork=math.min(Manual.workNeeded(),(s.tycoonWork or 0)+math.clamp(dt,0,.2))
+        if s.tycoonWork>=Manual.workNeeded() then queueTycoon(w,s,"produce") end
+    end
+end
 local function launchPilot(s)
+    local fromDock=s.mode=="dock" and s.world.system.id=="outlands" and s.world.system.byId.port and (s.pos-s.world.system.byId.port.pos).Magnitude<=s.world.system.byId.port.radius
     if commissioningEnabled() then bumpProduction(s) end
     Flight.launch(s)
+    if tycoonEnabled() and tycoonManual().launched(s.world,s,fromDock) then
+        s.vel=Vector3.zero;s.input={};queueTycoon(s.world,s,"depart")
+    end
 end
 function World:add(id,name,p,storage)
     local s={id=id,name=name,p=p,world=self,storage=storage,nextScan=0,nextJump=0,sample=1,seq=0,productionEpoch=0}
@@ -61,6 +144,7 @@ function World:effect(kind,a,b)
 end
 
 function World:dock(s)
+    local delivered=tycoonEnabled() and tycoonManual().docked(self,s)
     if commissioningEnabled() then bumpProduction(s) end
     if Raid and Raid.isWorld(self) and s.mode=="down" then Raid.down(self,s) end
     s.speedRelay=nil
@@ -68,6 +152,7 @@ function World:dock(s)
     s.stationArenaOptIn,s.stationScan=nil,nil
     if s.mode=="down" then s.rare=nil end
     Flight.reset(s)
+    if delivered then queueTycoon(self,s,"arrive") end
     local q=A.repairQuote(s.stats,s.hp,s.armor,s.p.credits)
     self:note(s,q.total>0 and ("В доке  /  ремонт на базе "..q.total.." кр.") or "В доке  /  корабль готов")
     if s.rare and s.rare.stage=="return" and not s.saving then
@@ -92,6 +177,7 @@ local function axis(n)
 end
 
 function World:input(s,u)
+    if tycoonEnabled() and tycoonDeparturePending(s) then s.input={};return end
     if typeof(u)~="table" or (s.mode~="space" and s.mode~="surface") then return end
     s.input={time=self.time,thrust=axis(u[1]),yaw=axis(u[2]),pitch=axis(u[3]),
         brake=u[5]==true,boost=u[6]==true,fire=u[7]==true}
@@ -132,6 +218,7 @@ local function jump(w,s,gate)
     s.vel,s.dir=Vector3.zero,-arrival.pos.Unit
     s.pos=arrival.pos+s.dir*arrival.stop
     s.nav,s.bank,s.input=nil,0,{}
+    if tycoonEnabled() then tycoonManual().crossed(w,s,gate) end
     s.yawRate,s.pitchRate=0,0
     dest:note(s,A.galaxies[dest.system.galaxy].name.."  •  "..dest.system.name.."  /  H в порт  •  J экспедиция")
 end
@@ -499,7 +586,7 @@ local function civilContact(w,s)
     local contact,nearest=nil,math.huge
     for _,b in ipairs(w.haulers) do
         local distance=(s.pos-b.pos).Magnitude
-        if b.cargo and distance>=rule.minimum and distance<=rule.maximum and distance<nearest then
+        if b.cargo and not b.service and distance>=rule.minimum and distance<=rule.maximum and distance<nearest then
             contact,nearest=b,distance
         end
     end
@@ -723,6 +810,8 @@ local function scrubRaidAttack(s)
 end
 function World:command(s,cmd,arg)
     if type(cmd)~="string" or s.mode=="down" then return end
+    if tycoonEnabled() and (s.tycoonQueued or s.tycoonUncertain) then return end
+    if cmd=="ship" and s.p.tycoonManualHull~=nil then self:note(s,"Сначала завершите доставку груза");return end
     if self:raidPending(s) and cmd~="home" then return end
     if s.saving and not self:raidPending(s) then return end
     if s.mode~="space" then s.pvpTarget=nil end
@@ -731,6 +820,13 @@ function World:command(s,cmd,arg)
     local limit=cmd=="repair" and 10000 or cmd=="sellGoods" and A.saleArgumentMax or (cmd=="buy" or cmd=="fill") and A.marketArgumentMax or 128
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg<1 or arg>limit then arg=0 end
     if cmd=="find" or cmd=="rare" or cmd=="archive" or cmd=="settlementProject" or cmd=="raidSale" then return end -- internal claims, never accept a remote receipt
+    if cmd=="tycoonFactory" or cmd=="tycoonLoad" or cmd=="tycoonUnload" or cmd=="tycoonSell" then
+        if tycoonEnabled() then
+            local op=cmd=="tycoonFactory" and (arg==1 and "enable" or arg==2 and "pause") or cmd=="tycoonLoad" and arg==1 and "load" or cmd=="tycoonUnload" and arg==1 and "unload" or cmd=="tycoonSell" and arg==1 and "sell"
+            if op then runTycoon(self,s,op) end
+        end
+        return
+    end
     if cmd=="stationCommission" then
         stationCommission(self,s,arg);return
     end
@@ -1061,6 +1157,7 @@ end
 function World:step(dt)
     self.time+=dt
     for _,s in pairs(self.players) do
+        tickTycoon(self,s,dt)
         if s.stationProductionUncertain then
             local state=productionRules().snapshot(s.p,tostring(s.id))
             if state and state.revision>s.stationProductionUncertain.revision or s.stationProductionUncertain.hasClaim and s.claimPending and not s.claimPending() then
@@ -1183,7 +1280,7 @@ function World:step(dt)
     local counts,cap,extraId=encounterDemand(self)
     for i,e in ipairs(self.enemies) do if not e.spec.raid then patrolSlot(self,i,e,dt,counts,cap,extraId) end end
     if Raid and Raid.isWorld(self) then Raid.step(self,dt); Combat.raidDefense(self) end
-    if self.system.peaceful then Collisions.traffic(self) end
+    Collisions.traffic(self)
     Collisions.ships(self)
     for _,s in pairs(self.players) do
         if s.mode=="down" then
@@ -1215,7 +1312,7 @@ end
 function World:contacts()
     local list={}
     for _,b in ipairs(self.haulers) do
-        table.insert(list,{id=b.id,name=b.name,pos=b.pos,dir=b.dir,ship=4,courier=true,mode="space"})
+        table.insert(list,{id=b.id,name=b.name,pos=b.pos,dir=b.dir,ship=4,courier=true,service=b.service,mode="space"})
     end
     for i,e in ipairs(self.enemies) do
         if e.hp>0 then
@@ -1311,6 +1408,7 @@ function World:snapshot(s)
         local Rules=require(game.ReplicatedStorage.Perigee.SettlementRules)
         snap.station=Rules.snapshot(s.p)
         snap.station.district=s.p.settlementDistrict
+        if tycoonEnabled() then snap.station.tycoon=tycoonManual().snapshot(self,s) end
         if cfg.production then
             local state=productionRules().snapshot(s.p,tostring(s.id))
             if state then

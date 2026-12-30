@@ -147,9 +147,10 @@ local bossVisual={
     weak={color=Color3.fromRGB(232,181,101),opacity=.64},
     recover={color=Color3.fromRGB(178,144,230),opacity=.38},
 }
-local function vessel(id,hostile,courier,caravan,variant,fit,raidEvent)
+local function vessel(id,hostile,courier,caravan,variant,fit,raidEvent,service)
     local model,damage
     if raidEvent then model=RaidDetail.cruiser(workspace,CFrame.identity)
+    elseif service then model=Civil.place("Courier",workspace,CFrame.identity,.75)
     elseif courier then model=Civil.place(caravan and "Caravan" or "Courier",workspace,CFrame.identity,caravan and 1.1 or 1.35)
     else model,damage=M.ship(workspace,id,hostile,fittings(fit,id),variant) end
     local obj={model=model,id=id,parts={},lights={},trails={},fade=0,damage=damage}
@@ -269,7 +270,7 @@ local function sync(list)
         local variant=not e.ship and (e.variant or ((e.id==1 or e.id==2) and 1 or e.id==3 and 2 or e.id==4 and 3 or 4)) or nil
         if not obj or obj.id~=id or obj.fit~=e.fit or obj.variant~=variant or obj.raidEvent~=raidEvent then
             if obj then obj.model:Destroy() end
-            obj=vessel(id,not e.ship,e.courier,e.id=="cargo2",variant,e.fit,raidEvent)
+            obj=vessel(id,not e.ship,e.courier,e.id=="cargo2",variant,e.fit,raidEvent,e.service==true)
             obj.fit,obj.variant,obj.raidEvent=e.fit,variant,raidEvent
         end
         if obj.bossLights then obj.bossPhase=e.bossPhase end

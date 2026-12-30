@@ -205,7 +205,18 @@ do
     p.ship=1
     s.pos,s.vel=V(0,0,-570),Vector3.zero
     tick(w,35)
-    assert(#w:contacts()==1 and w:snapshot(s).safe)
+    local function nonServiceContacts()
+        local count,services=0,{}
+        for _,contact in ipairs(w:contacts()) do
+            if contact.service then
+                assert(contact.courier and (contact.id=="service1" or contact.id=="service2") and not services[contact.id])
+                services[contact.id]=true
+            else count+=1 end
+        end
+        assert(services.service1 and services.service2,"missing local service traffic")
+        return count
+    end
+    assert(nonServiceContacts()==1 and w:snapshot(s).safe)
     local other=w:add(21,"Two",Profile.new(),"test")
     w:command(other,"launch")
     other.pos,other.vel=A.enemies[1].home+Vector3.yAxis*3200,Vector3.zero
@@ -220,7 +231,7 @@ do
     w:dock(other)
     w:dock(s)
     tick(w,365)
-    assert(w.enemies[1].hp==0 and #w:contacts()==0)
+    assert(w.enemies[1].hp==0 and nonServiceContacts()==0)
     print("PASS safe lanes, 4/6 s warnings, two observers, inbound distance and cleanup")
 end
 do

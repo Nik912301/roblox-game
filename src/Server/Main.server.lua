@@ -40,6 +40,7 @@ local function join(player)
     s.raidPort=function(receipt) return Storage.raidSale(player,p,receipt,s.mode) end
     s.raidTxn=function(op,receipt) return Storage.raidTransition(player,p,op,receipt,s.mode) end
     s.stationCommission=function(ticket) return Storage.stationCommission(player,p,ticket) end
+    s.tycoonPort=function(ticket) return Storage.tycoon(player,p,ticket) end
     clients[player]={pilot=s,budget=30}
     print("[Perigee] Pilot ready",storage)
 end
@@ -51,6 +52,7 @@ local function leave(player)
     -- A late removal must not delete a replacement pilot for the same ID.
     local w=c.pilot.world
     if c.pilot.productionEpoch then c.pilot.productionEpoch+=1;c.pilot.stationProductionTicket=nil end
+    c.pilot.tycoonFlight=nil;c.pilot.tycoonQueued=nil;c.pilot.tycoonWork=nil
     if w.players[player.UserId]==c.pilot then
         if w.raid then w:raidDisconnect(c.pilot) end
         w.players[player.UserId]=nil
