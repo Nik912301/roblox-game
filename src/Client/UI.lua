@@ -156,6 +156,12 @@ end
 local function inOutlands(s)
     return settlementEnabled(s) and s.p.system==A.settlement.system
 end
+-- This is the server-authorized exact project target, not a district centre.
+local function activeStationCourse(s)
+    if not inOutlands(s) or s.mode~="space" or s.stationPending or not s.station.canProject then return end
+    local project=A.settlement.projects[s.station.projectId]
+    return project and project.course
+end
 local function arenaEnabled(s)
     return inOutlands(s) and A.settlement.arena.enabled
 end
@@ -1259,6 +1265,7 @@ local function progress(region)
     return n.."/"..total
 end
 local function setCourse(site)
+    if site.stationProject and activeStationCourse(snap)~=site then return end
     if object and object~=site then
         object=nil
         hud.detail.Visible=false
@@ -1354,8 +1361,13 @@ local function drawSettlementGuide(panel)
         label(panel,28,196,879,30,"Подтверждение сохранения • подождите",17,amber)
     elseif q.canProject and project then
         label(panel,28,196,879,30,q.projectObjective,16,steel)
-        label(panel,28,232,879,30,"У метки проекта остановитесь (X), затем F.",17,ice)
-        button(panel,28,276,425,42,"Курс к "..system.byId[project.site].name,function() setCourse(system.byId[project.site]) end,true)
+        local course=activeStationCourse(snap)
+        if course then
+            label(panel,28,232,879,30,"Автопилот остановится у точки проекта. Затем нажмите F.",17,ice)
+            button(panel,28,276,510,42,"Курс к проекту: "..q.projectTitle,function() setCourse(course) end,true)
+        else
+            label(panel,28,232,879,30,"Точная точка проекта пока недоступна.",17,amber)
+        end
     end
     label(panel,28,344,879,30,"Обратный шлюз: безопасный выход, остановитесь и нажмите F.",17,steel)
     button(panel,28,389,425,45,"Курс: Обратный шлюз",function() setCourse(system.byId.gate) end,false,ice)
@@ -1685,16 +1697,22 @@ drawMap=function()
     local rareId,rareStage=snap.rareEvent,snap.rareStage
     local rareRow=A.rareEvents[rareId or 0]
     local rareButton
+    local stationCourse=activeStationCourse(snap)
     if rareRow then
         local dest=rareStage=="return" and system.byId[rareRow.retreat] or rareRow.site
         rareButton=button(panel,450,496,451,24,"",function() setCourse(dest) end,false,amber)
+    elseif stationCourse then
+        local px,py=project(stationCourse.pos)
+        local dot=box(chart,px-4,py-4,8,8,amber)
+        dot.Rotation=45
+        button(panel,450,496,451,24,"Проект: "..stationCourse.name.." • курс",function() setCourse(stationCourse) end,true,amber)
     else
         label(panel,450,500,451,17,"Автопилот   /   ручное управление отменяет маршрут",13,steel)
     end
     local ship=box(chart,0,0,10,10,amber)
     ship.Rotation=45
     refreshMap=function()
-        if rareId~=snap.rareEvent or rareStage~=snap.rareStage then drawMap() layoutPanels() return end
+        if rareId~=snap.rareEvent or rareStage~=snap.rareStage or stationCourse~=activeStationCourse(snap) then drawMap() layoutPanels() return end
         if rareButton then
             rareButton.Text=rareStage=="return" and ("СДАТЬ  •  "..system.byId[rareRow.retreat].name) or (rareRow.name.."  •  курс  /  "..math.ceil((snap.rareSeconds or 0)/60).." мин")
         end
@@ -1974,7 +1992,9 @@ end
 -- eligible only while the matching authoritative objective is still active.
 local function validObject(site,s)
     if not site or not site.index or system.courses[site.index]~=site then return false end
-    if site.archive then
+    if site.stationProject then
+        return activeStationCourse(s)==site
+    elseif site.archive then
         local row=A.archiveNext(s.p)
         return row~=nil and row.system==system.id and row.site==site
     elseif site.rare then
@@ -1992,7 +2012,7 @@ function UI.go()
     if not snap or mapOpen or snap.mode~="space" then return end
     if object and object.index and not validObject(object,snap) then return end
     local site=courseChoice()
-    if site and (not (site.archive or site.rare) or validObject(site,snap)) then send("nav",site.index) end
+    if site and (not (site.archive or site.rare or site.stationProject) or validObject(site,snap)) then send("nav",site.index) end
 end
 
 -- The navigator only sees charted sites and the next surface objective.
@@ -2075,6 +2095,8 @@ function UI.pickObject()
         end
         addMarker(A.archiveNext(snap.p))
         addMarker(A.rareEvents[snap.rareEvent or 0])
+        local stationCourse=activeStationCourse(snap)
+        if stationCourse and validObject(stationCourse,snap) then add(stationCourse) end
         table.sort(choices,function(a,b)
             if a.score==b.score then return a.site.index<b.site.index end
             return a.score<b.score
@@ -2438,7 +2460,7 @@ function UI.update(s)
     hud.speed.Text=math.floor(s.speed).." м/с"..(not surface and stats.rockets>0 and "   R "..s.ammo or "")
     if s.nav and system.byId[s.nav] then selected=system.byId[s.nav].index end
     local selectedSite=system.courses[selected]
-    if not s.nav and selectedSite and (selectedSite.rare or selectedSite.archive) and not validObject(selectedSite,s) then selected=1 end
+    if not s.nav and selectedSite and (selectedSite.rare or selectedSite.archive or selectedSite.stationProject) and not validObject(selectedSite,s) then selected=1 end
     local dest=s.nav and system.courses[selected] or courseChoice()
     local remaining,phase,eta,zoneHint=A.transit(s,stats)
     local distance=remaining or (dest.pos-s.pos).Magnitude
@@ -2541,13 +2563,21 @@ function UI.update(s)
         elseif inOutlands(s) then
             local q=s.station
             local project=q.canProject and q.projectId and A.settlement.projects[q.projectId]
+            local course=activeStationCourse(s)
             hud.returnToPort.Text="H   Порт"
             if site and site.id=="gate" then hud.near.Text="F   Обратно: "..A.systems[system.byId.gate.to].name end
-            if not s.nav and project and (s.pos-project.pos).Magnitude<=project.radius then
+            if course and s.nav==course.id then
+                hud.job.Text=q.projectTitle.." • курс к точке"
+            elseif not s.nav and project and (s.pos-project.pos).Magnitude<=project.radius then
                 hud.job.Text=q.projectTitle
                 hud.near.Text=s.stationPending and "Сохранение • подождите" or s.speed>A.surveySpeed and "X   Остановитесь у проекта"
                     or s.stationProject==q.projectId and s.stationProgress~=nil and (s.stationProgress>=1 and "F   Завершить проект" or "Работа  "..math.floor(s.stationProgress*100).."%")
                     or "F   Начать проект"
+            elseif course and not s.nav and selected==course.index then
+                hud.job.Text=q.projectTitle
+                if not site or site.id~="port" and site.id~="gate" then
+                    hud.near.Text="К точке проекта • "..lengthText((s.pos-course.pos).Magnitude)
+                end
             end
             if arenaEnabled(s) and s.stationArenaCanJoin then hud.action.Text="PvP / вход"
             elseif arenaEnabled(s) and s.stationArenaCanLeave then hud.action.Text="PvP / выход" end
@@ -2711,14 +2741,11 @@ function UI.render(cam,contacts)
         mark("sample",pos,"Образец  "..math.floor((pos-s.pos).Magnitude).." м",amber,true,cam,w,h)
         blip("sample",pos,amber)
     elseif s.mode=="space" then
-        if inOutlands(s) and not s.nav then
-            local q=s.station
-            local project=q.canProject and q.projectId and A.settlement.projects[q.projectId]
-            if project then
-                local id="stationProject:"..q.projectId
-                blip(id,project.pos,ice)
-                mark(id,project.pos,q.projectTitle.."  "..lengthText((project.pos-s.pos).Magnitude),ice,true,cam,w,h)
-            end
+        local stationCourse=activeStationCourse(s)
+        if stationCourse and (not s.nav or s.nav==stationCourse.id) then
+            local id=stationCourse.id
+            blip(id,stationCourse.pos,amber)
+            mark(id,stationCourse.pos,stationCourse.name.."  "..lengthText((stationCourse.pos-s.pos).Magnitude),amber,true,cam,w,h)
         end
         if inRaid(s) and s.raid.optIn then
             for _,m in ipairs(s.raid.markers or {}) do
@@ -2747,7 +2774,7 @@ function UI.render(cam,contacts)
             blip(archive.id,archive.pos,ice)
             mark(archive.id,archive.pos,archive.name.."  "..lengthText((archive.pos-s.pos).Magnitude),ice,false,cam,w,h)
         end
-        if signal and signal.index>100 and (not (signal.archive or signal.rare) or validObject(signal,s)) then
+        if signal and signal.index>100 and not signal.stationProject and (not (signal.archive or signal.rare) or validObject(signal,s)) then
             blip(signal.id,signal.pos,amber)
             mark(signal.id,signal.pos,signal.name.."  "..lengthText((signal.pos-s.pos).Magnitude),amber,true,cam,w,h)
         end

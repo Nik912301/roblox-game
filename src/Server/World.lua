@@ -386,12 +386,22 @@ local function stationArenaReady(w,s)
         and s.world==w and w.players[s.id]==s and s.hp>0 and (s.mode=="dock" or (s.mode=="space" and not s.nav
             and s.vel.Magnitude<=A.surveySpeed and (s.pos-cfg.arena.staging).Magnitude<=cfg.arena.stagingR and A.protected(w.system,s.pos)))
 end
-local function stationProject(w,s)
-    if not Profile.settlementAccess(s.p) or not Profile.settlementDistrict(s.p.settlementDistrict) or s.world~=w or w.players[s.id]~=s or s.hp<=0 or s.mode~="space" then return end
+local function currentStationProject(w,s)
+    if w.system.id~=A.settlement.system or not Profile.settlementAccess(s.p) or not Profile.settlementDistrict(s.p.settlementDistrict)
+        or s.world~=w or w.players[s.id]~=s or s.hp<=0 or s.mode~="space" then return end
     local Rules=require(game.ReplicatedStorage.Perigee.SettlementRules)
     local row,ready=Rules.project(s.p)
     local point=row and A.settlement.projects[row.id]
-    if ready and point and (s.pos-point.pos).Magnitude<=point.radius and A.protected(w.system,s.pos) then
+    if ready and point then return row,point end
+end
+local function stationCourseReady(w,s,site)
+    local row,point=currentStationProject(w,s)
+    return row and point.course==site and row.id==site.stationProject and not s.saving
+        and not (s.claimPending and s.claimPending())
+end
+local function stationProject(w,s)
+    local row,point=currentStationProject(w,s)
+    if row and (s.pos-point.pos).Magnitude<=point.radius and A.protected(w.system,s.pos) then
         return row,not s.nav and s.vel.Magnitude<=A.surveySpeed
     end
 end
@@ -721,6 +731,7 @@ function World:command(s,cmd,arg)
             if site.rare and A.rareOpen(s.p,self:rareNow())~=A.rareById[site.id] then self:note(s,"Радиосигнал недоступен") return end
             if site.archive and A.archiveNext(s.p)~=A.archiveById[site.id] then self:note(s,"Сначала предыдущая архивная запись") return end
             if site.boss and (not A.bossEligible(s.p) or s.p.completed[A.bossChallenge.receipt]) then self:note(s,"Элита: допуск от 250 защиты; одно прохождение") return end
+            if site.stationProject and not stationCourseReady(self,s,site) then self:note(s,"Проект станции недоступен") return end
             s.nav,s.track=site.id,false
             s.pvpTarget=nil
             s.input={}
@@ -874,6 +885,7 @@ function World:step(dt)
         elseif s.mode~="dock" then
             s.rescuedOre=s.p.ore
             local destination=s.nav and self.system.byId[s.nav]
+            if destination and destination.stationProject and not stationCourseReady(self,s,destination) then s.nav=nil; destination=nil; self:note(s,"Проект станции недоступен") end
             if destination and destination.rare and A.rareOpen(s.p,self:rareNow())~=A.rareById[destination.id] then
                 s.nav=nil
                 self:note(s,"Радиосигнал погас  /  H безопасный порт")

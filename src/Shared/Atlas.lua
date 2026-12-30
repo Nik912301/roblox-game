@@ -582,6 +582,19 @@ Atlas.signalById={}
 for _,sys in pairs(Atlas.systems) do
     sys.courses=table.clone(sys.sites)
 end
+-- Project courses use the actual interaction volume, not the district centre.
+-- They are private navigation destinations, never extra survey/map sites.
+if settlement.enabled then
+    for _,row in ipairs({
+        {project="survey",id="stationSurvey",index=105,name="Сверка маяка"},
+        {project="terminal",id="stationTerminal",index=106,name="Ввод терминала"},
+    }) do
+        local point=settlement.projects[row.project]
+        local site={id=row.id,index=row.index,pos=point.pos,radius=point.radius,stop=120,tag="ПРОЕКТ",name=row.name,stationProject=row.project}
+        assert(not region.courses[site.index] and not region.byId[site.id],"duplicate station project course")
+        region.courses[site.index],region.byId[site.id],point.course=site,site,site
+    end
+end
 for n,row in ipairs(Atlas.signals) do
     local zone=Atlas.patrols[row.zone]
     zone.risk=n

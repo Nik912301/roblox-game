@@ -231,3 +231,8 @@ Place SHA256: 2bb4694a8b26fceb6fed0fd486e5d352bb53b9745dbed217666edeed0191ab7a
 Extended exit 0; exact place unchanged; 133.19s. 57 Luau files; 135 layout cases, 15202 views, 165121 bounds; 416 routes, 100 round trips, 6 Ash legs.
 Targeted exact-source checks PASSED: repeat raid actual Main on/off/raid off and actual modules; V1 to V3 migration, lost reserve/sale ACK, rolling cap, rejoin, late sale, release and rollback; pending evacuation; mission and upgrade trees (two sizes), raid UI, nebula bounds/smoothing and gate optics; repeat pure policy boundaries. No live Roblox Studio or network DataStore test.
 Extended log SHA256: 82fa14f1d1d1deacedeca8ca4144cae4f6fdeeac7d292f083c3f855978b4a1bc
+
+
+ASH NEBULA NAV HOTFIX - PASS
+Place SHA256: cd2e1a4cbf34a7f44f959e862c03aac4ae0ed3b4c6e31076a4dcec641ae18290
+Station project actual route and interaction: 30 routes, 3 districts x 2 hulls, max arrival 122.822 m < 170m. F, 8s timer, stale route cancellation, wrong/completed project/auth rejected, prices unchanged. UI 640x360 and 1455x805 exact route, pending stale guards, map and arrival prompts. Rechecked 57 Luau compilation, 135 layout cases, FlightQA, 416 routes and 100 round trips, repeat raid Main migration/reserve/rejoin/PvP/sale/lease. All targeted exits 0. No live Studio, network data or audio test performed.
