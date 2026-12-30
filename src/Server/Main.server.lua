@@ -107,11 +107,14 @@ Run.Heartbeat:Connect(function(dt)
     if clockWorld.time>saveAt then
         saveAt=clockWorld.time+55
         for player,c in pairs(clients) do
+            if c.pilot.world.players[player.UserId]~=c.pilot then continue end
             task.spawn(function()
+                -- Scheduling may cross a leave or a same-ID replacement.
+                if clients[player]~=c or c.pilot.world.players[player.UserId]~=c.pilot then return end
                 Profile.remember(c.pilot)
                 local hadClaim=Storage.claimPending(player)
                 local saved=Storage.save(player,c.pilot.p,false)
-                if clients[player] then
+                if clients[player]==c and c.pilot.world.players[player.UserId]==c.pilot then
                     if hadClaim and not Storage.claimPending(player) then
                         c.pilot.stats=require(root.Atlas).stats(c.pilot.p)
                         c.pilot.world:note(c.pilot,"Сохранение восстановлено. Повторите действие.")

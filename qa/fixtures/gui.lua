@@ -156,6 +156,49 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
         help["К модулям"]()
         verify()["Помощь пилоту"]()
         verify()["К контрактам"]()
+        if profile.system=="thalas" and (cases==1 or (X==640 and Y==360 and kind=="none")) then
+            local priorCompleted,priorSail,priorEnding,priorChapter,priorPostal=profile.completed,profile.sail,profile.ending,profile.chapter2,profile.postal
+            local priorJade=profile.seen.jade
+            profile.completed={} profile.sail=false profile.ending=nil profile.seen.jade=true
+            s.seq+=1 UI.update(s)
+            assert(verify()["Реле Арки"])()
+            assert(not issued,"opening the relay journal starts flight")
+            assert(verify()["Связь Арки ≤13.5 с  •  Начать"])()
+            assert(issued=="speedRelay")
+            issued,index=nil,nil
+            -- Late postal routing must not hide this optional journal entry.
+            profile.sail=true profile.ending="public"
+            profile.chapter2=table.clone(priorChapter) profile.chapter2.done={C10=true}
+            profile.postal={step=0}
+            s.seq+=1 UI.update(s)
+            assert(verify()["Реле Арки"])()
+            assert(verify()["Связь Арки ≤13.5 с  •  Начать"] and not issued)
+            profile.completed[A.speedRelay.receipt]=true
+            s.seq+=1 UI.update(s)
+            assert(hasLesson(root,"✓ "..A.speedRelay.title.."  /  проверка Арки"))
+            assert(not verify()["Связь Арки ≤13.5 с  •  Начать"])
+            local safe,danger,zone,risk,pvp=s.safe,s.danger,s.zone,s.risk,s.pvp
+            local function hasPart(item,part)
+                if not item.Visible then return false end
+                if item.class=="TextLabel" and string.find(item.Text,part,1,true) then return true end
+                for _,child in ipairs(item.children) do if hasPart(child,part) then return true end end
+                return false
+            end
+            profile.completed[A.speedRelay.receipt]=nil
+            s.mode="space" s.safe=true s.danger=false s.zone=nil s.pvp=nil
+            s.speedRelayLeft=12.4 s.seq+=1 UI.update(s)
+            assert(hasPart(root,"Реле 12.4 с"))
+            s.speedRelayLeft=8 UI.update(s)
+            assert(hasPart(root,"Реле 8.0 с") and not hasPart(root,"Реле 12.4 с"))
+            s.safe=false s.danger=true s.zone="Опасность" s.risk=3 UI.update(s)
+            assert(not hasPart(root,"Реле 8.0 с"),"timer hid the danger cue")
+            s.speedRelayLeft=nil s.mode="dock" s.safe,s.danger,s.zone,s.risk,s.pvp=safe,danger,zone,risk,pvp
+            profile.completed,profile.sail,profile.ending,profile.chapter2,profile.postal=priorCompleted,priorSail,priorEnding,priorChapter,priorPostal
+            profile.seen.jade=priorJade
+            s.seq+=1 UI.update(s)
+            assert(verify()["Задания"])()
+            assert(not issued)
+        end
         if cases==1 and profile.system=="nacre" then
             local contracts=verify()
             assert(contracts["Занято"] and not contracts["Принять"],"other contracts look available")
@@ -647,6 +690,17 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
                 issued=nil
                 b["N  Объект"]()
                 assert(not issued,"select must not send")
+                if cases==1 or (X==640 and Y==360 and kind=="none") then
+                    assert(hasLesson(root,"ПОРТ  •  G Курс  •  Q Метка"),"Q hint missing")
+                    UI.shareWaypoint()
+                    assert(issued=="waypoint" and index==1 and not s.nav,"Q changed route or wrong site")
+                    issued,index=nil,nil
+                    local prior=camera.WorldToViewportPoint
+                    camera.WorldToViewportPoint=function() return {X=0,Y=0,Z=-1},false end
+                    UI.shareWaypoint()
+                    assert(not issued,"hidden object pinged")
+                    camera.WorldToViewportPoint=prior
+                end
                 verify()["Стыковка"]()
                 assert(issued=="use")
                 issued=nil
@@ -754,6 +808,18 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
         end
         assert(b["M   Карта"])()
         UI.update(s)
+        if cases==1 or (X==640 and Y==360 and kind=="none") then
+            s.waypointSite,s.waypointSeconds="port",8
+            UI.update(s)
+            assert(hasLesson(root,"Метка системы: "..A.systems[profile.system].byId.port.name.."  •  8 с"))
+            s.waypointSeconds=7
+            UI.update(s)
+            assert(hasLesson(root,"Метка системы: "..A.systems[profile.system].byId.port.name.."  •  7 с"),"marker timer stale")
+            s.waypointSite,s.waypointSeconds=nil,nil
+            UI.update(s)
+            assert(not hasLesson(root,"Метка системы: "..A.systems[profile.system].byId.port.name.."  •  7 с"))
+            verify()
+        end
         if profile.system=="thalas" and (cases==1 or (X==640 and Y==360 and kind=="none")) then
             assert(hasLesson(root,"Открыто: Руна  •  P3/P4 PvP"),"unlocked arch not warned")
             local prior=profile.seen.jade

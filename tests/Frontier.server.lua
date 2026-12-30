@@ -1050,3 +1050,89 @@ do
     assert(not Profile.read(nil).completed[rule.receipt])
     print("PASS civil relay: two profiles, safe 120-320, active nav/port/archive preserved, no rewards, one-time save")
 end
+
+-- COOP WAYPOINT: anonymous current-system ordinary sites, never an automatic course.
+do
+    local net=World.network()
+    local w=net.nacre
+    local function pilot(id,sys)
+        local p=Profile.new()
+        p.system=sys
+        local s=net[sys]:add(id,"Pilot "..id,p,"test")
+        net[sys]:command(s,"launch")
+        return s,p
+    end
+    local a,pa=pilot(201,"nacre")
+    local b,pb=pilot(202,"nacre")
+    local c,pc=pilot(203,"nacre")
+    local d,pd=pilot(204,"thalas")
+    local belt,port=w.system.byId.belt,w.system.byId.port
+    -- Reject locked gates, unknown landmarks/discoveries, temporary markers and stale actor.
+    w:command(a,"waypoint",w.system.byId.gate.index)
+    w:command(a,"waypoint",w.system.byId.ice.index)
+    w:command(a,"waypoint",w.system.byId.lab.index)
+    w:command(a,"waypoint",127)
+    w:command(a,"waypoint",124)
+    w:command(a,"waypoint",101)
+    w:command(a,"waypoint",0)
+    w.players[a.id]=nil
+    w:command(a,"waypoint",belt.index)
+    assert(not w.waypoint)
+    w.players[a.id]=a
+    a.nav="port"
+    a.target=1
+    w:command(a,"waypoint",belt.index)
+    assert(a.nav=="port" and a.target==1 and w:snapshot(b).waypointSite=="belt" and w:snapshot(c).waypointSeconds==8)
+    local answer=w:snapshot(b)
+    assert(answer.waypointSender==nil and answer.waypointPosition==nil and not d.world:snapshot(d).waypointSite)
+    w:command(b,"waypoint",port.index)
+    assert(w:snapshot(a).waypointSite=="belt","world spam")
+    w.time=8
+    assert(not w:snapshot(a).waypointSite,"marker did not expire")
+    w:command(b,"waypoint",port.index)
+    assert(not w:snapshot(a).waypointSite,"world cooldown")
+    w.time=12
+    w:command(a,"waypoint",port.index)
+    assert(not w:snapshot(a).waypointSite,"pilot cooldown")
+    local old=a
+    w.players[a.id]=nil
+    a,pa=pilot(201,"nacre")
+    w:command(a,"waypoint",port.index)
+    assert(not w:snapshot(a).waypointSite,"reconnect bypassed pilot cooldown")
+    w:command(old,"waypoint",belt.index)
+    assert(not w:snapshot(a).waypointSite,"old actor bypassed identity")
+    pb.visits.ice=true pc.visits.ice=true
+    w:command(b,"waypoint",w.system.byId.ice.index)
+    assert(w:snapshot(c).waypointSite=="ice" and not w:snapshot(a).waypointSite,"undiscovered receiver")
+    w.time=24
+    w:command(a,"waypoint",port.index)
+    assert(w:snapshot(a).waypointSite=="port")
+    pa.seen.lab=true
+    local gate=w.system.byId.gate
+    a.pos,a.vel,a.nav=gate.pos-gate.pos.Unit*gate.stop,Vector3.zero,nil
+    net.thalas.time=w.time -- shared server heartbeat advances all systems together
+    w:command(a,"use")
+    assert(a.world==net.thalas and not a.world:snapshot(a).waypointSite,"marker survived gate transition")
+    a.world:command(a,"waypoint",a.world.system.byId.port.index)
+    assert(not a.world:snapshot(a).waypointSite,"cross-system cooldown bypass")
+    -- A new system and PvP pockets remain isolated from cooperative markers.
+    local rune=net.rune
+    local x,px=pilot(301,"rune")
+    local y,py=pilot(302,"rune")
+    x.pos=A.patrols[10].pos
+    assert(A.pvpSector(rune.system,x.pos))
+    rune:command(x,"waypoint",rune.system.byId.port.index)
+    assert(not rune.waypoint)
+    rune:command(y,"waypoint",rune.system.byId.port.index)
+    assert(rune:snapshot(y).waypointSite=="port" and not rune:snapshot(x).waypointSite)
+    x.pos=Vector3.zero
+    assert(rune:snapshot(x).waypointSite=="port")
+    x.pos=A.patrols[10].pos
+    assert(not rune:snapshot(x).waypointSite,"marker survived PvP entry")
+    x.mode="surface"
+    assert(not rune:snapshot(x).waypointSite)
+    x.mode="dock"
+    rune:command(x,"waypoint",rune.system.byId.port.index)
+    assert(not rune:snapshot(x).waypointSite)
+    print("PASS cooperative waypoint: 4 profiles, known site, anonymous TTL8, world12/player20, old actor/rejoin, PvP/surface/system isolation, no nav")
+end

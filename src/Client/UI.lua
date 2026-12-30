@@ -296,6 +296,13 @@ local function market(body,p,stats)
 end
 
 local function journal(body,p)
+    local relay=A.speedRelay
+    local y=p.sail and 122 or 289
+    if p.completed[relay.receipt] then
+        label(body,0,y,408,24,"✓ "..relay.title.."  /  проверка Арки",14,ice,bold)
+    elseif A.speedRelayReady(p) then
+        button(body,0,y,408,24,"Связь Арки ≤"..relay.seconds.." с  •  Начать",function() send("speedRelay") end,false,ice)
+    end
     if p.sail then
         label(body,0,0,410,32,"Чьи огни видны из дома",22,ice,bold)
         label(body,0,45,410,22,"Запись наставницы",15,amber,bold)
@@ -362,6 +369,10 @@ dockPage=function(s)
     end
     if p.sail then button(panel,221,16,92,32,"K  Палата 7",UI.ward,false,ice) end
     button(panel,23,114,148,18,"Помощь пилоту",function() page=10 dockPage(snap) end,page==10,ice)
+    -- Journal can be opened locally even while J follows an active postal route.
+    if A.speedRelayReady(p) or p.completed[A.speedRelay.receipt] then
+        button(panel,179,114,148,18,"Реле Арки",function() page=7 dockPage(snap) end,page==7,ice)
+    end
     local body=box(panel,23,133,410,315,ink,1)
     local job=A.jobs[p.job]
     if page==1 then
@@ -810,6 +821,7 @@ drawMap=function()
     end
     local book=button(panel,562,18,123,32,"",function() switchPage(system.id) end,false,ice)
     button(panel,690,18,84,32,"Задачи",function() switchPage("jobs") end,false,ice)
+    local shared=label(panel,24,54,405,20,"",13,blue,bold)
     local chart=box(panel,24,78,405,405,shade)
     for i=1,8 do
         box(chart,i*45,0,1,405,edge,.49)
@@ -885,6 +897,8 @@ drawMap=function()
         local x,y=project(snap.pos)
         ship.Position=off(x-5,y-5)
         book.Text="L   Атлас    "..progress()
+        local waypoint=system.byId[snap.waypointSite]
+        shared.Text=waypoint and (snap.waypointSeconds or 0)>0 and ("Метка системы: "..waypoint.name.."  •  "..snap.waypointSeconds.." с") or ""
         for i,site in ipairs(system.sites) do
             local check=snap.p.visits and snap.p.visits[site.id] and "   •   открыто" or ""
             rows[i].Text=i.."   "..site.name.."   /   "..lengthText((site.pos-snap.pos).Magnitude)..check
@@ -1138,7 +1152,13 @@ local function displayObject()
     local distance=(snap.pos-object.pos).Magnitude
     hud.objectName.Text=object.name.."   ·   "..lengthText(distance)
     hud.objectTag.Text=object.id=="port" and "СТАНЦИЯ   /   РЫНОК" or object.tag
-    if object.index then hud.objectTag.Text..="    •    G   Курс" end
+    if object.index then
+        if not snap.pvp and A.sharedWaypoint(snap.p,system,object) then
+            hud.objectTag.Text=(object.id=="port" and "ПОРТ" or object.tag).."  •  G Курс  •  Q Метка"
+        else
+            hud.objectTag.Text..="    •    G   Курс"
+        end
+    end
     hud.objectUse.Text=distance<=object.radius and (object.id=="port" and "Стыковка" or "Взаимодействовать") or "Проложить курс"
 end
 -- A chart marker may be distant. Reject off-screen and hidden sites before cycling.
@@ -1168,6 +1188,10 @@ local function projected(cam,site)
         end
     end
     return (Vector2.new(point.X,point.Y)-cam.ViewportSize*.5).Magnitude
+end
+function UI.shareWaypoint()
+    if not snap or mapOpen or snap.mode~="space" or snap.pvp or not A.sharedWaypoint(snap.p,system,object) then return end
+    if projected(workspace.CurrentCamera,object) then send("waypoint",object.index) end
 end
 function UI.pickObject()
     if not snap or mapOpen or (snap.mode~="space" and snap.mode~="surface") then return end
@@ -1460,6 +1484,9 @@ function UI.update(s)
     elseif s.mode=="space" and system.id=="rune" and s.zone and (s.risk or 0)>=3 then
         zone="P"..s.risk.." PvP впереди  •  "..s.zone..(s.etaRisk and ("  •  "..s.etaRisk.." с") or "").."  /  H уход"
     end
+    if s.mode=="space" and s.safe and not s.danger and not s.pvp and s.speedRelayLeft~=nil then
+        zone..=("  •  Реле %.1f с  •  X отмена"):format(s.speedRelayLeft)
+    end
     hud.zone.TextColor3=(s.pvp or s.danger) and red or s.zone and amber or ice
     hud.zone.Text=s.mode=="down" and "АВАРИЙНОЕ ВОЗВРАЩЕНИЕ" or zone
     hud.tip.Visible=s.mode~="down"
@@ -1730,7 +1757,8 @@ function UI.render(cam,contacts)
         for i,v in ipairs(system.sites) do
             local dist=(v.pos-s.pos).Magnitude
             local main=s.nav==v.id or object==v or (not s.nav and not object and selected==i)
-            blip(v.id,v.pos,ice)
+            -- A passive dot colour must not replace the active route or selection.
+            blip(v.id,v.pos,not main and s.waypointSite==v.id and blue or ice)
             if (not s.target or s.nav) and (main or dist<950) and dist>70 and not (v.id=="rift" and dist<800) then
                 mark(v.id,v.pos,v.name.."  "..lengthText(dist),ice,main,cam,w,h)
             end

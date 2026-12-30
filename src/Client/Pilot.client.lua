@@ -84,6 +84,7 @@ Input.InputBegan:Connect(function(input,used)
     if k==key.C then toggleSteering()
     elseif k==key.N then release() UI.pickObject()
     elseif k==key.G then release() UI.go()
+    elseif k==key.Q then UI.shareWaypoint()
     elseif k==key.V and snap.mode=="space" then send("power")
     elseif k==key.H then release() send("home")
     elseif k==key.F then send("use")
@@ -311,6 +312,20 @@ remote.OnClientEvent:Connect(function(state,list,effects)
     apply(state,list,effects)
 end)
 
+-- Only show the local, authoritative scan already present in the snapshot.
+-- Completed scans (possibly awaiting confirmation) no longer need a sweep.
+local function scanProgress(state,own,transition,age)
+    if not own or transition or age>1 then return end
+    local progress
+    if state.mode=="space" then
+        progress=state.research or state.archiveProgress
+            or (state.rareStage=="scan" and state.rareProgress)
+    elseif state.mode=="surface" then
+        progress=state.scan
+    end
+    if type(progress)=="number" and progress>=0 and progress<1 then return progress end
+end
+
 local elapsed,helmBlend=0,0
 Run:BindToRenderStep("PerigeeCamera",Enum.RenderPriority.Camera.Value+5,function(dt)
     local cam=workspace.CurrentCamera
@@ -330,12 +345,16 @@ Run:BindToRenderStep("PerigeeCamera",Enum.RenderPriority.Camera.Value+5,function
     end
     elapsed+=dt
     if elapsed>=1/20 then
+        -- Mouse displacement scales with the actual accumulation window.
+        -- Keep the nominal 50 ms sensitivity at all render frame rates;
+        -- packet cadence and the keyboard's held axes are unchanged.
+        local mouseScale=(1/20)/elapsed
         elapsed=0
         if active then
             send("input",{
                 held(key.W)-held(key.S),
-                held(key.D)-held(key.A)+held(key.Right)-held(key.Left)+mx/24,
-                held(key.Up)-held(key.Down)+my/24,
+                held(key.D)-held(key.A)+held(key.Right)-held(key.Left)+mx/24*mouseScale,
+                held(key.Up)-held(key.Down)+my/24*mouseScale,
                 0, -- Reserved for older clients.
                 held(key.X)>0,held(key.LeftShift)>0,firing or held(key.B)>0,
             })
@@ -374,7 +393,7 @@ Run:BindToRenderStep("PerigeeCamera",Enum.RenderPriority.Camera.Value+5,function
     cam.CFrame*=CFrame.new(0,0,3*warp)*CFrame.Angles(0,0,.027*warp)
     local visibleShip=displayedShip()
     visibleShip:PivotTo(pose)
-    if visibleShip==ship then Fx.scan(ship,snap.research or snap.scan) end
+    Fx.scan(ship,scanProgress(snap,visibleShip==ship,queued~=nil,os.clock()-receivedAt))
     cam.Focus=pose
     UI.render(cam,contacts)
 end)

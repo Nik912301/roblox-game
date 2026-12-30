@@ -15,6 +15,7 @@ function Flight.loss(s)
 end
 
 function Flight.reset(s)
+    s.salvagePending=nil
     Flight.loss(s)
     s.lossApplied=nil
     Profile.remember(s)
@@ -47,6 +48,7 @@ function Flight.launch(s)
 end
 
 function Flight.land(s)
+    s.salvagePending=nil
     s.mode,s.pos,s.vel,s.dir="surface",A.surface,zero,front
     s.target,s.nav,s.track=nil,nil,false
     s.input={}

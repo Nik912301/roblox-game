@@ -500,6 +500,12 @@ end
 -- A one-time civic radio log from existing moving cargo traffic.
 Atlas.civilRelay={system="thalas",receipt="civil:thalassRelay",minimum=120,maximum=320,
     log="Артель сверяет безопасные пути для гражданских рейсов."}
+-- Optional speed certification along an existing protected course.
+Atlas.speedRelay={system="thalas",site="arch",seconds=13.5,receipt="challenge:fastRelay",title="Быстрая связь"}
+function Atlas.speedRelayReady(p)
+    local row=Atlas.speedRelay
+    return p.system==row.system and p.seen.jade==true and not p.completed[row.receipt]
+end
 Atlas.rareEvents={
     {id="rareRescue",system="nacre",zone=5,name="SOS: эвакуация",offset=0,seconds=4,radius=190,stop=125,reward=15,retreat="port",action="Забрать капсулу",delivered="Экипаж спасён"},
     {id="rareCourier",system="thalas",zone=8,name="Потерянный курьер",offset=300,seconds=7,radius=220,stop=150,reward=24,retreat="gate",action="Считать грузовой журнал",delivered="Журнал передан Дозору"},
@@ -631,6 +637,17 @@ function Atlas.pvpSector(sys,pos)
     if zone and (zone.id=="runeWatch" or zone.id=="runeDen") then return zone end
 end
 Atlas.pvpReach=520 -- abstract gameplay interaction distance, not projectile physics
+-- Shared markers identify only ordinary sites each receiving pilot already
+-- knows; they never disclose a dynamic objective or an actor's position.
+function Atlas.sharedWaypoint(p,sys,site)
+    if not site or p.system~=sys.id or not site.index or sys.sites[site.index]~=site
+        or site.id=="rift" or site.id=="wreck" then return false end
+    if site.to and (not p.seen.lab or (site.key and not p.seen[site.key])) then return false end
+    if site.landmark and not (p.visits and p.visits[site.id]) then return false end
+    if Atlas.discoveries[site.id] and not p.seen[site.id] then return false end
+    if site.id=="echo" and not p.seen.echo then return false end
+    return true
+end
 -- Predict the closest point on the current velocity segment. Do not
 -- warn pilots flying parallel to, or away from, the danger area.
 function Atlas.warning(p,pos,velocity,now)

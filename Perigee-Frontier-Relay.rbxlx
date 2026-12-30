@@ -30487,6 +30487,7 @@ Input.InputBegan:Connect(function(input,used)
     if k==key.C then toggleSteering()
     elseif k==key.N then release() UI.pickObject()
     elseif k==key.G then release() UI.go()
+    elseif k==key.Q then UI.shareWaypoint()
     elseif k==key.V and snap.mode=="space" then send("power")
     elseif k==key.H then release() send("home")
     elseif k==key.F then send("use")
@@ -30714,6 +30715,20 @@ remote.OnClientEvent:Connect(function(state,list,effects)
     apply(state,list,effects)
 end)
 
+-- Only show the local, authoritative scan already present in the snapshot.
+-- Completed scans (possibly awaiting confirmation) no longer need a sweep.
+local function scanProgress(state,own,transition,age)
+    if not own or transition or age&gt;1 then return end
+    local progress
+    if state.mode=="space" then
+        progress=state.research or state.archiveProgress
+            or (state.rareStage=="scan" and state.rareProgress)
+    elseif state.mode=="surface" then
+        progress=state.scan
+    end
+    if type(progress)=="number" and progress&gt;=0 and progress&lt;1 then return progress end
+end
+
 local elapsed,helmBlend=0,0
 Run:BindToRenderStep("PerigeeCamera",Enum.RenderPriority.Camera.Value+5,function(dt)
     local cam=workspace.CurrentCamera
@@ -30733,12 +30748,16 @@ Run:BindToRenderStep("PerigeeCamera",Enum.RenderPriority.Camera.Value+5,function
     end
     elapsed+=dt
     if elapsed&gt;=1/20 then
+        -- Mouse displacement scales with the actual accumulation window.
+        -- Keep the nominal 50 ms sensitivity at all render frame rates;
+        -- packet cadence and the keyboard's held axes are unchanged.
+        local mouseScale=(1/20)/elapsed
         elapsed=0
         if active then
             send("input",{
                 held(key.W)-held(key.S),
-                held(key.D)-held(key.A)+held(key.Right)-held(key.Left)+mx/24,
-                held(key.Up)-held(key.Down)+my/24,
+                held(key.D)-held(key.A)+held(key.Right)-held(key.Left)+mx/24*mouseScale,
+                held(key.Up)-held(key.Down)+my/24*mouseScale,
                 0, -- Reserved for older clients.
                 held(key.X)&gt;0,held(key.LeftShift)&gt;0,firing or held(key.B)&gt;0,
             })
@@ -30777,7 +30796,7 @@ Run:BindToRenderStep("PerigeeCamera",Enum.RenderPriority.Camera.Value+5,function
     cam.CFrame*=CFrame.new(0,0,3*warp)*CFrame.Angles(0,0,.027*warp)
     local visibleShip=displayedShip()
     visibleShip:PivotTo(pose)
-    if visibleShip==ship then Fx.scan(ship,snap.research or snap.scan) end
+    Fx.scan(ship,scanProgress(snap,visibleShip==ship,queued~=nil,os.clock()-receivedAt))
     cam.Focus=pose
     UI.render(cam,contacts)
 end)
@@ -31801,6 +31820,13 @@ local function market(body,p,stats)
 end
 
 local function journal(body,p)
+    local relay=A.speedRelay
+    local y=p.sail and 122 or 289
+    if p.completed[relay.receipt] then
+        label(body,0,y,408,24,"✓ "..relay.title.."  /  проверка Арки",14,ice,bold)
+    elseif A.speedRelayReady(p) then
+        button(body,0,y,408,24,"Связь Арки ≤"..relay.seconds.." с  •  Начать",function() send("speedRelay") end,false,ice)
+    end
     if p.sail then
         label(body,0,0,410,32,"Чьи огни видны из дома",22,ice,bold)
         label(body,0,45,410,22,"Запись наставницы",15,amber,bold)
@@ -31867,6 +31893,10 @@ dockPage=function(s)
     end
     if p.sail then button(panel,221,16,92,32,"K  Палата 7",UI.ward,false,ice) end
     button(panel,23,114,148,18,"Помощь пилоту",function() page=10 dockPage(snap) end,page==10,ice)
+    -- Journal can be opened locally even while J follows an active postal route.
+    if A.speedRelayReady(p) or p.completed[A.speedRelay.receipt] then
+        button(panel,179,114,148,18,"Реле Арки",function() page=7 dockPage(snap) end,page==7,ice)
+    end
     local body=box(panel,23,133,410,315,ink,1)
     local job=A.jobs[p.job]
     if page==1 then
@@ -32315,6 +32345,7 @@ drawMap=function()
     end
     local book=button(panel,562,18,123,32,"",function() switchPage(system.id) end,false,ice)
     button(panel,690,18,84,32,"Задачи",function() switchPage("jobs") end,false,ice)
+    local shared=label(panel,24,54,405,20,"",13,blue,bold)
     local chart=box(panel,24,78,405,405,shade)
     for i=1,8 do
         box(chart,i*45,0,1,405,edge,.49)
@@ -32390,6 +32421,8 @@ drawMap=function()
         local x,y=project(snap.pos)
         ship.Position=off(x-5,y-5)
         book.Text="L   Атлас    "..progress()
+        local waypoint=system.byId[snap.waypointSite]
+        shared.Text=waypoint and (snap.waypointSeconds or 0)&gt;0 and ("Метка системы: "..waypoint.name.."  •  "..snap.waypointSeconds.." с") or ""
         for i,site in ipairs(system.sites) do
             local check=snap.p.visits and snap.p.visits[site.id] and "   •   открыто" or ""
             rows[i].Text=i.."   "..site.name.."   /   "..lengthText((site.pos-snap.pos).Magnitude)..check
@@ -32643,7 +32676,13 @@ local function displayObject()
     local distance=(snap.pos-object.pos).Magnitude
     hud.objectName.Text=object.name.."   ·   "..lengthText(distance)
     hud.objectTag.Text=object.id=="port" and "СТАНЦИЯ   /   РЫНОК" or object.tag
-    if object.index then hud.objectTag.Text..="    •    G   Курс" end
+    if object.index then
+        if not snap.pvp and A.sharedWaypoint(snap.p,system,object) then
+            hud.objectTag.Text=(object.id=="port" and "ПОРТ" or object.tag).."  •  G Курс  •  Q Метка"
+        else
+            hud.objectTag.Text..="    •    G   Курс"
+        end
+    end
     hud.objectUse.Text=distance&lt;=object.radius and (object.id=="port" and "Стыковка" or "Взаимодействовать") or "Проложить курс"
 end
 -- A chart marker may be distant. Reject off-screen and hidden sites before cycling.
@@ -32673,6 +32712,10 @@ local function projected(cam,site)
         end
     end
     return (Vector2.new(point.X,point.Y)-cam.ViewportSize*.5).Magnitude
+end
+function UI.shareWaypoint()
+    if not snap or mapOpen or snap.mode~="space" or snap.pvp or not A.sharedWaypoint(snap.p,system,object) then return end
+    if projected(workspace.CurrentCamera,object) then send("waypoint",object.index) end
 end
 function UI.pickObject()
     if not snap or mapOpen or (snap.mode~="space" and snap.mode~="surface") then return end
@@ -32965,6 +33008,9 @@ function UI.update(s)
     elseif s.mode=="space" and system.id=="rune" and s.zone and (s.risk or 0)&gt;=3 then
         zone="P"..s.risk.." PvP впереди  •  "..s.zone..(s.etaRisk and ("  •  "..s.etaRisk.." с") or "").."  /  H уход"
     end
+    if s.mode=="space" and s.safe and not s.danger and not s.pvp and s.speedRelayLeft~=nil then
+        zone..=("  •  Реле %.1f с  •  X отмена"):format(s.speedRelayLeft)
+    end
     hud.zone.TextColor3=(s.pvp or s.danger) and red or s.zone and amber or ice
     hud.zone.Text=s.mode=="down" and "АВАРИЙНОЕ ВОЗВРАЩЕНИЕ" or zone
     hud.tip.Visible=s.mode~="down"
@@ -33235,7 +33281,8 @@ function UI.render(cam,contacts)
         for i,v in ipairs(system.sites) do
             local dist=(v.pos-s.pos).Magnitude
             local main=s.nav==v.id or object==v or (not s.nav and not object and selected==i)
-            blip(v.id,v.pos,ice)
+            -- A passive dot colour must not replace the active route or selection.
+            blip(v.id,v.pos,not main and s.waypointSite==v.id and blue or ice)
             if (not s.target or s.nav) and (main or dist&lt;950) and dist&gt;70 and not (v.id=="rift" and dist&lt;800) then
                 mark(v.id,v.pos,v.name.."  "..lengthText(dist),ice,main,cam,w,h)
             end
@@ -34860,6 +34907,12 @@ end
 -- A one-time civic radio log from existing moving cargo traffic.
 Atlas.civilRelay={system="thalas",receipt="civil:thalassRelay",minimum=120,maximum=320,
     log="Артель сверяет безопасные пути для гражданских рейсов."}
+-- Optional speed certification along an existing protected course.
+Atlas.speedRelay={system="thalas",site="arch",seconds=13.5,receipt="challenge:fastRelay",title="Быстрая связь"}
+function Atlas.speedRelayReady(p)
+    local row=Atlas.speedRelay
+    return p.system==row.system and p.seen.jade==true and not p.completed[row.receipt]
+end
 Atlas.rareEvents={
     {id="rareRescue",system="nacre",zone=5,name="SOS: эвакуация",offset=0,seconds=4,radius=190,stop=125,reward=15,retreat="port",action="Забрать капсулу",delivered="Экипаж спасён"},
     {id="rareCourier",system="thalas",zone=8,name="Потерянный курьер",offset=300,seconds=7,radius=220,stop=150,reward=24,retreat="gate",action="Считать грузовой журнал",delivered="Журнал передан Дозору"},
@@ -34991,6 +35044,17 @@ function Atlas.pvpSector(sys,pos)
     if zone and (zone.id=="runeWatch" or zone.id=="runeDen") then return zone end
 end
 Atlas.pvpReach=520 -- abstract gameplay interaction distance, not projectile physics
+-- Shared markers identify only ordinary sites each receiving pilot already
+-- knows; they never disclose a dynamic objective or an actor's position.
+function Atlas.sharedWaypoint(p,sys,site)
+    if not site or p.system~=sys.id or not site.index or sys.sites[site.index]~=site
+        or site.id=="rift" or site.id=="wreck" then return false end
+    if site.to and (not p.seen.lab or (site.key and not p.seen[site.key])) then return false end
+    if site.landmark and not (p.visits and p.visits[site.id]) then return false end
+    if Atlas.discoveries[site.id] and not p.seen[site.id] then return false end
+    if site.id=="echo" and not p.seen.echo then return false end
+    return true
+end
 -- Predict the closest point on the current velocity segment. Do not
 -- warn pilots flying parallel to, or away from, the danger area.
 function Atlas.warning(p,pos,velocity,now)
@@ -35958,6 +36022,7 @@ function Flight.loss(s)
 end
 
 function Flight.reset(s)
+    s.salvagePending=nil
     Flight.loss(s)
     s.lossApplied=nil
     Profile.remember(s)
@@ -35990,6 +36055,7 @@ function Flight.launch(s)
 end
 
 function Flight.land(s)
+    s.salvagePending=nil
     s.mode,s.pos,s.vel,s.dir="surface",A.surface,zero,front
     s.target,s.nav,s.track=nil,nil,false
     s.input={}
@@ -36253,11 +36319,14 @@ Run.Heartbeat:Connect(function(dt)
     if clockWorld.time&gt;saveAt then
         saveAt=clockWorld.time+55
         for player,c in pairs(clients) do
+            if c.pilot.world.players[player.UserId]~=c.pilot then continue end
             task.spawn(function()
+                -- Scheduling may cross a leave or a same-ID replacement.
+                if clients[player]~=c or c.pilot.world.players[player.UserId]~=c.pilot then return end
                 Profile.remember(c.pilot)
                 local hadClaim=Storage.claimPending(player)
                 local saved=Storage.save(player,c.pilot.p,false)
-                if clients[player] then
+                if clients[player]==c and c.pilot.world.players[player.UserId]==c.pilot then
                     if hadClaim and not Storage.claimPending(player) then
                         c.pilot.stats=require(root.Atlas).stats(c.pilot.p)
                         c.pilot.world:note(c.pilot,"Сохранение восстановлено. Повторите действие.")
@@ -36420,6 +36489,7 @@ function Profile.read(data)
     p.job=data.version==2 and (A.jobIndex[data.jobId] or 0) or uint(data.job,#A.jobs)
     if type(data.completed)=="table" then
         if data.completed[A.civilRelay.receipt]==true then p.completed[A.civilRelay.receipt]=true end
+        if data.completed[A.speedRelay.receipt]==true then p.completed[A.speedRelay.receipt]=true end
         for _,row in ipairs(A.rareEvents) do
             local key="rare:"..row.id
             if data.completed[key]==true then p.completed[key]=true end
@@ -37126,6 +37196,7 @@ function World:effect(kind,a,b)
 end
 
 function World:dock(s)
+    s.speedRelay=nil
     s.archiveScan=nil
     if s.mode=="down" then s.rare=nil end
     Flight.reset(s)
@@ -37158,8 +37229,10 @@ local function jump(w,s,gate)
     dest.players[s.id]=s
     s.world,s.p.system=dest,gate.to
     s.target,s.track,s.lock,s.drive=nil,false,0,nil
+    s.speedRelay=nil
     s.pvpTarget=nil
     s.research,s.rare,s.radioCheckAt,s.archiveScan=nil,nil,nil,nil
+    s.salvagePending=nil
     s.p.crossed=true
     s.nextJump=dest.time+3
     s.vel,s.dir=Vector3.zero,-arrival.pos.Unit
@@ -37264,6 +37337,27 @@ local function scanning(w,s,row)
         and A.available(row,os.time()) and A.surveyAt(w.system,s.pos)==row
 end
 
+-- A completed salvage scan is the only producer of this runtime marker.
+-- Profile.find (never a remote command) sets found.beltOuter only in its
+-- confirmed server claim, locally or by Storage's exact receipt recovery.
+local function salvageConfirmed(w,s)
+    local pending=s.salvagePending
+    if not pending then return end
+    if pending.world~=w or s.world~=w or w.players[s.id]~=s or s.mode~="space"
+        or s.hp&lt;=0 or s.hull~=pending.hull or s.p.ship~=pending.hull
+        or A.window(os.time())~=pending.window then
+        s.salvagePending=nil
+        return
+    end
+    local q=s.p.survey
+    if q.window~=pending.window or not q.found.beltOuter then return end
+    -- Consume before applying: an account callback and the next frame may
+    -- both see the receipt transition, but only one can deliver the bonus.
+    s.salvagePending=nil
+    s.armor=math.min(s.stats.armor,s.armor+12)
+    Profile.remember(s)
+end
+
 local function research(w,s,row)
     local p=s.p
     local now=os.time()
@@ -37279,9 +37373,15 @@ local function research(w,s,row)
     end
     if w.time-s.started&lt;A.duration(p,row) then return end
     s.research=nil
+    -- The availability, location, stationary timer and absence of an
+    -- already-found receipt were checked above, before starting this claim.
+    local window=A.window(now)
+    if row.risk==2 and row.id=="beltOuter" and not (p.survey.window==window and p.survey.found.beltOuter) then
+        s.salvagePending={world=w,hull=s.hull,window=window}
+    end
     local msg=account(s,"find",row.risk)
-    if p.survey.window==A.window(now) and p.survey.found[row.id] then
-        if row.risk==2 and s.mode=="space" then s.armor=math.min(s.stats.armor,s.armor+12) end
+    salvageConfirmed(w,s)
+    if p.survey.window==window and p.survey.found[row.id] then
         s.stats=A.stats(p)
     end
     if msg then w:note(s,msg) end
@@ -37448,8 +37548,34 @@ function World:command(s,cmd,arg)
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg&lt;1 or arg&gt;limit then arg=0 end
     if cmd=="find" or cmd=="rare" or cmd=="archive" then return end -- internal claims, never accept a remote index
     if cmd=="faction" and s.mode~="dock" then return end
+    if cmd=="waypoint" then
+        local site=self.system.sites[arg]
+        local pilotAt=self.waypointPilotAt or {}
+        if s.mode~="space" or s.hp&lt;=0 or s.world~=self or self.players[s.id]~=s
+            or A.pvpSector(self.system,s.pos) or not A.sharedWaypoint(s.p,self.system,site)
+            or self.time&lt;(self.nextWaypointAt or 0) or self.time&lt;(s.nextWaypointAt or 0)
+            or self.time&lt;(pilotAt[s.id] or 0) then return end
+        for id,due in pairs(pilotAt) do if due&lt;=self.time then pilotAt[id]=nil end end
+        self.waypointPilotAt=pilotAt
+        pilotAt[s.id]=self.time+20
+        s.nextWaypointAt=self.time+20
+        self.nextWaypointAt=self.time+12
+        self.waypoint={site=site,untilAt=self.time+8}
+        self:note(s,"Метка системы  •  "..site.name.."  •  8 с")
+        return
+    end
     if cmd=="pvp" then
         if s.mode=="space" and A.pvpSector(self.system,s.pos) then Combat.pvpSelect(self,s) end
+        return
+    end
+    if cmd=="speedRelay" then
+        local row=A.speedRelay
+        if s.mode=="dock" and self.system.id==row.system and self.players[s.id]==s and A.speedRelayReady(s.p) then
+            Flight.launch(s)
+            s.nav=row.site
+            s.speedRelay={world=self,ship=s.p.ship,started=self.time}
+            self:note(s,"Скоростная связь Арки  /  "..row.seconds.." с  •  X отмена")
+        end
         return
     end
     if cmd=="fieldStart" then
@@ -37676,9 +37802,21 @@ local function patrolSlot(w,i,e,dt,counts,cap)
     Collisions.move(w,e,from)
 end
 
+local function speedRelayActive(w,s)
+    local run,row=s.speedRelay,A.speedRelay
+    return run and run.world==w and run.ship==s.p.ship and w.players[s.id]==s
+        and s.mode=="space" and s.hp&gt;0 and w.system.id==row.system and s.p.system==row.system
+        and s.nav==row.site and not s.p.completed[row.receipt]
+end
+
 function World:step(dt)
     self.time+=dt
     for _,s in pairs(self.players) do
+        salvageConfirmed(self,s)
+        if s.speedRelay and not speedRelayActive(self,s) then
+            s.speedRelay=nil
+            if s.mode=="space" then self:note(s,"Испытание отменено / полёт продолжается") end
+        end
         if s.mode~="space" then s.pvpTarget=nil end
         if s.mode=="down" then
             s.rare,s.archiveScan=nil,nil
@@ -37705,6 +37843,26 @@ function World:step(dt)
             local from=s.pos
             local result=Flight.step(s,dt,self.time,self.enemies)
             result=Collisions.move(self,s,from) or result
+            local relayNote
+            local run,row=s.speedRelay,A.speedRelay
+            -- The active route was validated before Flight.step clears nav
+            -- on arrival. Only an authoritative arrival can earn the title.
+            if run then
+                local elapsed=self.time-run.started
+                local arrived=result=="arrival" and s.mode=="space" and s.hp&gt;0
+                    and A.near(s.pos,self.system)==self.system.byId[row.site] and A.protected(self.system,s.pos)
+                if arrived or elapsed&gt;row.seconds or not speedRelayActive(self,s) then
+                    s.speedRelay=nil
+                    if arrived and elapsed&lt;=row.seconds and not s.p.completed[row.receipt] then
+                        s.p.completed[row.receipt]=true
+                        relayNote=row.title.."  /  запись в журнале"
+                    elseif elapsed&gt;row.seconds then
+                        relayNote="Время вышло  /  обычный курс сохранён"
+                    else
+                        relayNote="Испытание отменено / полёт продолжается"
+                    end
+                end
+            end
             if s.archiveScan and not validArchiveScan(self,s,A.archiveTrail[s.archiveScan.index]) then
                 s.archiveScan=nil
                 if s.mode=="space" then self:note(s,"Архивная расшифровка прервана") end
@@ -37739,6 +37897,7 @@ function World:step(dt)
                     self:note(s,"На месте  /  F взаимодействие")
                 end
             end
+            if relayNote and s.mode=="space" then self:note(s,relayNote) end
             -- Fire after every pilot has moved; eligibility is evaluated at
             -- the same authoritative frame, including a target crossing a boundary.
         end
@@ -37802,6 +37961,12 @@ function World:snapshot(s)
         if civic then snap.civilRelay=civic.name end
         local pocket=A.pvpSector(self.system,s.pos)
         snap.pvp=pocket and pocket.name or nil
+        local waypoint=self.waypoint
+        if not pocket and s.hp&gt;0 and s.world==self and self.players[s.id]==s and waypoint and self.time&lt;waypoint.untilAt
+            and A.sharedWaypoint(s.p,self.system,waypoint.site) then
+            snap.waypointSite=waypoint.site.id
+            snap.waypointSeconds=math.ceil(waypoint.untilAt-self.time)
+        end
         local other=s.pvpTarget
         if Combat.pvpPair(self,s,other) and (other.pos-s.pos).Magnitude&lt;=A.pvpReach then snap.pvpTarget="p"..other.id end
         if self.bossOwner==s then
@@ -37835,6 +38000,9 @@ function World:snapshot(s)
     if s.archiveScan then
         local row=A.archiveTrail[s.archiveScan.index]
         if validArchiveScan(self,s,row) then snap.archiveProgress=math.clamp((self.time-s.archiveScan.started)/row.seconds,0,1) end
+    end
+    if speedRelayActive(self,s) then
+        snap.speedRelayLeft=math.max(0,A.speedRelay.seconds-(self.time-s.speedRelay.started))
     end
     snap.fit=A.loadout(s.p)
     snap.now=os.time()

@@ -12,7 +12,7 @@ const root=dirname(here)
 if(process.argv[2]!=='--suite'){
     const suites=process.argv.includes('--offline-flight')?['server','frontier','storage','transit','routes']:['server','frontier','storage','layout','controls']
     if(process.argv.includes('--extended')&&!suites.includes('routes')) suites.push('transit','routes')
-    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Frontier-Voyage.rbxlx'))
+    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Frontier-Relay.rbxlx'))
     const failures=[]
     for(const name of suites){
         try {
@@ -114,6 +114,7 @@ async function check(){
     if(suite==='scout-radio') return server('ScoutRadio',read('tests/ScoutRadio.server.lua'))
     if(suite==='upgrade-progression') return server('UpgradeProgression',read('tests/UpgradeProgression.server.lua'))
     if(suite==='science-license') return server('ScienceLicense',read('tests/ScienceLicense.server.lua'))
+    if(suite==='speed-relay') return server('SpeedRelay',read('tests/SpeedRelay.server.lua'))
     if(suite==='frontier') return server('Frontier',read('tests/Frontier.server.lua'))
     if(suite==='storage') return server('Storage',insert(fixture('storage.lua'),'--STORAGE--',read('src/Server/Storage.lua')))
     if(suite==='compile'){compile();return}

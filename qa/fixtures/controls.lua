@@ -41,8 +41,9 @@ function panel.isMap() return panel.map end
 function panel.toggleMap() panel.map=not panel.map end
 function panel.pickObject() panel.picks+=1 end
 function panel.shipyardPreview() return panel.preview,panel.previewFit end
-local courses=0
+local courses,pings=0,0
 function panel.go() courses+=1 end
+function panel.shareWaypoint() pings+=1 end
 local ownModels={}
 local function model(parent,id,enemy,fit)
     local part={IsA=function(_,kind) return kind=="BasePart" end}
@@ -82,6 +83,7 @@ assert(graphics.highlight.OutlineTransparency<mid)
 press("V") assert(sent[#sent]=="power")
 local before=#sent
 press("P") assert(#sent==before,"PvP command in cooperative sector")
+press("Q") assert(pings==1 and #sent==before,"Q did not invoke passive marker")
 snap.pvp="Дальний дозор"
 sync()
 press("P") assert(sent[#sent]=="pvp","PvP key did not invoke explicit command")
@@ -95,6 +97,7 @@ assert(sent.control[2]>0 and sent.control[3]>0 and sent.control[4]==0)
 press("L") draw() freed() assert(panel.map)
 press("L") draw() assert(not panel.map)
 press("M") draw() freed() assert(panel.map)
+press("Q") assert(pings==1,"Q accepted while map open")
 press("N") press("G") assert(panel.picks==0 and courses==0)
 press("M") draw()
 panel.toggle() draw() assert(panel.enabled)

@@ -119,6 +119,7 @@ function Profile.read(data)
     p.job=data.version==2 and (A.jobIndex[data.jobId] or 0) or uint(data.job,#A.jobs)
     if type(data.completed)=="table" then
         if data.completed[A.civilRelay.receipt]==true then p.completed[A.civilRelay.receipt]=true end
+        if data.completed[A.speedRelay.receipt]==true then p.completed[A.speedRelay.receipt]=true end
         for _,row in ipairs(A.rareEvents) do
             local key="rare:"..row.id
             if data.completed[key]==true then p.completed[key]=true end

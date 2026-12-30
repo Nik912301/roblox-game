@@ -48,6 +48,7 @@ function World:effect(kind,a,b)
 end
 
 function World:dock(s)
+    s.speedRelay=nil
     s.archiveScan=nil
     if s.mode=="down" then s.rare=nil end
     Flight.reset(s)
@@ -80,8 +81,10 @@ local function jump(w,s,gate)
     dest.players[s.id]=s
     s.world,s.p.system=dest,gate.to
     s.target,s.track,s.lock,s.drive=nil,false,0,nil
+    s.speedRelay=nil
     s.pvpTarget=nil
     s.research,s.rare,s.radioCheckAt,s.archiveScan=nil,nil,nil,nil
+    s.salvagePending=nil
     s.p.crossed=true
     s.nextJump=dest.time+3
     s.vel,s.dir=Vector3.zero,-arrival.pos.Unit
@@ -186,6 +189,27 @@ local function scanning(w,s,row)
         and A.available(row,os.time()) and A.surveyAt(w.system,s.pos)==row
 end
 
+-- A completed salvage scan is the only producer of this runtime marker.
+-- Profile.find (never a remote command) sets found.beltOuter only in its
+-- confirmed server claim, locally or by Storage's exact receipt recovery.
+local function salvageConfirmed(w,s)
+    local pending=s.salvagePending
+    if not pending then return end
+    if pending.world~=w or s.world~=w or w.players[s.id]~=s or s.mode~="space"
+        or s.hp<=0 or s.hull~=pending.hull or s.p.ship~=pending.hull
+        or A.window(os.time())~=pending.window then
+        s.salvagePending=nil
+        return
+    end
+    local q=s.p.survey
+    if q.window~=pending.window or not q.found.beltOuter then return end
+    -- Consume before applying: an account callback and the next frame may
+    -- both see the receipt transition, but only one can deliver the bonus.
+    s.salvagePending=nil
+    s.armor=math.min(s.stats.armor,s.armor+12)
+    Profile.remember(s)
+end
+
 local function research(w,s,row)
     local p=s.p
     local now=os.time()
@@ -201,9 +225,15 @@ local function research(w,s,row)
     end
     if w.time-s.started<A.duration(p,row) then return end
     s.research=nil
+    -- The availability, location, stationary timer and absence of an
+    -- already-found receipt were checked above, before starting this claim.
+    local window=A.window(now)
+    if row.risk==2 and row.id=="beltOuter" and not (p.survey.window==window and p.survey.found.beltOuter) then
+        s.salvagePending={world=w,hull=s.hull,window=window}
+    end
     local msg=account(s,"find",row.risk)
-    if p.survey.window==A.window(now) and p.survey.found[row.id] then
-        if row.risk==2 and s.mode=="space" then s.armor=math.min(s.stats.armor,s.armor+12) end
+    salvageConfirmed(w,s)
+    if p.survey.window==window and p.survey.found[row.id] then
         s.stats=A.stats(p)
     end
     if msg then w:note(s,msg) end
@@ -370,8 +400,34 @@ function World:command(s,cmd,arg)
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg<1 or arg>limit then arg=0 end
     if cmd=="find" or cmd=="rare" or cmd=="archive" then return end -- internal claims, never accept a remote index
     if cmd=="faction" and s.mode~="dock" then return end
+    if cmd=="waypoint" then
+        local site=self.system.sites[arg]
+        local pilotAt=self.waypointPilotAt or {}
+        if s.mode~="space" or s.hp<=0 or s.world~=self or self.players[s.id]~=s
+            or A.pvpSector(self.system,s.pos) or not A.sharedWaypoint(s.p,self.system,site)
+            or self.time<(self.nextWaypointAt or 0) or self.time<(s.nextWaypointAt or 0)
+            or self.time<(pilotAt[s.id] or 0) then return end
+        for id,due in pairs(pilotAt) do if due<=self.time then pilotAt[id]=nil end end
+        self.waypointPilotAt=pilotAt
+        pilotAt[s.id]=self.time+20
+        s.nextWaypointAt=self.time+20
+        self.nextWaypointAt=self.time+12
+        self.waypoint={site=site,untilAt=self.time+8}
+        self:note(s,"Метка системы  •  "..site.name.."  •  8 с")
+        return
+    end
     if cmd=="pvp" then
         if s.mode=="space" and A.pvpSector(self.system,s.pos) then Combat.pvpSelect(self,s) end
+        return
+    end
+    if cmd=="speedRelay" then
+        local row=A.speedRelay
+        if s.mode=="dock" and self.system.id==row.system and self.players[s.id]==s and A.speedRelayReady(s.p) then
+            Flight.launch(s)
+            s.nav=row.site
+            s.speedRelay={world=self,ship=s.p.ship,started=self.time}
+            self:note(s,"Скоростная связь Арки  /  "..row.seconds.." с  •  X отмена")
+        end
         return
     end
     if cmd=="fieldStart" then
@@ -598,9 +654,21 @@ local function patrolSlot(w,i,e,dt,counts,cap)
     Collisions.move(w,e,from)
 end
 
+local function speedRelayActive(w,s)
+    local run,row=s.speedRelay,A.speedRelay
+    return run and run.world==w and run.ship==s.p.ship and w.players[s.id]==s
+        and s.mode=="space" and s.hp>0 and w.system.id==row.system and s.p.system==row.system
+        and s.nav==row.site and not s.p.completed[row.receipt]
+end
+
 function World:step(dt)
     self.time+=dt
     for _,s in pairs(self.players) do
+        salvageConfirmed(self,s)
+        if s.speedRelay and not speedRelayActive(self,s) then
+            s.speedRelay=nil
+            if s.mode=="space" then self:note(s,"Испытание отменено / полёт продолжается") end
+        end
         if s.mode~="space" then s.pvpTarget=nil end
         if s.mode=="down" then
             s.rare,s.archiveScan=nil,nil
@@ -627,6 +695,26 @@ function World:step(dt)
             local from=s.pos
             local result=Flight.step(s,dt,self.time,self.enemies)
             result=Collisions.move(self,s,from) or result
+            local relayNote
+            local run,row=s.speedRelay,A.speedRelay
+            -- The active route was validated before Flight.step clears nav
+            -- on arrival. Only an authoritative arrival can earn the title.
+            if run then
+                local elapsed=self.time-run.started
+                local arrived=result=="arrival" and s.mode=="space" and s.hp>0
+                    and A.near(s.pos,self.system)==self.system.byId[row.site] and A.protected(self.system,s.pos)
+                if arrived or elapsed>row.seconds or not speedRelayActive(self,s) then
+                    s.speedRelay=nil
+                    if arrived and elapsed<=row.seconds and not s.p.completed[row.receipt] then
+                        s.p.completed[row.receipt]=true
+                        relayNote=row.title.."  /  запись в журнале"
+                    elseif elapsed>row.seconds then
+                        relayNote="Время вышло  /  обычный курс сохранён"
+                    else
+                        relayNote="Испытание отменено / полёт продолжается"
+                    end
+                end
+            end
             if s.archiveScan and not validArchiveScan(self,s,A.archiveTrail[s.archiveScan.index]) then
                 s.archiveScan=nil
                 if s.mode=="space" then self:note(s,"Архивная расшифровка прервана") end
@@ -661,6 +749,7 @@ function World:step(dt)
                     self:note(s,"На месте  /  F взаимодействие")
                 end
             end
+            if relayNote and s.mode=="space" then self:note(s,relayNote) end
             -- Fire after every pilot has moved; eligibility is evaluated at
             -- the same authoritative frame, including a target crossing a boundary.
         end
@@ -724,6 +813,12 @@ function World:snapshot(s)
         if civic then snap.civilRelay=civic.name end
         local pocket=A.pvpSector(self.system,s.pos)
         snap.pvp=pocket and pocket.name or nil
+        local waypoint=self.waypoint
+        if not pocket and s.hp>0 and s.world==self and self.players[s.id]==s and waypoint and self.time<waypoint.untilAt
+            and A.sharedWaypoint(s.p,self.system,waypoint.site) then
+            snap.waypointSite=waypoint.site.id
+            snap.waypointSeconds=math.ceil(waypoint.untilAt-self.time)
+        end
         local other=s.pvpTarget
         if Combat.pvpPair(self,s,other) and (other.pos-s.pos).Magnitude<=A.pvpReach then snap.pvpTarget="p"..other.id end
         if self.bossOwner==s then
@@ -757,6 +852,9 @@ function World:snapshot(s)
     if s.archiveScan then
         local row=A.archiveTrail[s.archiveScan.index]
         if validArchiveScan(self,s,row) then snap.archiveProgress=math.clamp((self.time-s.archiveScan.started)/row.seconds,0,1) end
+    end
+    if speedRelayActive(self,s) then
+        snap.speedRelayLeft=math.max(0,A.speedRelay.seconds-(self.time-s.speedRelay.started))
     end
     snap.fit=A.loadout(s.p)
     snap.now=os.time()
