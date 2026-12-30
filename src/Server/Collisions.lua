@@ -15,6 +15,9 @@ local function impact(w,b,kind,speed)
     b.impactAt,b.hit=w.time+.6,w.time
     local amount=math.ceil((speed-rule[1])*rule[2])
     if fatal then amount=b.shield+b.armor+b.hp end
+    -- A convoy impact can damage its hull, but only a verified combat defeat opens cargo.
+    if b.spec and b.spec.raid then amount=math.min(amount,math.max(0,b.shield+b.armor+b.hp-1)) end
+    if amount<=0 then return end
     local left=amount
     for _,field in ipairs({"shield","armor","hp"}) do
         local n=math.min(left,b[field])
@@ -107,6 +110,13 @@ function Collisions.ships(w)
                 -- Player contact outside PvP must never grief cooperative
                 -- launch, landing or protected traffic. Ghost only this pair.
                 if a.p and b.p then continue end
+                local convoy=if a.spec and a.spec.raid then a elseif b.spec and b.spec.raid then b else nil
+                if convoy then
+                    local pilot=if convoy==a then b else a
+                    -- The raid convoy belongs only to actively consenting participants in its arena.
+                    -- Other ships neither damage nor displace it; legacy pairs remain unchanged.
+                    if not pilot.p or not (A.raid and A.raid.enabled) or not require(script.Parent.Raid).canFight(w,pilot,convoy) then continue end
+                end
                 pair(w,a,b)
             end
         end

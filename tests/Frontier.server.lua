@@ -319,6 +319,21 @@ do
     else
         assert(field[A.settlement.system]==nil)
     end
+    local raid=A.raid and A.raid.enabled and A.raid
+    if raid then
+        assert(raid.system=="cinderReach" and A.systems[raid.system] and A.systems.nacre.byId.raidGate==raid.entry)
+        local expected={dustLedger=9,blackLens=11,cinderRings=8}
+        local group=assert(field[raid.system])
+        assert(#group==28,"raid scenery count changed")
+        for _,rock in ipairs(group) do
+            assert(rock.size>0 and expected[rock.cluster],"unknown raid cluster")
+            expected[rock.cluster]-=1
+        end
+        for k,left in pairs(expected) do assert(left==0,"raid cluster mismatch "..k) end
+    else
+        assert(not field.cinderReach and not A.systems.cinderReach and not A.systems.nacre.byId.raidGate)
+    end
+    local ashPairs={}
     for id,group in pairs(field) do
         if id==A.settlement.system then
             assert(A.settlement.enabled and next(group)==nil)
@@ -335,7 +350,12 @@ do
                     local d=rock.pos-a.pos
                     local axis=b.pos-a.pos
                     local t=math.clamp(d:Dot(axis)/axis:Dot(axis),0,1)
-                    if a.settlement or b.settlement then
+                    if a.raid or b.raid then
+                        assert(raid and id=="nacre" and (a.raid and a or b)==raid.entry)
+                        local other=a.raid and b or a
+                        ashPairs[other.id]=true
+                        assert((d-axis*t).Magnitude>350+rock.size*.7,"Ash chord near "..other.id)
+                    elseif a.settlement or b.settlement then
                         -- DebrisField preserves the old seed. Report the new chord separately.
                         local other=a.settlement and b or a
                         assert(id=="nacre" and (a.settlement and a or b).id=="settlementGate")
@@ -350,7 +370,7 @@ do
         if id=="nacre" and A.settlement.enabled then
             local checked=0
             for _,site in ipairs(sites) do
-                if site.settlement then continue end
+                if site.settlement or site.raid then continue end
                 local margin=assert(gateMargins[site.id])
                 print(("Nacre settlementGate <-> %s minimum debris margin %.6f"):format(site.id,margin))
                 assert(margin>0,"new gate chord crosses debris at "..site.id)
@@ -360,6 +380,16 @@ do
         else
             assert(next(gateMargins)==nil)
         end
+    end
+    if raid then
+        local checked=0
+        for _,site in ipairs(A.systems.nacre.sites) do
+            if site~=raid.entry then assert(ashPairs[site.id]) checked+=1 end
+        end
+        assert(checked==9 and ashPairs.settlementGate)
+        print("PASS 9 Ash gate chords, 28 pieces in 3 Cinder clusters")
+    else
+        assert(next(ashPairs)==nil)
     end
     print(("PASS %d rocks and wreck fragments, protected legacy lanes in 3 systems"):format(total))
 end

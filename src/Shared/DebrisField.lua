@@ -9,11 +9,12 @@ local function rand(a,b)
 end
 local field={nacre={},rune={},thalas={}}
 if A.settlement.enabled then field[A.settlement.system]={} end
+if A.raid.enabled then field[A.raid.system]={} end
 local function pocket(id,center,count,span,kind,cluster)
     local system=A.systems[id]
     local row={}
     -- The remote portal has its own verified clear corridor; do not reseed old fields.
-    for _,site in ipairs(system.sites) do if not site.settlement then table.insert(row,site) end end
+    for _,site in ipairs(system.sites) do if not site.settlement and not site.raid then table.insert(row,site) end end
     if id=="nacre" then
         table.insert(row,A.byId.beltOuter)
         table.insert(row,A.byId.gasOuter)
@@ -68,4 +69,11 @@ pocket("thalas",A.systems.thalas.byId.garden.pos+V(480,615,80),9,260)
 -- the existing deterministic positions and collision radii never change.
 pocket("thalas",V(4200,900,-1950),10,460,nil,"thalasRidge")
 pocket("rune",V(-3700,950,4300),9,340,"scrap","runeShards")
+-- Append new static scenery only after all existing seeds/positions are fixed.
+-- No procedural movement, NPC spawn, crate or reward is produced here.
+if A.raid.enabled then
+    for _,row in ipairs(A.raid.scenery) do
+        pocket(A.raid.system,row.pos,row.count,row.span,row.kind,row.id)
+    end
+end
 return field

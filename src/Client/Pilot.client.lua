@@ -9,6 +9,7 @@ local remote=root:WaitForChild("Link")
 local A=require(root:WaitForChild("Atlas"))
 local M=require(script.Parent:WaitForChild("Models"))
 local Civil=require(script.Parent:WaitForChild("Civil"))
+local RaidDetail=require(script.Parent:WaitForChild("RaidDetail"))
 local Scene=require(script.Parent:WaitForChild("Scene"))
 local UI=require(script.Parent:WaitForChild("UI"))
 local player=Players.LocalPlayer
@@ -146,12 +147,13 @@ local bossVisual={
     weak={color=Color3.fromRGB(232,181,101),opacity=.64},
     recover={color=Color3.fromRGB(178,144,230),opacity=.38},
 }
-local function vessel(id,hostile,courier,caravan,variant,fit)
+local function vessel(id,hostile,courier,caravan,variant,fit,raidEvent)
     local model,damage
-    if courier then model=Civil.place(caravan and "Caravan" or "Courier",workspace,CFrame.identity,caravan and 1.1 or 1.35)
+    if raidEvent then model=RaidDetail.cruiser(workspace,CFrame.identity)
+    elseif courier then model=Civil.place(caravan and "Caravan" or "Courier",workspace,CFrame.identity,caravan and 1.1 or 1.35)
     else model,damage=M.ship(workspace,id,hostile,fittings(fit,id),variant) end
     local obj={model=model,id=id,parts={},lights={},trails={},fade=0,damage=damage}
-    if hostile and variant==5 then obj.bossLights={} end
+    if hostile and variant==5 and not raidEvent then obj.bossLights={} end
     for _,v in ipairs(model:GetDescendants()) do
         if v:IsA("BasePart") then
             v.LocalTransparencyModifier=1
@@ -250,14 +252,25 @@ local function sync(list)
     local current={}
     for _,e in ipairs(list) do
         if e.id=="p"..player.UserId or (e.mode or "space")~=mode or (e.pos-snap.pos).Magnitude>3200 then continue end
+        local raidEvent
+        if e.raid then
+            -- Use the ordinary authorised contact fade and interpolation, not
+            -- an extra always-visible NPC model at the broadcast coordinates.
+            local cfg=A.raid
+            local raid=snap.raid
+            local npc=raid and raid.npc
+            if not (cfg and cfg.enabled and mode=="space" and snap.p.system==cfg.system and npc and npc.active==true
+                and npc.id==e.id and type(raid.eventId)=="string" and #raid.eventId>0) then continue end
+            raidEvent=raid.eventId
+        end
         local obj=others[e.id]
         local id=e.ship or e.hull or 2
         -- Variant is separate from network id, which belongs to a patrol slot.
         local variant=not e.ship and (e.variant or ((e.id==1 or e.id==2) and 1 or e.id==3 and 2 or e.id==4 and 3 or 4)) or nil
-        if not obj or obj.id~=id or obj.fit~=e.fit or obj.variant~=variant then
+        if not obj or obj.id~=id or obj.fit~=e.fit or obj.variant~=variant or obj.raidEvent~=raidEvent then
             if obj then obj.model:Destroy() end
-            obj=vessel(id,not e.ship,e.courier,e.id=="cargo2",variant,e.fit)
-            obj.fit,obj.variant=e.fit,variant
+            obj=vessel(id,not e.ship,e.courier,e.id=="cargo2",variant,e.fit,raidEvent)
+            obj.fit,obj.variant,obj.raidEvent=e.fit,variant,raidEvent
         end
         if obj.bossLights then obj.bossPhase=e.bossPhase end
         M.damage(obj.damage,e.hp,contactMaximum(e))
@@ -300,6 +313,7 @@ local function apply(state,list,effects)
     M.damageVisible(shipDamage,mode=="space" or mode=="surface")
     sync(mode=="dock" and {} or contacts)
     Scene.ward(snap.p,mode,snap.now,snap.pos,snap.station)
+    Scene.raid(snap.p,mode,snap.raid)
     Scene.effects(effects,snap.pos)
     UI.update(snap)
 end

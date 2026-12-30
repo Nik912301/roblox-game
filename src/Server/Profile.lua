@@ -8,6 +8,31 @@ end
 function Profile.settlementDistrict(id)
     return A.settlement and type(id)=="string" and A.settlement.districtById[id] or nil
 end
+-- Dynamic event receipts are bounded and strictly shaped; credits remain in the single pilot record.
+function Profile.raidReceipt(key)
+    if type(key)~="string" then return false end
+    local id,ordinal=string.match(key,"^raid:([A-Za-z0-9_%-]+):([1-4])$")
+    return id~=nil and #id<=64 and ordinal~=nil
+end
+function Profile.raidCount(p)
+    local count=0
+    for id,value in pairs(p.completed or {}) do if value==true and Profile.raidReceipt(id) then count+=1 end end
+    return count
+end
+function Profile.raidAccess(p)
+    return A.raid and A.raid.enabled and p.system==A.raid.system and A.raidAccess(p)
+end
+function Profile.raidCanCredit(p,receipt)
+    if not Profile.raidAccess(p) or not Profile.raidReceipt(receipt) or p.completed[receipt] then return false end
+    local Rules=require(game.ReplicatedStorage.Perigee.PilotRaidRules)
+    return Profile.raidCount(p)<Rules.containerCount and type(p.credits)=="number" and p.credits>=0 and p.credits%1==0 and p.credits<=1e9-Rules.containerPrice
+end
+function Profile.raidCredit(p,receipt)
+    if not Profile.raidCanCredit(p,receipt) then return false end
+    local Rules=require(game.ReplicatedStorage.Perigee.PilotRaidRules)
+    p.credits+=Rules.containerPrice; p.completed[receipt]=true
+    return true
+end
 local stationMarket={buy=true,fill=true,sellGoods=true,sell=true,mail=true,job=true,cancel=true,faction=true,record=true,report=true,ship=true,upgrade=true,special=true,specialRare=true}
 
 
@@ -93,17 +118,19 @@ function Profile.read(data)
         end
     end
     local stationSystem=A.settlement and A.settlement.system
-    if data.system~=stationSystem and p.seen.lab and A.systems[data.system] and (data.system~="rune" or p.seen.jade) then p.system=data.system end
+    local raidSystem=A.raid and A.raid.system
+    if data.system~=stationSystem and data.system~=raidSystem and p.seen.lab and A.systems[data.system] and (data.system~="rune" or p.seen.jade) then p.system=data.system end
     p.beacons=uint(data.beacons,#A.beacons)
     p.seen.echo=p.seen.echo and p.beacons==#A.beacons
     p.sail=data.sail==true
     if p.sail then
         p.seen.lab,p.seen.jade,p.seen.echo,p.beacons=true,true,true,#A.beacons
-        if data.system~=stationSystem and A.systems[data.system] then p.system=data.system end
+        if data.system~=stationSystem and data.system~=raidSystem and A.systems[data.system] then p.system=data.system end
     end
     Chapter.restore(p,data.chapter2)
     Chapter.restorePost(p,data.postal)
     if stationSystem and data.system==stationSystem and A.systems[stationSystem] and A.settlementAccess(p) and stationRules().eligible(p) then p.system=stationSystem end
+    if raidSystem and data.system==raidSystem and A.systems[raidSystem] and A.raidAccess(p) then p.system=raidSystem end
     p.relic=data.relic==true
     local oldHold=({12,8,22,50,18})[p.ship]+p.level.hold*6
     -- V2 saves may predate smaller per-hull caps. Grandfather only
@@ -129,6 +156,14 @@ function Profile.read(data)
     end
     p.job=data.version==2 and (A.jobIndex[data.jobId] or 0) or uint(data.job,#A.jobs)
     if type(data.completed)=="table" then
+        local raidCount=0
+        for key,value in pairs(data.completed) do
+            if type(key)=="string" and string.sub(key,1,5)=="raid:" then
+                assert(Profile.raidReceipt(key) and value==true,"Invalid raid receipt")
+                raidCount+=1; assert(raidCount<=4,"First raid receipt limit exceeded")
+                p.completed[key]=true
+            end
+        end
         -- Whitelist only bounded, permanent settlement receipts, even with the feature disabled.
         -- Preserve an invalid order for fail-closed Rules.level; never silently grant or re-buy a tier.
         for _,id in ipairs({"settlement:level:1","settlement:level:2","settlement:level:3","settlement:project:survey","settlement:project:terminal"}) do
@@ -353,7 +388,7 @@ function Profile.port(p,action,index,now)
         if buying then p.settlementDistrict=district.id end
         p.completed[row.receipt]=true
         return row.title.."  /  −"..row.price.." кр."
-    elseif A.settlement and p.system==A.settlement.system and stationMarket[action] then
+    elseif ((A.settlement and p.system==A.settlement.system) or (A.raid and p.system==A.raid.system)) and stationMarket[action] then
         return "В поселении нет обычного рынка или верфи"
     elseif action=="faction" then
         return Profile.factionClaim(p,index)

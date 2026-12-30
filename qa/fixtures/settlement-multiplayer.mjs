@@ -65,8 +65,8 @@ function task.spawn(fn,...)
 end
 function task.wait() return coroutine.yield("wait") end
 `
-for(const n of ['SettlementRules','Atlas','Chapter','DebrisField','Profile','Obstacles','Collisions','Flight','Combat','World']){
-    const d=['SettlementRules','Atlas','Chapter','DebrisField'].includes(n)?'Shared':'Server'
+for(const n of ['SettlementRules','PilotRaidRules','Atlas','Chapter','DebrisField','Profile','Obstacles','Collisions','Flight','Raid','Combat','World']){
+    const d=['SettlementRules','PilotRaidRules','Atlas','Chapter','DebrisField'].includes(n)?'Shared':'Server'
     mods+='modules.'+n+'=(function()\n'+read('src/'+d+'/'+n+'.lua')+'\nend)()\n'
 }
 const body=String.raw`

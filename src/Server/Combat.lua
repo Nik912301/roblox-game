@@ -1,5 +1,6 @@
 local A=require(game.ReplicatedStorage.Perigee.Atlas)
 local Profile=require(script.Parent.Profile)
+local Raid=A.raid and A.raid.enabled and require(script.Parent.Raid) or nil
 local Combat={}
 local V=Vector3.new
 local function unit(d)
@@ -27,6 +28,13 @@ end
 
 local function damage(w,s,e,amount)
     if e.hp<=0 then return end
+    if e.spec.raid then
+        if Raid and Raid.canFight(w,s,e) then
+            hurt(e,amount,w.time)
+            if e.hp<=0 then Raid.finish(w,e) end
+        end
+        return -- no ordinary bounty, reputation, kill counter or quest progress
+    end
     if e.spec.boss then
         local rules=A.bossChallenge
         local zone=A.patrols[rules.zone]
@@ -114,7 +122,7 @@ function Combat.select(w,s)
     s.pvpTarget=nil
     local options={}
     for id,e in ipairs(w.enemies) do
-        if e.hp>0 and (e.pos-s.pos).Magnitude<=1900 then table.insert(options,id) end
+        if e.hp>0 and (not e.spec.raid or Raid and Raid.canFight(w,s,e)) and (e.pos-s.pos).Magnitude<=1900 then table.insert(options,id) end
     end
     table.sort(options,function(a,b)
         return (w.enemies[a].pos-s.pos).Magnitude<(w.enemies[b].pos-s.pos).Magnitude
@@ -136,7 +144,7 @@ function Combat.fire(w,s)
         local d=e.pos-origin
         local z=d:Dot(s.dir)
         local radius=if s.track and s.target==e.id then 18+z*.035 else 15
-        if e.hp>0 and z>0 and z<dist and (d-z*s.dir).Magnitude<=radius then
+        if e.hp>0 and (not e.spec.raid or Raid and Raid.canFight(w,s,e)) and z>0 and z<dist and (d-z*s.dir).Magnitude<=radius then
             best,dist=e,z
         end
     end
@@ -146,6 +154,7 @@ end
 
 function Combat.missile(w,s)
     local e=w.enemies[s.target]
+    if e and e.spec.raid and (not Raid or not Raid.canFight(w,s,e)) then return end
     if A.ships[s.p.ship].rockets==0 then
         s.ammo=0
         w:note(s,"На этом корпусе нет ракетных слотов")
@@ -195,6 +204,57 @@ local function damagePilot(w,target,amount)
     end
 end
 
+-- Fictional convoy defense: one announced game effect, never a projectile.
+-- The chosen pilot is a live object, not an ID that can be reused after reconnect.
+local raidAlert={reach=530,windup=2.2,cooldown=3.0,damage=24}
+function Combat.raidDefense(w)
+    if not Raid or not Raid.isWorld(w) then return end
+    local r=w.raid
+    local e=r and r.npc
+    if not e then return end
+    if e.hp<=0 or r.retired or r.state then e.raidAlert=nil;return end
+    local t=w.time
+    local function valid(pilot)
+        return Raid.canFight(w,pilot,e) and t>=(pilot.grace or 0) and A.pvpSector(w.system,e.pos)==A.raid.arena
+            and (pilot.pos-e.pos).Magnitude<=raidAlert.reach
+    end
+    if e.raidAlert then
+        local pending=e.raidAlert
+        if not valid(pending.pilot) then
+            e.raidAlert=nil; e.raidReady=t+raidAlert.cooldown; e.state="Маршрут  /  Кильватер"
+        elseif t>=pending.untilAt then
+            e.raidAlert=nil; e.raidReady=t+raidAlert.cooldown; e.state="Маршрут  /  Кильватер"
+            local pilot=pending.pilot
+            w:effect("enemy",e.pos,pilot.pos)
+            hurt(pilot,raidAlert.damage,t)
+            if pilot.hp<=0 then
+                pilot.mode,pilot.recover="down",t+4
+                pilot.rescuedOre=pilot.p.ore
+                pilot.nav,pilot.target,pilot.track,pilot.pvpTarget,pilot.input=nil,nil,false,nil,{}
+                pilot.vel=Vector3.zero
+                w:effect("boom",pilot.pos,pilot.pos)
+                w:note(pilot,"Защита конвоя  /  эвакуация")
+                Raid.down(w,pilot)
+            end
+        end
+        return
+    end
+    if t<(e.raidReady or 0) then return end
+    local chosen,dist=nil,math.huge
+    for _,pilot in pairs(w.players) do
+        if valid(pilot) then
+            local d=(pilot.pos-e.pos).Magnitude
+            if d<dist or d==dist and chosen and pilot.id<chosen.id then chosen,dist=pilot,d end
+        end
+    end
+    if chosen then
+        e.raidAlert={pilot=chosen,untilAt=t+raidAlert.windup}
+        e.state="Защита конвоя  /  импульс"
+        w:note(chosen,"Кильватер: заряд защиты  /  покиньте зону")
+        w:effect("impact",e.pos,e.pos)
+    end
+end
+
 -- Explicitly selected, abstract PvP interaction. Both pilots must be active
 -- in the same announced pocket, outside protected corridors and boss trials.
 function Combat.pvpPair(w,a,b)
@@ -203,6 +263,7 @@ function Combat.pvpPair(w,a,b)
         or w.bossOwner==a or w.bossOwner==b or w.time<(a.grace or 0) or w.time<(b.grace or 0) then return false end
     local cfg=A.settlement
     if cfg and w.system.id==cfg.system and (not cfg.enabled or not cfg.arena.enabled or not a.stationArenaOptIn or not b.stationArenaOptIn) then return false end
+    if Raid and Raid.isWorld(w) and (not Raid.canContest(w,a) or not Raid.canContest(w,b)) then return false end
     local zone=A.pvpSector(w.system,a.pos)
     return zone~=nil and A.pvpSector(w.system,b.pos)==zone
 end
@@ -238,6 +299,7 @@ function Combat.pvpFire(w,s)
     w:effect("impact",other.pos,other.pos)
     if other.hp<=0 then
         other.mode,other.recover="down",w.time+4
+        if Raid and Raid.isWorld(w) then Raid.pvpDefeat(w,other) end
         other.nav,other.target,other.track,other.pvpTarget,other.input=nil,nil,false,nil,{}
         other.vel=Vector3.zero
         w:effect("boom",other.pos,other.pos)

@@ -8,8 +8,11 @@ local function run()
     for id in pairs(markets) do
         assert(A.systems[id] and not A.systems[id].marketClosed,"missing market "..id)
     end
+    local raid=A.raid
+    local hasRaid=raid and raid.enabled
     for id in pairs(A.systems) do
-        assert(markets[id] or (A.settlement.enabled and id==A.settlement.system),"unclassified market "..id)
+        assert(markets[id] or (A.settlement.enabled and id==A.settlement.system)
+            or (hasRaid and id==raid.system and id=="cinderReach"),"unclassified market "..id)
     end
     if A.settlement.enabled then
         local id=A.settlement.system
@@ -51,6 +54,48 @@ local function run()
         print("[Economy] PASS closed Outlands market: 5 hulls, 2 reputations, 70 raw and stale quote checks")
     else
         assert(A.systems[A.settlement.system]==nil)
+    end
+    -- Keep all three market checks and the Outlands checks above independent.
+    if hasRaid then
+        local id=raid.system
+        assert(id=="cinderReach" and A.settlement.enabled and not markets[id])
+        local region=assert(A.systems[id])
+        assert(region.marketClosed and region.byId.port,"raid port must not trade")
+        for _,good in ipairs(A.goods) do
+            local prices=region.market[good.key]
+            assert(prices[1]==0 and prices[2]==0,"no local buy/sell price")
+        end
+        local attempts=0
+        for _,rep in ipairs({0,8}) do
+            for hull=1,#A.ships do
+                local q=Profile.new()
+                q.sail,q.seen.lab,q.seen.jade,q.seen.echo,q.beacons=true,true,true,true,#A.beacons
+                q.chapter2.choice="artel"
+                for i=1,10 do q.chapter2.done[string.format("C%02d",i)]=true end
+                q.ship,q.owned[tostring(hull)],q.rep["Артель"]=hull,true,rep
+                q.credits,q.ore,q.cells,q.silk=30000,1,1,1
+                local buy,sale=A.marketQuote(q,2,0),A.saleArgument(q,3,0)
+                q.system=id
+                assert(A.raidAccess(q))
+                local w=World.new(id)
+                local pilot=w:add(16,"RaidMarketCheck",q,"test")
+                assert(pilot.mode=="dock" and q.system==id)
+                pilot.port=function() error("raid port dispatched market command") end
+                for _,input in ipairs({{"buy",2},{"fill",3},{"sellGoods",2},{"sell",1},
+                    {"buy",buy},{"fill",buy},{"sellGoods",sale}}) do
+                    local seq=pilot.seq
+                    w:command(pilot,input[1],input[2])
+                    assert(pilot.seq==seq,"raid market command reached account")
+                    assert(Profile.port(q,input[1],input[2],0)=="В поселении нет обычного рынка или верфи")
+                    assert(q.credits==30000 and q.ore==1 and q.cells==1 and q.silk==1 and Profile.raidCount(q)==0)
+                    attempts+=1
+                end
+            end
+        end
+        assert(attempts==70)
+        print("[Economy] PASS closed Cinder market: 5 hulls, 2 reputations, 70 raw and stale quote checks")
+    else
+        assert(A.systems.cinderReach==nil)
     end
     local p=Profile.new()
     local function port(cmd,n) Profile.port(p,cmd,n) end

@@ -14,6 +14,7 @@ local rng=Random.new(2707)
 local function rand(a,b) return rng:NextNumber(a,b) end
 local Fx=require(script.Parent:WaitForChild("Fx"))
 local Detail=require(script.Parent:WaitForChild("Detail"))
+local RaidDetail=require(script.Parent:WaitForChild("RaidDetail"))
 local Scene={}
 local skybox=Instance.new("Folder")
 skybox.Name="Stars"
@@ -534,6 +535,9 @@ local function sector(sys)
         for _,row in ipairs(A.settlement.districts) do
             Detail.settlementDistrict(space,C(row.pos),row.model)
         end
+    elseif A.raid and A.raid.enabled and sys.id==A.raid.system then
+        -- The charted port, gateways and static debris above are the entire
+        -- background here. Never try to build the unrelated Nacre planets.
     else
         planet(sys.byId.ice,rgb(45,118,184),rgb(97,219,255))
         planet(sys.byId.gas,rgb(195,83,56),rgb(255,171,103))
@@ -713,6 +717,41 @@ local function updateStationProjection(p,mode,station)
     end
     model.Parent=parent
     stationProjection=model
+end
+
+-- Cargo markers are entirely snapshot-owned. No local spawn, persistence,
+-- ownership or interaction. Replace only on visibility/event changes.
+local raidCargo={}
+function Scene.raid(p,mode,state)
+    local cfg=A.raid
+    local parent=cfg and cfg.enabled and p.system==cfg.system and sceneId==cfg.system and mode=="space"
+        and not sceneSurface and sectors[cfg.system] or nil
+    local event=state and state.eventId
+    local available={}
+    if parent and type(event)=="string" and #event>0 and type(state.markers)=="table" then
+        for i,row in ipairs(state.markers) do
+            if i>4 then break end
+            local index=row.index
+            local key=row.id
+            if type(index)=="number" and index>=1 and index<=4 and index%1==0
+                and key==event..":"..tostring(index) and typeof(row.pos)=="Vector3" then
+                available[key]=row.pos
+            end
+        end
+    end
+    -- Dispose old-event markers first, so even a complete replacement never
+    -- exceeds four resident cargo models (not just four after the update).
+    for key,obj in pairs(raidCargo) do
+        if not available[key] then obj.model:Destroy();raidCargo[key]=nil end
+    end
+    for key,pos in pairs(available) do
+        local obj=raidCargo[key]
+        if not obj then
+            raidCargo[key]={model=RaidDetail.cargo(parent,C(pos)),pos=pos}
+        elseif obj.pos~=pos then
+            obj.model:PivotTo(C(pos));obj.pos=pos
+        end
+    end
 end
 
 local personal=Instance.new("Folder")

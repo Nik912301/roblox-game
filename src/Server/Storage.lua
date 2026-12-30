@@ -77,6 +77,8 @@ local function write(lease,tx)
         if old.data.sail and not nextProfile.sail then return nil end
         -- A purchased district is immutable; only the same profile key may own its personal plot.
         if Profile.settlementDistrict(old.data.settlementDistrict) and old.data.settlementDistrict~=nextProfile.settlementDistrict then return nil end
+        if claim and string.sub(claim,1,5)=="raid:" and
+            (not Profile.raidReceipt(claim) or nextProfile.completed[claim]~=true or Profile.raidCount(nextProfile)>4) then return nil end
         if claim and string.sub(claim,1,11)=="settlement:" and
             (not nextProfile.completed[claim] or not Profile.settlementDistrict(nextProfile.settlementDistrict)) then return nil end
         proposed=true
@@ -206,6 +208,39 @@ function Storage.save(player,p,release)
     if release then leases[player]=nil end
     return ok and saved
 end
+-- Trusted World reserves one event token before calling this. The immutable receipt and
+-- 150 virtual credits are one profile UpdateAsync; a server restart never reissues the event GUID.
+function Storage.raidSale(player,p,receipt,mode)
+    if mode~="dock" or not Profile.raidAccess(p) or not Profile.raidReceipt(receipt) then return "rejected" end
+    if p.completed[receipt] then return "committed" end
+    if not Profile.raidCanCredit(p,receipt) then return "rejected" end
+    if not store then return Profile.raidCredit(p,receipt) and "committed" or "rejected" end
+    local lease=leases[player]
+    if not lease or lease.busy or lease.pendingClaim then return "retry" end
+    lease.busy=true
+    if lease.pendingSave then
+        local ok,saved=pcall(reconcileSave,lease,p)
+        if not ok or not saved then lease.busy=false; return "retry" end
+    end
+    local ok,before,candidate=pcall(function() return Profile.read(p),Profile.read(p) end)
+    if not ok or not Profile.raidCredit(candidate,receipt) then lease.busy=false; return "rejected" end
+    local credit=require(game.ReplicatedStorage.Perigee.PilotRaidRules).containerPrice
+    if candidate.credits-before.credits~=credit or not candidate.completed[receipt] then lease.busy=false; return "rejected" end
+    local success,saved,tx,record,ambiguous=pcall(commit,lease,candidate,false,receipt)
+    local status="pending" -- unexpected exception after reservation: freeze, never guess a rollback
+    if success and saved then
+        p.rev=candidate.rev; p.completed[receipt]=true; p.credits+=credit
+        status="committed"
+    elseif success and tx then
+        if ambiguous and (not record or record.owner==lease.owner and record.data.rev==tx.expected) then
+            lease.pendingClaim={tx=tx,before=before}
+        elseif not ambiguous and record and record.owner==lease.owner and record.data.rev==tx.expected and not record.data.completed[receipt] then
+            status="rejected"
+        end -- conflicting/newer owner or revision is uncertain; a rejoin may prove the same receipt
+    end
+    lease.busy=false
+    return status
+end
 function Storage.port(player,p,cmd,index,mode,pos)
     -- Do not execute an action based on a stale pre-claim profile. This
     -- includes ordinary market operations and automatic world interactions.
@@ -214,6 +249,7 @@ function Storage.port(player,p,cmd,index,mode,pos)
         return "Награда не подтверждена. Повторите позднее или войдите заново."
     end
     local stationAction=cmd=="settlementBuy" or cmd=="settlementStage" or cmd=="settlementProject"
+    if A.raid and p.system==A.raid.system then return end
     if A.settlement and p.system==A.settlement.system and not stationAction then return end
     if stationAction and (not Profile.settlementAccess(p) or (cmd=="settlementProject" and mode~="space" or cmd~="settlementProject" and mode~="dock")) then return end
     local Rules=stationAction and require(game.ReplicatedStorage.Perigee.SettlementRules)

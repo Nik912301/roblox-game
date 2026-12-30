@@ -7,6 +7,8 @@ local passed=0
 local logs={}
 for _,a in ipairs(sys.sites) do
     for _,b in ipairs(sys.sites) do
+        -- Ash tests both directions of the new gate-to-gate leg separately.
+        if A.raid and A.raid.enabled and (a==A.raid.entry or b==A.raid.entry) then continue end
         if a==b or not (a.settlement or b.settlement) then continue end
         for _,setting in ipairs({"base","fast","boost","fast boost"}) do
             local p=Profile.new()

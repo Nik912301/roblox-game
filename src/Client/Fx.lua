@@ -161,7 +161,176 @@ local function damageCue(s,t,system,ship)
         previousVitals={system=system,ship=ship,fit=s.fit,mode=s.mode,hp=s.hp,armor=s.armor,shield=s.shield}
     else previousVitals=nil end
 end
+local ashState=(function()
+-- One adapter per local client session. seq below counts emitted edges only.
+return function(Cues)
+    local prior, bus, serial = nil, nil, 0
+    local seen, waiting = {}, {}
+    local function emit(kind, level)
+        serial += 1
+        return bus:push({seq=serial,kind=kind,level=level,confirmed=kind=="settlement" or kind=="turnin"})
+    end
+    return function(s)
+        local done = s.p and s.p.completed
+        if type(done)~="table" then
+            if bus then bus:destroy() end
+            bus, prior, waiting = nil, nil, {}
+            return
+        end
+        local r = s.raid
+        local inside = r~=nil
+        local id = r and r.eventId
+        local old = prior
+        local same = old and id and old.id==id
+        if same and r.revision<old.rev then return end
+        if not bus then bus=Cues.new(serial,inside) end
+        local cloud = s.storage=="cloud"
+        local stable = old and old.cloud and cloud and old.system==s.p.system
+        local cur = {inside=inside,system=s.p.system,cloud=cloud,id=id,rev=r and r.revision,
+            status=r and r.status, opt=r and r.optIn, markers={}, held={}, mode=s.mode}
+        prior=cur
+        local function fresh(key,eligible,pending)
+            if done[key]~=true then waiting[key]=nil return false end
+            if not seen[key] then
+                seen[key]=true
+                if stable and eligible then waiting[key]=true end
+            end
+            if not stable or not eligible then waiting[key]=nil end
+            if waiting[key] and pending==false then waiting[key]=nil return true end
+            return false
+        end
+        local level
+        for n=1,3 do
+            local eligible=not inside and s.mode=="dock" and s.station and s.station.valid and s.station.level==n
+            if fresh("settlement:level:"..n,eligible,s.stationPending) then level=n end
+        end
+        local sold=false
+        if id then
+            for _,m in ipairs(r.markers) do cur.markers[m.index]=true end
+            for _,i in ipairs(r.held) do cur.held[i]=true end
+            for i=1,4 do
+                if fresh("raid:"..id..":"..i,same and s.mode=="dock",r.pending) then sold=true end
+            end
+            local npc=r.npc
+            if npc and npc.active and npc.hp>0 and r.status=="convoy" and r.optIn
+                and s.mode=="space" and s.safe==false then
+                cur.npc,cur.pos,cur.dist=npc.id,npc.pos,(npc.pos-s.pos).Magnitude
+            end
+        end
+        if not old then return end
+        if old.inside~=inside then
+            waiting={}
+            emit(inside and "enter" or "exit")
+            return
+        end
+        if level then emit("settlement",level) return end
+        if not same then return end
+        if sold then emit("turnin") return end
+        if not (old.opt and cur.opt and s.mode=="space" and old.mode=="space") then return end
+        if cur.npc and old.npc==cur.npc and old.dist>1350 and cur.dist<=1350 and cur.dist>1150
+            and (old.pos-cur.pos).Magnitude>.01 then emit("contact") end
+        if cur.status~="cargo" then return end
+        if cur.rev==old.rev+1 then
+            for i in pairs(cur.held) do
+                if old.markers[i] and not old.held[i] then emit("pickup") return end
+            end
+        end
+        if old.status=="convoy" and cur.rev==0 and next(cur.markers) then emit("drop") end
+    end
+end
+
+end)()((function()
+-- Local presentation only. The caller supplies committed events, never requests.
+local Cues = {}
+-- gain, minimum interval, pitches in playback-speed units
+local patterns = {
+    enter = {.105, 3, {.65, .97}},
+    exit = {.095, 3, {.97, .65}},
+    contact = {.075, 12, {.81}},
+    drop = {.085, 2, {.72, .57}},
+    pickup = {.105, .9, {.91, 1.21}},
+    pending = {.072, 4, {.54}},
+    turnin = {.135, 2, {.76, .96, 1.14}},
+    L1 = {.115, 2, {.67, 1.00}},
+    L2 = {.12, 2, {.67, .84, 1.00}},
+    L3 = {.125, 2, {.67, 1.00, 1.34}},
+}
+local function integer(x)
+    return type(x)=="number" and x>=0 and x<9007199254740992 and x%1==0
+end
+
+function Cues.new(baseline, inRaid)
+    assert(integer(baseline) and type(inRaid)=="boolean")
+    local voice = Instance.new("Sound")
+    voice.Name = "Perigee_AshCue"
+    voice.SoundId = "rbxasset://sounds/volume_slider.ogg"
+    voice.Volume = 0
+    voice.Parent = game:GetService("SoundService")
+    local seq, epoch, untilTime, priority = baseline, 0, 0, 0
+    local last = {}
+    local self = {}
+
+    function self:cancel()
+        epoch += 1
+        untilTime, priority = 0, 0
+        if voice then voice:Stop() end
+    end
+
+    function self:destroy()
+        self:cancel()
+        if voice then voice:Destroy() voice=nil end
+    end
+
+    function self:push(e)
+        if not voice or type(e)~="table" or not integer(e.seq) or e.seq<=seq then return false end
+        seq = e.seq
+        local k, rank = e.kind, 1
+        if k=="enter" or k=="exit" then
+            if (k=="enter")==inRaid then return false end
+            inRaid = k=="enter"
+            if priority<4 then self:cancel() end
+            rank = 3
+        elseif k=="settlement" then
+            if inRaid or e.confirmed~=true or not integer(e.level) or e.level<1 or e.level>3 then return false end
+            k = "L"..tostring(e.level)
+            rank = 4
+        elseif k=="turnin" then
+            if e.confirmed~=true then return false end
+            rank = 4
+        elseif k=="pending" then
+            if e.rejected~=true then return false end
+        elseif k=="contact" or k=="drop" or k=="pickup" then
+            if not inRaid then return false end
+            if k=="pickup" then rank=2 end
+        else
+            return false
+        end
+        local spec, now = patterns[k], os.clock()
+        if now-(last[k] or -math.huge)<spec[2] or (now<untilTime and rank<=priority) then return false end
+        if not voice.IsLoaded then return false end
+        self:cancel()
+        local token = epoch
+        last[k], priority, untilTime = now, rank, now+.19*(#spec[3]-1)+.32
+        local function note(i)
+            if token~=epoch or not voice or not voice.IsLoaded then return end
+            voice:Stop()
+            voice.Volume = spec[1]
+            voice.PlaybackSpeed = spec[3][i]
+            voice:Play()
+        end
+        note(1)
+        for i=2,#spec[3] do
+            task.delay(.19*(i-1),function() note(i) end)
+        end
+        return true
+    end
+    return self
+end
+return Cues
+
+end)())
 function Fx.state(s,list,effects)
+    ashState(s)
     local t=os.clock()
     local system=s.p and s.p.system
     local ship=s.p and s.p.ship

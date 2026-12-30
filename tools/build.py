@@ -10,8 +10,8 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'assets'
-PLACE = ROOT / 'Perigee-Frontier-Settlements.rbxlx'
-RELEASE_SHA256 = '870eeab32775cd68b7739e1b7404172f69c7d27b352386f94467b603a7315104'
+PLACE = ROOT / 'Perigee-Ash-Frontier.rbxlx'
+RELEASE_SHA256 = '2388c3394339eb188243d4fef5a6a8d3b5cc556fbcee1c3db9b0b6bc433cacf1'
 
 
 def require(valid, message):
@@ -101,11 +101,13 @@ def assemble():
     scripts = {name(item): item for item in doc.iter('Item')
                if item.get('class') in ('Script', 'ModuleScript', 'LocalScript')}
     files = list((ROOT / 'src').rglob('*.lua'))
-    require(len(scripts) == len(files) == 19, 'Expected 19 script slots')
+    require(len(scripts) == len(files) == 22, 'Expected 22 script slots')
     shared, = [p for p in doc.iter('Item') if scripts['Atlas'] in list(p)]
-    require(scripts['SettlementRules'] in list(shared), 'SettlementRules must be replicated with Atlas')
+    require(all(scripts[key] in list(shared) for key in ['SettlementRules', 'PilotRaidRules']), 'Shared rules must be replicated with Atlas')
+    server, = [p for p in doc.iter('Item') if scripts['Combat'] in list(p)]
+    require(scripts['Raid'] in list(server), 'Raid must be server-only with Combat')
     parent, = [p for p in doc.iter('Item') if scripts['Pilot'] in list(p)]
-    require(all(scripts[key] in list(parent) for key in ['Fx', 'Detail']), 'Client dependencies')
+    require(all(scripts[key] in list(parent) for key in ['Fx', 'Detail', 'RaidDetail']), 'Client dependencies')
     remaining = set(scripts)
     for path in files:
         key = path.name.split('.')[0]
@@ -125,7 +127,7 @@ def assemble():
     require(None not in ids and len(ids) == len(set(ids)), 'Invalid XML referents')
     require(doc.findtext(".//Item[@class='Workspace']/Properties/bool[@name='StreamingEnabled']") == 'false',
             'Unexpected streaming settings')
-    print(f'PASS 19 scripts, C01-C10 + D1-D6, 18 models ({parts} parts), 9 local WAVs')
+    print(f'PASS 22 scripts, C01-C10 + D1-D6, 18 models ({parts} parts), 9 local WAVs')
     return ET.tostring(doc, encoding='utf-8', short_empty_elements=False)
 
 

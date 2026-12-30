@@ -4,10 +4,15 @@ local legacyRoutes,gateRoutes,settlementRoutes=0,0,0
 local impacts={}
 local errors,covered={},0
 local outliers={}
+-- Restrict this historical matrix to the released destinations. New routes use
+-- the live jump and consent flow in ash-routes.lua, without changing these counts.
 for id,system in pairs(A.systems) do
+    if A.raid and A.raid.enabled and id==A.raid.system then continue end
     for _,a in ipairs(system.sites) do
+        if A.raid and A.raid.enabled and a==A.raid.entry then continue end
         if a.id=="rift" or a.id=="wreck" then continue end
         for _,b in ipairs(system.sites) do
+            if A.raid and A.raid.enabled and b==A.raid.entry then continue end
             if a==b or b.id=="rift" or b.id=="wreck" then continue end
             for _,setting in ipairs({"base","fast","boost","fast boost"}) do
                 local fast=string.find(setting,"fast",1,true)

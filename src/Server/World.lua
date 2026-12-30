@@ -4,6 +4,7 @@ local Flight=require(script.Parent.Flight)
 local Obstacles=require(script.Parent.Obstacles)
 local Collisions=require(script.Parent.Collisions)
 local Combat=require(script.Parent.Combat)
+local Raid=A.raid and A.raid.enabled and require(script.Parent.Raid) or nil
 local Chapter=require(game.ReplicatedStorage.Perigee.Chapter)
 local World={}
 World.__index=World
@@ -22,6 +23,7 @@ function World.new(id,network)
     for i,spec in ipairs(A.enemies) do
         w.enemies[i]={id=i,spec=spec,hp=0,pos=spec.home,respawn=0}
     end
+    if Raid then Raid.init(w) end
     return w
 end
 
@@ -48,6 +50,7 @@ function World:effect(kind,a,b)
 end
 
 function World:dock(s)
+    if Raid and Raid.isWorld(self) and s.mode=="down" then Raid.down(self,s) end
     s.speedRelay=nil
     s.archiveScan=nil
     s.stationArenaOptIn,s.stationScan=nil,nil
@@ -86,8 +89,11 @@ local function jump(w,s,gate)
     local cfg=A.settlement
     local entry=cfg and cfg.enabled and w.system.id=="nacre" and gate==cfg.entry
     local exit=cfg and w.system.id==cfg.system and gate.id==cfg.returnGate
+    local raidEntry=Raid and w.system.id=="nacre" and gate==A.raid.entry
+    local raidExit=Raid and Raid.isWorld(w) and gate.id==A.raid.returnGate
     if entry and not A.settlementAccess(s.p) then return end
-    if not exit and not s.p.seen.lab then w:note(s,"Сначала изучите Линзу  /  M → Линза → F") return end
+    if raidEntry and not Raid.entryReady(w,s) then return end
+    if not exit and not raidExit and not s.p.seen.lab then w:note(s,"Сначала изучите Линзу  /  M → Линза → F") return end
     if gate.key and not s.p.seen[gate.key] then
         w:note(s,"Нужны координаты Кромки  /  J к Нефриту → F")
         return
@@ -96,6 +102,8 @@ local function jump(w,s,gate)
     local dest=w.network and w.network[gate.to]
     if not dest or w.players[s.id]~=s then return end
     local arrival=dest.system.byId[gate.arrival or "gate"]
+    if not arrival then return end
+    if raidExit then Raid.leave(w,s) end
     w.players[s.id]=nil
     dest.players[s.id]=s
     s.world,s.p.system=dest,gate.to
@@ -107,6 +115,7 @@ local function jump(w,s,gate)
     s.p.crossed=true
     s.nextJump=dest.time+3
     if entry or exit then s.stationArenaOptIn,s.stationScan=nil,nil; s.grace=dest.time+6 end
+    if raidEntry or raidExit then s.raidOptIn,s.raidHolder=nil,nil; s.grace=dest.time+6 end
     s.vel,s.dir=Vector3.zero,-arrival.pos.Unit
     s.pos=arrival.pos+s.dir*arrival.stop
     s.nav,s.bank,s.input=nil,0,{}
@@ -425,6 +434,15 @@ function World:interact(s)
         self:note(s,"Во льду записан голос наставницы  /  H на орбиту")
         return
     end
+    if Raid and Raid.isWorld(self) then
+        if Raid.pickNearest(self,s) then return end
+        local site=A.near(s.pos,self.system)
+        if site==self.system.byId.port then self:dock(s)
+        elseif site and site.id==A.raid.returnGate then jump(self,s,site)
+        elseif site and site.raidStage then self:note(s,"Первый рейд  /  подтвердите участие отдельно")
+        else self:note(s,"Контейнеры: F рядом  /  H к Шкале") end
+        return
+    end
     if stationInteract(self,s) then return end
     if eliteInteract(self,s) then return end
     if archiveInteract(self,s) then return end
@@ -448,6 +466,8 @@ function World:interact(s)
     if id=="port" then self:dock(s)
     elseif A.settlement and site==A.settlement.entry then
         self:note(s,stationEnterReady(self,s) and "Дальний шлюз  /  подтвердите переход в интерфейсе" or "Дальний шлюз  /  остановитесь и завершите допуск")
+    elseif Raid and site==A.raid.entry then
+        self:note(s,Raid.entryReady(self,s) and "Угольный шлюз  /  подтвердите переход в интерфейсе" or "Угольный шлюз  /  остановитесь и завершите C10")
     elseif site.to then jump(self,s,site)
     elseif id=="amber" then
         Flight.land(s)
@@ -497,7 +517,24 @@ function World:command(s,cmd,arg)
     -- module purchases and all other commands retain the original limit.
     local limit=cmd=="repair" and 10000 or cmd=="sellGoods" and A.saleArgumentMax or (cmd=="buy" or cmd=="fill") and A.marketArgumentMax or 128
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg<1 or arg>limit then arg=0 end
-    if cmd=="find" or cmd=="rare" or cmd=="archive" or cmd=="settlementProject" then return end -- internal claims, never accept a remote index
+    if cmd=="find" or cmd=="rare" or cmd=="archive" or cmd=="settlementProject" or cmd=="raidSale" then return end -- internal claims, never accept a remote receipt
+    if cmd=="raidEnter" then
+        if Raid and arg==1 and Raid.entryReady(self,s) then jump(self,s,A.raid.entry) end
+        return
+    elseif cmd=="raidArena" then
+        if Raid then Raid.changeConsent(self,s,arg) end
+        return
+    elseif cmd=="raidPick" then
+        if Raid then Raid.pick(self,s,arg) end
+        return
+    elseif cmd=="raidSell" then
+        if Raid then Raid.sell(self,s,arg) end
+        return
+    end
+    if Raid and Raid.isWorld(self) then
+        if s.mode=="dock" then if cmd~="launch" and cmd~="repair" then return end
+        elseif cmd~="use" and cmd~="home" and cmd~="nav" and cmd~="pvp" and cmd~="power" and cmd~="target" and cmd~="track" and cmd~="rocket" then return end
+    end
     if cmd=="settlementEnter" then
         if arg==1 and stationEnterReady(self,s) then jump(self,s,A.settlement.entry) end
         return
@@ -817,6 +854,7 @@ function World:step(dt)
         if s.mode=="down" then
             s.rare,s.archiveScan,s.neutralScan=nil,nil,nil
             s.stationArenaOptIn,s.stationScan=nil,nil
+            if Raid and Raid.isWorld(self) then Raid.down(self,s) end
             if self.time>=s.recover then self:dock(s) end
         elseif s.mode~="dock" then
             s.rescuedOre=s.p.ore
@@ -908,12 +946,14 @@ function World:step(dt)
     end
     Combat.ordnance(self,dt)
     local counts,cap=encounterDemand(self)
-    for i,e in ipairs(self.enemies) do patrolSlot(self,i,e,dt,counts,cap) end
+    for i,e in ipairs(self.enemies) do if not e.spec.raid then patrolSlot(self,i,e,dt,counts,cap) end end
+    if Raid and Raid.isWorld(self) then Raid.step(self,dt); Combat.raidDefense(self) end
     if self.system.peaceful then Collisions.traffic(self) end
     Collisions.ships(self)
     for _,s in pairs(self.players) do
         if s.mode=="down" then
             s.rare,s.archiveScan,s.neutralScan=nil,nil,nil
+            if Raid and Raid.isWorld(self) then Raid.down(self,s) end
             Flight.loss(s)
         elseif s.mode=="space" and not s.nav and s.vel.Magnitude<=A.surveySpeed then
             local site=A.near(s.pos,self.system)
@@ -931,6 +971,9 @@ function World:step(dt)
     end
 end
 
+function World:raidDisconnect(s)
+    if Raid and self.players[s.id]==s and Raid.isWorld(self) then Raid.leave(self,s) end
+end
 function World:contacts()
     local list={}
     for _,b in ipairs(self.haulers) do
@@ -938,14 +981,15 @@ function World:contacts()
     end
     for i,e in ipairs(self.enemies) do
         if e.hp>0 then
-            table.insert(list,{id=i,name=e.spec.name,hull=e.spec.hull,variant=e.spec.variant,boss=e.spec.boss,bossPhase=e.bossPhase,pos=e.pos,dir=e.dir,hp=e.hp,armor=e.armor,shield=e.shield,state=e.state})
+            table.insert(list,{id=i,name=e.spec.name,hull=e.spec.hull,variant=e.spec.variant,raid=e.spec.raid,boss=e.spec.boss,bossPhase=e.bossPhase,pos=e.pos,dir=e.dir,hp=e.hp,armor=e.armor,shield=e.shield,state=e.state})
         end
     end
     for id,s in pairs(self.players) do
         if s.mode=="space" or s.mode=="surface" then
             table.insert(list,{id="p"..id,name=s.name,pos=s.pos,dir=s.dir,ship=s.p.ship,fit=A.loadout(s.p),mode=s.mode,
                 pvp=s.mode=="space" and A.pvpSector(self.system,s.pos)~=nil and
-                    (not A.settlement or self.system.id~=A.settlement.system or s.stationArenaOptIn==true),state="Игрок",
+                    (not A.settlement or self.system.id~=A.settlement.system or s.stationArenaOptIn==true) and
+                    (not Raid or not Raid.isWorld(self) or Raid.canContest(self,s)),state="Игрок",
                 hp=s.hp,armor=s.armor,shield=s.shield})
         end
     end
@@ -1011,6 +1055,12 @@ function World:snapshot(s)
     end
     if speedRelayActive(self,s) then
         snap.speedRelayLeft=math.max(0,A.speedRelay.seconds-(self.time-s.speedRelay.started))
+    end
+    if Raid then
+        snap.raidAvailable=A.raidAccess(s.p)==true
+        snap.raidPortal=Raid.entryNear(self,s)==true
+        snap.raidEnterReady=Raid.entryReady(self,s)==true and not s.saving and not (s.claimPending and s.claimPending())
+        snap.raid=Raid.snapshot(self,s)
     end
     local cfg=A.settlement
     if cfg and cfg.enabled then

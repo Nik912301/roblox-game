@@ -71,7 +71,7 @@ id_ed25519*
 # The only playable release. Keep Studio and test copies local.
 *.rbxl
 *.rbxlx
-!/Perigee-Frontier-Settlements.rbxlx
+!/Perigee-Ash-Frontier.rbxlx
 *.rbxm
 *.rbxlx.*
 *.rbxl.*

@@ -1,8 +1,12 @@
+import {ashFlags} from './ash-flags.mjs'
 import {settlementFlags} from './settlement-flags.mjs'
 import {createRequire} from 'node:module';import {pathToFileURL,fileURLToPath} from 'node:url';import {readFileSync} from 'node:fs';import {execFileSync} from 'node:child_process';
 const require=createRequire(import.meta.url);const {LuauState}=await import(pathToFileURL(require.resolve('luau-web')));
 const base=process.argv[2];if(!base)throw Error('Supply previous release folder');const current=process.argv[3]||fileURLToPath(new URL('../..',import.meta.url));
-const read=p=>readFileSync(p,'utf8').replace(/\r\n/g,'\n');const old=read(base+'/src/Shared/Atlas.lua'),original=read(process.argv[4]||current+'/src/Shared/Atlas.lua');
+const read=p=>readFileSync(p,'utf8').replace(/\r\n/g,'\n');const old=read(base+'/src/Shared/Atlas.lua'),input=read(process.argv[4]||current+'/src/Shared/Atlas.lua');
+// This historical comparison is Echoes vs Settlement. The fifth region has
+// its own comparison against the exact release in ash-frontier-chart.mjs.
+const original=process.argv[4]&&!input.includes('id="cinderReach"')?input:ashFlags(input,false);
 const off=settlementFlags(original,false);
 const flag='enabled=false,id="outlands"';const pvp='arena={enabled=false,id="outlandsArena"';
 if(off.split(flag).length!==2||off.split(pvp).length!==2)throw Error('could not construct disabled variant');

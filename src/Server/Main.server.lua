@@ -20,7 +20,7 @@ local function join(player)
         pending[player]=nil
         if not ok then warn("[Perigee] Initial load failed") end
         if player.Parent==Players and not closing then
-            player:Kick("Профиль занят или недоступен. Повторите вход через несколько минут.")
+            player:Kick("РџСЂРѕС„РёР»СЊ Р·Р°РЅСЏС‚ РёР»Рё РЅРµРґРѕСЃС‚СѓРїРµРЅ. РџРѕРІС‚РѕСЂРёС‚Рµ РІС…РѕРґ С‡РµСЂРµР· РЅРµСЃРєРѕР»СЊРєРѕ РјРёРЅСѓС‚.")
         end
         return
     end
@@ -37,6 +37,7 @@ local function join(player)
     local s=worlds[p.system]:add(player.UserId,player.DisplayName,p,storage)
     s.port=function(cmd,index) return Storage.port(player,p,cmd,index,s.mode,s.pos) end
     s.claimPending=function() return Storage.claimPending(player) end
+    s.raidPort=function(receipt) return Storage.raidSale(player,p,receipt,s.mode) end
     clients[player]={pilot=s,budget=30}
     print("[Perigee] Pilot ready",storage)
 end
@@ -47,7 +48,10 @@ local function leave(player)
     clients[player]=nil
     -- A late removal must not delete a replacement pilot for the same ID.
     local w=c.pilot.world
-    if w.players[player.UserId]==c.pilot then w.players[player.UserId]=nil end
+    if w.players[player.UserId]==c.pilot then
+        if w.raid then w:raidDisconnect(c.pilot) end
+        w.players[player.UserId]=nil
+    end
     saves+=1
     Profile.remember(c.pilot)
     if not Storage.save(player,c.pilot.p,true) then warn("[Perigee] Final save failed") end
@@ -72,9 +76,9 @@ remote.OnServerEvent:Connect(function(player,cmd,arg)
         if clients[player]~=c or c.pilot.world.players[player.UserId]~=c.pilot then return end
         if restored then
             c.pilot.stats=require(root.Atlas).stats(c.pilot.p)
-            c.pilot.world:note(c.pilot,"Сохранение восстановлено. Повторите действие.")
+            c.pilot.world:note(c.pilot,"РЎРѕС…СЂР°РЅРµРЅРёРµ РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРѕ. РџРѕРІС‚РѕСЂРёС‚Рµ РґРµР№СЃС‚РІРёРµ.")
         else
-            c.pilot.world:note(c.pilot,"Награда не подтверждена. Повторите позднее или войдите заново.")
+            c.pilot.world:note(c.pilot,"РќР°РіСЂР°РґР° РЅРµ РїРѕРґС‚РІРµСЂР¶РґРµРЅР°. РџРѕРІС‚РѕСЂРёС‚Рµ РїРѕР·РґРЅРµРµ РёР»Рё РІРѕР№РґРёС‚Рµ Р·Р°РЅРѕРІРѕ.")
         end
         return
     end
@@ -118,11 +122,11 @@ Run.Heartbeat:Connect(function(dt)
                 if clients[player]==c and c.pilot.world.players[player.UserId]==c.pilot then
                     if hadClaim and not Storage.claimPending(player) then
                         c.pilot.stats=require(root.Atlas).stats(c.pilot.p)
-                        c.pilot.world:note(c.pilot,"Сохранение восстановлено. Повторите действие.")
+                        c.pilot.world:note(c.pilot,"РЎРѕС…СЂР°РЅРµРЅРёРµ РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРѕ. РџРѕРІС‚РѕСЂРёС‚Рµ РґРµР№СЃС‚РІРёРµ.")
                     end
                     if not saved then
                         warn("[Perigee] Autosave failed")
-                        c.pilot.world:note(c.pilot,"Сбой автосохранения  /  повтор через минуту")
+                        c.pilot.world:note(c.pilot,"РЎР±РѕР№ Р°РІС‚РѕСЃРѕС…СЂР°РЅРµРЅРёСЏ  /  РїРѕРІС‚РѕСЂ С‡РµСЂРµР· РјРёРЅСѓС‚Сѓ")
                     end
                 end
             end)

@@ -55,7 +55,7 @@ local function model(parent,id,enemy,fit)
     m.damage={visible=false}
     return m,m.damage
 end
-local script={Parent={WaitForChild=child,Fx={frame=function() return 0 end,state=none,scan=none,jump=none},UI=panel,Models={ship=model,damage=function(s,hp,maximum) if s then s.hp,s.maximum=hp,maximum end end,damageVisible=function(s,visible) if s then s.visible=visible end end},Scene={build=none,setLocation=none,effects=none,ward=none}}}
+local script={Parent={WaitForChild=child,Fx={frame=function() return 0 end,state=none,scan=none,jump=none},UI=panel,Models={ship=model,damage=function(s,hp,maximum) if s then s.hp,s.maximum=hp,maximum end end,damageVisible=function(s,visible) if s then s.visible=visible end end},RaidDetail={cruiser=function() error("Unexpected raid model in legacy controls fixture") end},Scene={build=none,setLocation=none,effects=none,ward=none,raid=function(p,mode,state) graphics.raid={p=p,mode=mode,state=state} end}}}
 local function client()
 --PILOT--
 end
@@ -70,6 +70,7 @@ local function freed()
     assert(not panel.enabled and input.MouseBehavior=="Default" and input.MouseIconEnabled,"cursor")
 end
 sync()
+assert(graphics.raid.p==snap.p and graphics.raid.mode==snap.mode and graphics.raid.state==nil,"raid snapshot forwarding")
 assert(graphics.part.LocalTransparencyModifier==1 and graphics.highlight.OutlineTransparency==1)
 for _=1,16 do draw() end
 assert(graphics.part.LocalTransparencyModifier>.5 and graphics.highlight.OutlineTransparency==1)

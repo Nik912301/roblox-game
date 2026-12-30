@@ -86,6 +86,28 @@ local guideRegion,refreshMap
 local neutralTracking=false
 local archive,chosen
 local snap
+local lastRaidDockKey
+local function raidEnabled(s)
+    return A.raid and A.raid.enabled and s~=nil
+end
+local function inRaid(s)
+    return raidEnabled(s) and s.p.system==A.raid.system and s.raid~=nil
+end
+local function raidDockKey(s)
+    if not inRaid(s) then return nil end
+    local q=s.raid
+    return tostring(q.pending)..":"..tostring(q.optIn)..":"..tostring(q.sold)..":"..table.concat(q.held or {},",")
+end
+local function closestRaidLoot(s)
+    if not inRaid(s) or s.mode~="space" or not s.raid.optIn or s.raid.pending then return end
+    if #(s.raid.held or {})>0 then return end
+    local best,d
+    for _,m in ipairs(s.raid.markers or {}) do
+        local dist=(m.pos-s.pos).Magnitude
+        if not d or dist<d then best,d=m,dist end
+    end
+    return best,d
+end
 local stationChoice,lastStationPending
 local function settlementEnabled(s)
     return A.settlement and A.settlement.enabled and s and s.station~=nil
@@ -316,7 +338,7 @@ end
 
 local compare
 local function route(p)
-    if inOutlands(snap) then return system.byId.port end
+    if inOutlands(snap) or inRaid(snap) then return system.byId.port end
     if page==6 and system.id=="thalas" and compare=="rune" then
         return p.seen.jade and system.byId.arch or system.byId.jade
     end
@@ -504,6 +526,44 @@ local function drawSettlementDock(body,s,stats)
     end
 end
 
+local function drawRaidDock(body,s,stats)
+    local q=s.raid
+    local held=q.held or {}
+    label(body,0,0,408,26,"Первый рейд  •  "..q.sold.."/"..q.cap.." продано",21,ice,bold)
+    label(body,0,29,408,22,"Груз временный: "..#held.."  •  при гибели теряется",15,white)
+    label(body,0,54,408,22,"За победу над игроком награды нет.",14,steel)
+    if q.pending then
+        label(body,0,84,408,35,"Подтверждение продажи • подождите",16,amber)
+    elseif held[1] and q.sold<q.cap then
+        local index=held[1]
+        button(body,0,82,408,36,"Продать контейнер  •  +"..(q.purse/q.cap).." кр.",function()
+            if inRaid(snap) and snap.mode=="dock" and not snap.raid.pending and snap.raid.held[1]==index and snap.raid.sold<snap.raid.cap then
+                send("raidSell",index)
+            end
+        end,true,amber)
+    else
+        label(body,0,84,408,35,q.sold>=q.cap and "Лимит первого рейда исчерпан" or "Нет контейнера для продажи",15,steel)
+    end
+    label(body,0,126,408,22,q.blueprint and "Чертёж открыт" or "Чертёж: после первой продажи",15,ice)
+    local repair=A.repairQuote(stats,s.hp,s.armor,s.p.credits)
+    if repair.paid>0 then
+        button(body,0,156,408,36,"Ремонт  "..repair.paid.."/"..repair.total.." кр.",function()
+            if inRaid(snap) and snap.mode=="dock" and not snap.raid.pending then
+                local quote=A.repairQuote(A.stats(snap.p),snap.hp,snap.armor,snap.p.credits)
+                if quote.paid>0 then send("repair",quote.paid) end
+            end
+        end,false,amber)
+    else
+        label(body,0,156,408,36,repair.total==0 and "Корабль исправен" or "Ремонт: недостаточно кредитов",15,steel)
+    end
+    if q.arenaCanLeave and not q.pending then
+        button(body,0,204,408,36,"Выйти из рейда (сбросить груз)",function()
+            if inRaid(snap) and snap.mode=="dock" and snap.raid.arenaCanLeave and not snap.raid.pending then send("raidArena",2) end
+        end,false,amber)
+    end
+    label(body,0,250,408,28,"Возврат: вылет → обратные врата → F.",14,steel)
+    label(body,0,280,408,22,"Шкала: ремонт и сдача, без обычного рынка.",14,ice)
+end
 dockPage=function(s)
     for _,child in ipairs(menu:GetChildren()) do
         if child~=menuScale then child:Destroy() end
@@ -515,7 +575,10 @@ dockPage=function(s)
     label(panel,24,12,320,19,"П Е Р И Г Е Й     /     "..system.name,14,ice,bold)
     label(panel,24,32,260,26,"Порт «"..system.byId.port.name.."»",22,white,bold)
     label(panel,265,14,165,36,p.credits.." кр.",20,amber,bold,right)
-    if inOutlands(s) then
+    if inRaid(s) then
+        page=14
+        label(panel,23,80,408,34,"Первый рейд / безопасная гавань",17,ice,bold)
+    elseif inOutlands(s) then
         if page~=13 then page=12 end
         label(panel,23,80,408,34,"ЛИЧНАЯ СТАНЦИЯ  /  БЕЗОПАСНЫЙ ПОРТ",17,ice,bold)
     else
@@ -537,7 +600,9 @@ dockPage=function(s)
     end
     local body=box(panel,23,133,410,315,ink,1)
     local job=A.jobs[p.job]
-    if inOutlands(s) then
+    if inRaid(s) then
+        drawRaidDock(body,s,stats)
+    elseif inOutlands(s) then
         drawSettlementDock(body,s,stats)
     elseif page==1 then
         label(body,0,0,400,21,"ДОК  07     /     "..string.upper(stats.kind),13,steel,bold)
@@ -766,7 +831,7 @@ dockPage=function(s)
 end
 
 function UI.expedition()
-    if not snap or mapOpen or inOutlands(snap) then return end
+    if not snap or mapOpen or inOutlands(snap) or inRaid(snap) then return end
     if snap.p.ending and Chapter.delivery(snap.p) then UI.ward() return end
     if snap.mode=="dock" and page~=7 then
         page=7
@@ -814,6 +879,36 @@ local function openSettlementConfirmation(kind)
     if not settlementEnabled(snap) or snap.mode~="space" or wardOpen then return end
     if not mapOpen then UI.toggleMap() end
     if mapOpen then switchPage(kind) end
+end
+local function openRaidConfirmation(kind)
+    if not raidEnabled(snap) or snap.mode~="space" or wardOpen then return end
+    if not mapOpen then UI.toggleMap() end
+    if mapOpen then switchPage(kind) end
+end
+local function drawRaidConfirm(panel,kind)
+    local entry=kind=="raidEntry"
+    local function ready(s)
+        return raidEnabled(s) and s.mode=="space" and
+            (entry and s.raidPortal and s.raidEnterReady or not entry and inRaid(s) and s.raid.arenaCanJoin)
+    end
+    local wasReady=ready(snap)
+    label(panel,28,65,880,34,entry and "Пепельная окраина • первый рейд" or "Добровольный рейд • PvP",24,amber,bold)
+    label(panel,28,120,880,32,entry and "Вход в систему не включает PvP." or "После согласия другие участники могут атаковать.",19,white)
+    label(panel,28,168,880,32,"Крейсер оставляет до четырёх контейнеров.",19,ice)
+    label(panel,28,216,880,32,"Контейнеры временные: при гибели или выходе груз теряется.",18,amber)
+    label(panel,28,264,880,32,"В Шкале сдайте груз за 150 кр. Один аккаунт: до 4 продаж.",18,white)
+    label(panel,28,310,880,32,"Без награды за убийства. Без бесконечного повторения.",17,steel)
+    if wasReady then
+        button(panel,28,407,422,56,entry and "Подтвердить вход" or "Согласен: участвовать в рейде",function()
+            if ready(snap) then send(entry and "raidEnter" or "raidArena",1) UI.toggleMap() end
+        end,true,amber)
+    else
+        label(panel,28,407,422,56,"Остановитесь в точке входа (X)",17,amber)
+    end
+    button(panel,470,407,422,56,"Отмена / обратно",UI.toggleMap,false,ice)
+    refreshMap=function()
+        if ready(snap)~=wasReady then drawMap() layoutPanels() end
+    end
 end
 local function drawSettlementConfirm(panel,kind)
     local entry=kind=="settlementEntry"
@@ -1050,7 +1145,7 @@ drawMap=function()
     mapScale=Instance.new("UIScale",panel)
     button(panel,793,18,116,32,"Закрыть  M",function() UI.toggleMap() end)
     if guideRegion then
-        if guideRegion=="settlementEntry" or guideRegion=="settlementArena" then drawSettlementConfirm(panel,guideRegion) elseif guideRegion=="outlands" and inOutlands(snap) then drawSettlementGuide(panel) elseif guideRegion=="archive" then drawArchive(panel) elseif guideRegion=="fieldNotes" then drawFieldNotes(panel) elseif guideRegion=="neutralNotes" then drawNeutralNotes(panel) elseif guideRegion=="jobs" then drawJobs(panel) elseif guideRegion=="help" then drawHelp(panel) else drawGuide(panel) end
+        if guideRegion=="raidEntry" or guideRegion=="raidArena" then drawRaidConfirm(panel,guideRegion) elseif guideRegion=="settlementEntry" or guideRegion=="settlementArena" then drawSettlementConfirm(panel,guideRegion) elseif guideRegion=="outlands" and inOutlands(snap) then drawSettlementGuide(panel) elseif guideRegion=="archive" then drawArchive(panel) elseif guideRegion=="fieldNotes" then drawFieldNotes(panel) elseif guideRegion=="neutralNotes" then drawNeutralNotes(panel) elseif guideRegion=="jobs" then drawJobs(panel) elseif guideRegion=="help" then drawHelp(panel) else drawGuide(panel) end
         refreshMap()
         return
     end
@@ -1097,7 +1192,7 @@ drawMap=function()
         end,false,ready and red or steel)
     end
     local book=button(panel,562,18,123,32,"",function() switchPage(system.id) end,false,ice)
-    if not inOutlands(snap) then button(panel,690,18,84,32,"Задачи",function() switchPage("jobs") end,false,ice) end
+    if not inOutlands(snap) and not inRaid(snap) then button(panel,690,18,84,32,"Задачи",function() switchPage("jobs") end,false,ice) end
     local shared=label(panel,24,54,405,20,"",13,blue,bold)
     local chart=box(panel,24,78,405,405,shade)
     for i=1,8 do
@@ -1147,14 +1242,15 @@ drawMap=function()
         local function go() setCourse(site) end
         button(chart,px-13,py-13,27,27,tostring(i),go,false,c)
         label(chart,math.clamp(px-47,0,310),py+13,94,19,site.name,13,c,bold,center)
-        local rowStep=#system.sites>8 and 48 or 54
+        local rowStep=#system.sites>=10 and 43 or #system.sites>8 and 48 or 54
         local top=62+(i-1)*rowStep
         rows[i]=label(panel,451,top,357,25,"",16,c,bold)
         local unlocked=site.to and snap.p.seen.lab and (not site.key or snap.p.seen[site.key])
         local desc=unlocked and ("Открыт переход  →  "..A.systems[site.to].name) or site.desc
         if site.to=="rune" then desc=unlocked and "Открыто: Руна  •  P3/P4 PvP" or "Нужен Нефрит  •  Руна: P3/P4 PvP" end
         if site.id=="settlementGate" and settlementEnabled(snap) then desc=snap.stationAvailable and "Вход только после подтверждения" or stationReason(snap.station.gateReason) end
-        if inOutlands(snap) and site.id=="gate" then desc="Безопасный обратный переход • F" end
+        if site.id=="raidGate" and raidEnabled(snap) then desc=snap.raidAvailable and "Первый рейд • вход с подтверждением" or "Открывается после C10" end
+        if (inOutlands(snap) or inRaid(snap)) and site.id=="gate" then desc="Безопасный обратный переход • F" end
         label(panel,451,top+24,360,20,desc,13,steel)
         button(panel,816,top+4,93,36,"Курс",go,i==selected)
         box(panel,451,top+rowStep-3,458,1,edge)
@@ -1404,7 +1500,7 @@ local function drawWard()
 end
 
 function UI.ward()
-    if inOutlands(snap) then return end
+    if inOutlands(snap) or inRaid(snap) then return end
     if not snap or snap.mode=="down" or (mapOpen and not wardOpen) then return end
     wardOpen=not wardOpen
     mapOpen=wardOpen
@@ -1584,7 +1680,7 @@ local function useObject()
         return
     end
     if (snap.pos-object.pos).Magnitude<=object.radius then
-        if object.id=="settlementGate" and settlementEnabled(snap) then openSettlementConfirmation("settlementEntry") else send("use") end
+        if object.id=="raidGate" and raidEnabled(snap) then openRaidConfirmation("raidEntry") elseif object.id=="settlementGate" and settlementEnabled(snap) then openSettlementConfirmation("settlementEntry") else send("use") end
     elseif object.beacon then send("expedition")
     elseif object.sample then send("sample")
     elseif object.index then UI.go() end
@@ -1634,6 +1730,13 @@ function UI.build(action,toggleSteering)
     hud.near=label(nav,17,75,290,23,"",15,amber,bold)
     hud.action=button(nav,16,107,135,32,"M   Карта",function()
         if snap.mode=="surface" then send("use")
+        elseif raidEnabled(snap) and snap.raidPortal then openRaidConfirmation("raidEntry")
+        elseif inRaid(snap) and snap.raid.arenaCanJoin then openRaidConfirmation("raidArena")
+        elseif inRaid(snap) and snap.raid.arenaCanLeave then send("raidArena",2)
+        elseif inRaid(snap) then
+            local marker,d=closestRaidLoot(snap)
+            if marker and d<=A.raid.loot.pickupRadius and snap.speed<=A.raid.loot.speed then send("raidPick",marker.index)
+            else UI.toggleMap() end
         elseif settlementEnabled(snap) and snap.stationPortal then openSettlementConfirmation("settlementEntry")
         elseif arenaEnabled(snap) and snap.stationArenaCanJoin then openSettlementConfirmation("settlementArena")
         elseif arenaEnabled(snap) and snap.stationArenaCanLeave then send("settlementArena",2)
@@ -1789,7 +1892,7 @@ function UI.update(s)
             window.HorizontalAlignment=dock.Visible and Enum.HorizontalAlignment.Right or Enum.HorizontalAlignment.Left
         end
         if dock.Visible then
-            page=inOutlands(s) and 12 or (A.destination(p,"dock")=="port" and 7 or 1)
+            page=inRaid(s) and 14 or inOutlands(s) and 12 or (A.destination(p,"dock")=="port" and 7 or 1)
             stationChoice=nil
             following=false
         end
@@ -1804,12 +1907,15 @@ function UI.update(s)
         if s.mode=="dock" then dockPage(s) end
         if wardOpen then drawWard() end
         lastSeq=s.seq
+    elseif s.mode=="dock" and inRaid(s) and lastRaidDockKey~=raidDockKey(s) then
+        dockPage(s)
     elseif s.mode=="dock" and inOutlands(s) and lastStationPending~=s.stationPending then
         dockPage(s)
     elseif s.mode=="dock" and page==6 and lastMarketQuote~=A.marketQuote(p,1,s.now) then
         dockPage(s)
     end
     lastStationPending=s.stationPending
+    lastRaidDockKey=raidDockKey(s)
     if mapOpen and refreshMap then refreshMap() end
     layoutPanels()
     notices.Visible=not mapOpen and toastUntil~=nil and toastUntil>os.clock()
@@ -2016,6 +2122,31 @@ function UI.update(s)
             elseif arenaEnabled(s) and s.stationArenaCanLeave then hud.action.Text="PvP / выход" end
         end
     end
+    if s.mode=="space" and raidEnabled(s) then
+        if s.raidPortal then
+            hud.action.Text="Рейд / вход"
+            hud.near.Text=s.raidAvailable and "X — стоп • вход" or "Требуется C10"
+        elseif inRaid(s) then
+            local q=s.raid
+            local held=#(q.held or {})
+            hud.status.Text=stats.name.."  /  "..p.credits.." кр.  /  рейд: "..held
+            hud.job.Text=q.optIn and ("Первый рейд • груз "..held.." • продано "..q.sold.."/"..q.cap) or "Первый рейд • PvP выключен"
+            if q.pending then
+                hud.near.Text="Продажа подтверждается"
+            elseif site and site.id=="gate" then hud.near.Text="F   Обратные врата"
+            elseif q.arenaCanJoin then hud.action.Text="Рейд / согласие"
+            elseif q.arenaCanLeave then hud.action.Text="Рейд / выход"
+            elseif not s.nav then
+                local marker,d=closestRaidLoot(s)
+                if marker then
+                    hud.near.Text=d>A.raid.loot.pickupRadius and ("Груз "..lengthText(d)) or s.speed>A.raid.loot.speed and "X   Стоп у груза" or "F   Забрать контейнер"
+                    if d<=A.raid.loot.pickupRadius and s.speed<=A.raid.loot.speed then hud.action.Text="Забрать груз" end
+                elseif held>0 then hud.near.Text="H   В Шкалу • продажа"
+                elseif q.npc and q.npc.active then hud.near.Text="Крейсер • первый рейд"
+                end
+            end
+        end
+    end
     if s.mode=="down" then hud.job.Text=system.byId.port.name.."   /   Возвращение через "..(s.recoverIn or 0).." с" end
     hud.aim.Visible=s.mode=="space" and (s.target~=nil or s.pvpTarget~=nil)
     if s.mode=="space" and s.pvp then hud.extra.Text="P  Игрок PvP  •  Z  NPC  •  H  Уход" end
@@ -2150,6 +2281,14 @@ function UI.render(cam,contacts)
                 local id="stationProject:"..q.projectId
                 blip(id,project.pos,ice)
                 mark(id,project.pos,q.projectTitle.."  "..lengthText((project.pos-s.pos).Magnitude),ice,true,cam,w,h)
+            end
+        end
+        if inRaid(s) and s.raid.optIn then
+            for _,m in ipairs(s.raid.markers or {}) do
+                local id="raidLoot:"..m.id
+                local d=(m.pos-s.pos).Magnitude
+                blip(id,m.pos,amber)
+                mark(id,m.pos,"Контейнер "..m.index.."  "..lengthText(d),amber,false,cam,w,h)
             end
         end
         local note=A.neutralNext(s.p)

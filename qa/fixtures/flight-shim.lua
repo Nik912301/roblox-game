@@ -60,7 +60,18 @@ local function copy(t)
     for k,item in pairs(t) do target[k]=copy(item) end
     return target
 end
-local game={ReplicatedStorage={Perigee=modules},GetService=function() return {JSONEncode=function(_,t) return copy(t) end,JSONDecode=function(_,t) return t end} end}
+-- Each offline world needs its own event id. Do not mask unknown services.
+local fixtureGuid=0
+local game={ReplicatedStorage={Perigee=modules},GetService=function(_,name)
+    local service={JSONEncode=function(_,t) return copy(t) end,JSONDecode=function(_,t) return t end}
+    if name=="HttpService" then
+        function service:GenerateGUID()
+            fixtureGuid+=1
+            return "offline-event-"..fixtureGuid
+        end
+    end
+    return service
+end}
 game.HttpService=game:GetService("HttpService")
 local script={Parent=modules}
 local out={}

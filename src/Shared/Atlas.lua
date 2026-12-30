@@ -140,6 +140,60 @@ if settlement.enabled then
     table.insert(nacre.sites,settlement.entry)
     nacre.byId[settlement.entry.id]=settlement.entry
 end
+-- Future, separate raid galaxy. No event, NPC, loot or player opt-in logic
+-- lives here. Both flags must remain off until the server/UI/scene contracts
+-- and two-client containment tests have been integrated.
+local raid={
+    enabled=true,id="cinderReach",system="cinderReach",galaxy="ashFrontier",returnGate="gate",
+    entry={id="raidGate",index=10,name="Угольный шлюз",tag="Окраина",pos=V(-12600,0,-6100),radius=240,stop=140,to="cinderReach",raid=true,
+        desc="Пепельная окраина  •  после поручения C10"},
+    safe={portRadius=1800,gateRadius=1500,corridorRadius=800},
+    arena={enabled=true,id="cinderContest",name="Полоса рассеивания",pos=V(7400,0,3100),r=3300,buffer=1000,staging=V(3500,0,1800),stagingR=170},
+    convoy={id="kilwater",name="Кильватер",collisionRadius=120,groupEnvelope=500,maxActors=4,escortMax=3,spawnDistance=3050,
+        route={V(5400,0,2100),V(8100,200,1300),V(9600,-200,3000),V(8300,150,5000),V(5700,0,4800)}},
+    -- Geometry only. Token count, value and ownership are PilotRaidRules.
+    loot={pickupRadius=110,speed=12,visualRadius=12,clampMargin=170,offsetMax=40,markerNear=850},
+    scenery={
+        {id="dustLedger",name="Пылевой реестр",pos=V(-3600,1100,4200),radius=600,count=9,span=280},
+        {id="blackLens",name="Чёрная линза",pos=V(1500,1000,-6100),radius=1100,count=11,span=480},
+        {id="cinderRings",name="Ломаные кольца",pos=V(11500,1200,-1300),radius=650,count=8,span=320,kind="scrap"},
+    },
+}
+raid.arena.stagingSite={id="raidStage",index=3,name="Таможенный маяк",tag="Рейд",pos=raid.arena.staging,radius=raid.arena.stagingR,stop=130,raidStage=true,
+    desc="Добровольный вход  •  рейд и PvP внутри поля"}
+local cinder={id=raid.system,galaxy=raid.galaxy,name="Пепельный рубеж",edge=14500,safe=14500,peaceful=true,marketClosed=true,
+    sun=V(22000,5300,-16500),market={ore={0,0},cells={0,0},silk={0,0}},
+    sites={
+        {id="port",name="Шкала",tag="Сбыт",pos=Vector3.zero,radius=175,stop=130,desc="Защищённые доки  •  сдача рейдовых контейнеров"},
+        {id="gate",name="Обратный шлюз",tag="Шлюз",pos=V(-7500,0,-900),radius=240,stop=140,to="nacre",arrival="raidGate",
+            desc="Свободный возврат в Накре"},
+    }
+}
+raid.region=cinder
+-- Fail closed if the preceding topology is absent: old ordinary course indices
+-- are dense, and a released settlementGate index9 must never become raidGate.
+-- This is a rollout fence only; station ownership is NOT a player prerequisite.
+raid.enabled=raid.enabled and settlement.enabled
+Atlas.raid=raid
+function Atlas.raidEligible(p)
+    return p and p.sail==true and p.seen and p.seen.lab==true and p.seen.jade==true
+        and p.chapter2 and p.chapter2.done and p.chapter2.done.C10==true or false
+end
+function Atlas.raidAccess(p)
+    return raid.enabled and Atlas.raidEligible(p)
+end
+if raid.enabled then
+    Atlas.galaxies[raid.galaxy]={name="Пепельная окраина",systems={raid.system}}
+    Atlas.guides[raid.system]={intro="Нейтральная станция и отдельная добровольная полоса рейда.",places={}}
+    cinder.byId={}
+    if raid.arena.enabled then table.insert(cinder.sites,raid.arena.stagingSite) end
+    for i,site in ipairs(cinder.sites) do site.index=i;cinder.byId[site.id]=site end
+    Atlas.systems[raid.system]=cinder
+    local nacre=Atlas.systems.nacre
+    assert(#nacre.sites+1==raid.entry.index)
+    table.insert(nacre.sites,raid.entry)
+    nacre.byId[raid.entry.id]=raid.entry
+end
 function Atlas.surveyProgress(p,region)
     local count,total=0,0
     for _,id in ipairs(Atlas.guideOrder) do
@@ -704,6 +758,13 @@ function Atlas.clearLane(pos,x,y)
 end
 function Atlas.portSafe(sys) return sys.peaceful and 700 or sys.safe end
 function Atlas.safeLane(sys,pos)
+    if raid.enabled then
+        if sys.id==raid.system then
+            return not raid.arena.enabled or (pos-raid.arena.pos).Magnitude>raid.arena.r
+        elseif sys.id=="nacre" and Atlas.clearLane(pos,sys.byId.port.pos,raid.entry.pos) then
+            return true
+        end
+    end
     if settlement.enabled then
         if sys.id==settlement.system then
             return not settlement.arena.enabled or (pos-settlement.arena.pos).Magnitude>settlement.arena.r
@@ -732,6 +793,9 @@ function Atlas.safeLane(sys,pos)
     return false
 end
 function Atlas.protected(sys,pos)
+    if raid.enabled and sys.id==raid.system then
+        return not raid.arena.enabled or (pos-raid.arena.pos).Magnitude>raid.arena.r
+    end
     if settlement.enabled and sys.id==settlement.system then
         return not settlement.arena.enabled or (pos-settlement.arena.pos).Magnitude>settlement.arena.r
     end
@@ -746,6 +810,10 @@ end
 
 -- Player combat is deliberately limited to the two announced Rune pockets.
 function Atlas.pvpSector(sys,pos)
+    if raid.enabled and raid.arena.enabled and sys.id==raid.system then
+        if (pos-raid.arena.pos).Magnitude<=raid.arena.r then return raid.arena end
+        return nil
+    end
     if settlement.enabled and settlement.arena.enabled and sys.id==settlement.system then
         if (pos-settlement.arena.pos).Magnitude<=settlement.arena.r then return settlement.arena end
         return nil
@@ -760,6 +828,7 @@ Atlas.pvpReach=520 -- abstract gameplay interaction distance, not projectile phy
 function Atlas.sharedWaypoint(p,sys,site)
     if not site or p.system~=sys.id or not site.index or sys.sites[site.index]~=site
         or site.id=="rift" or site.id=="wreck" then return false end
+    if (site.raid or site.raidStage) and not Atlas.raidAccess(p) then return false end
     if site.settlement and not Atlas.settlementAccess(p) then return false end
     if site.to and (not p.seen.lab or (site.key and not p.seen[site.key])) then return false end
     if site.landmark and not (p.visits and p.visits[site.id]) then return false end
