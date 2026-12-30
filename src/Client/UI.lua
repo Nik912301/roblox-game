@@ -76,6 +76,7 @@ end
 local system
 local following=false
 local selected=2
+local suggestedCourse
 local signalsOpen=false
 local markers,dots,bars={},{},{}
 local dotRoles={}
@@ -464,17 +465,100 @@ local function group(parent)
 end
 
 local compare
-local function route(p)
+local function route(p,freshSystem)
     if inOutlands(snap) or inRaid(snap) then return system.byId.port end
-    if page==6 and system.id=="thalas" and compare=="rune" then
+    if not freshSystem and page==6 and system.id=="thalas" and compare=="rune" then
         return p.seen.jade and system.byId.arch or system.byId.jade
     end
-    if page==6 or system.peaceful then
+    if not freshSystem and page==6 then
         return p.seen.lab and system.byId.gate or system.byId.lab
     end
     local job=A.jobs[p.job]
-    -- With no accepted contract, never offer the pirate rift as a fallback.
-    return system.byId[job and job.site or A.destination(p,"space") or "port"] or system.byId.port
+    local goal=A.destination(p,"space")
+    if p.system=="nacre" and job and not p.completed[job.id] and not following then
+        return p.progress>=job.goal and system.byId.port or system.byId[job.site] or system.byId.port
+    end
+    if goal and system.byId[goal] then return system.byId[goal] end
+    local tracked=Chapter.byId[p.chapter2.tracked]
+    if Chapter.active(p,tracked) then return system.byId[Chapter.nextSite(p,tracked)] or system.byId.port end
+    local delivery=Chapter.delivery(p)
+    if delivery then return system.byId[Chapter.nextSite(p,delivery)] or system.byId.port end
+    -- Do not auto-launch or select a dangerous contract when none is accepted.
+    if system.peaceful then return system.byId.gate or system.byId.port end
+    return system.byId.port
+end
+
+-- One immediate action, derived from the current authoritative profile
+-- and navigation. This is display-only, not a new task or route selector.
+local function currentGoal(s,site,dest,goal,job,stats)
+    local p=s.p
+    local tracked=Chapter.byId[p.chapter2.tracked]
+    local function chapterGoal(row,postal)
+        local title=postal and ("Почта "..(p.postal.step+1).."/6") or row.title
+        local nextId=Chapter.nextSite(p,row)
+        local target=system.byId[nextId]
+        if not target then return end
+        local progress=not postal and Chapter.progress(p,row) or ""
+        if Chapter.here(p,row,s.mode,s.pos) then return "Цель: "..title.." • K → действие" end
+        if s.nav==nextId then return "Цель: "..target.name.." • в пути" end
+        if site==target then
+            if target.id=="port" then return "Цель: "..title.." • H стыковка" end
+            if target.to then return "Цель: "..target.name.." • "..(s.speed>A.surveySpeed and "X стоп" or "F переход") end
+        end
+        return "Цель: "..target.name.." • K → Курс"..(progress~="" and (" • "..progress) or "")
+    end
+    if Chapter.active(p,tracked) then return chapterGoal(tracked,false) end
+    if job and not p.completed[job.id] and p.progress>=job.goal then
+        return "Цель: забрать награду • H порт"
+    end
+    local function storyGoal()
+        local target=goal and system.byId[goal]
+        if not target then return end
+        local title=p.sail and "Отчёт" or "Три огня"
+        if s.nav==goal then return "Цель: "..target.name.." • в пути" end
+        if site==target then
+            if target.id=="port" then return "Цель: "..title.." • H стыковка" end
+            if s.speed>A.surveySpeed then return "Цель: "..target.name.." • X стоп" end
+            local action=target.to and "F переход" or target.id=="amber" and "F посадка" or "F исследовать"
+            return "Цель: "..target.name.." • "..action
+        end
+        return "Цель: "..target.name.." • J курс"
+    end
+    if (following or system.peaceful) and goal then return storyGoal() end
+    if job and not p.completed[job.id] then
+        local progress=p.progress.."/"..job.goal
+        local target=system.byId[job.site]
+        if not target or p.system~="nacre" then
+            local gate=system.byId.gate
+            if gate then
+                if s.nav==gate.id then return "Цель: контракт "..progress.." • домой" end
+                if site==gate then return "Цель: Нейра • "..(s.speed>A.surveySpeed and "X стоп" or "F переход") end
+                return "Цель: Нейра • "..(dest==gate and "G курс" or "M карта")
+            end
+            return "Цель: контракт "..progress.." • M карта"
+        end
+        if job.id=="ore" then
+            local prefix="Цель: руда "..progress.." т • "
+            if A.cargo(p)>=stats.hold then return prefix.."H трюм полон" end
+            if s.nav==target.id then return prefix.."в пути к Россыпи" end
+            if site==target then
+                return prefix..(s.speed>10 and "X стоп" or s.mine>0 and ("бур "..math.ceil(s.mine).." с") or "F добыть")
+            end
+            return prefix..(dest==target and "G Россыпь" or "M Россыпь")
+        end
+        if s.nav==target.id then return "Цель: "..target.name.." • "..progress.." • в пути" end
+        if site==target then
+            local action=job.id=="scan" and (s.speed>A.surveySpeed and "X стоп" or "F посадка") or "Z цель / ЛКМ"
+            return "Цель: "..job.name.." "..progress.." • "..action
+        end
+        return "Цель: "..target.name.." "..progress.." • "..(dest==target and "G курс" or "M карта")
+    end
+    if goal then return storyGoal() end
+    local delivery=Chapter.delivery(p)
+    if delivery then return chapterGoal(delivery,true) end
+    for _,row in ipairs(Chapter.list) do
+        if Chapter.active(p,row) then return chapterGoal(row,false) end
+    end
 end
 
 local dockPage
@@ -1085,14 +1169,15 @@ dockPage=function(s)
             label(body,0,100,408,33,"Ремонт "..repair.total.." кр.  •  Нет средств",14,amber)
         end
         line(body,141,408)
-        label(body,0,148,405,20,"КОНТРАКТ    /    "..(job and job.faction or "НЕТ АКТИВНЫХ"),13,amber,bold)
+        label(body,0,148,405,20,"ТЕКУЩАЯ ЦЕЛЬ    /    "..(job and job.faction or "ВЫБОР МАРШРУТА"),13,amber,bold)
         label(body,0,170,410,30,job and job.name or "Свободный полёт",21,white,bold)
-        label(body,0,201,410,20,job and (job.desc.."   "..p.progress.."/"..job.goal) or "Выберите задание во вкладке «Задания»",15,steel)
+        local summary=job and (job.id=="ore" and "Добыть руду в Россыпи • "..p.progress.."/"..job.goal.." т" or job.name.." • "..p.progress.."/"..job.goal) or "Выберите контракт в «Задания» или сюжет ниже."
+        label(body,0,201,410,20,summary,15,steel)
         if job and p.progress>=job.goal then
             button(body,0,237,408,40,"Забрать награду   +"..job.reward.." кр.",function() send("job",p.job) end,true)
         else
             label(body,0,224,415,22,firstFlightEligible(p) and "Первый полёт: Enter — вылет" or ("G   "..route(p).name.."     /     M   Карта     /     Z   Захват"),15,ice)
-            label(body,0,248,415,22,stats.rockets>0 and "ЛКМ   Лазеры     /     R   Ракета     /     H   Домой" or "ЛКМ   Лазеры     /     Без ракет     /     H   Домой",15,steel)
+            label(body,0,248,415,22,job and job.id=="ore" and "После вылета: G Россыпь → F добыча → H порт" or stats.rockets>0 and "ЛКМ   Лазеры     /     R   Ракета     /     H   Домой" or "ЛКМ   Лазеры     /     Без ракет     /     H   Домой",15,steel)
         end
         button(body,0,282,408,32,p.sail and "J    Чьи огни видны из дома" or "J    Экспедиция «Три огня»   →   Кромка",UI.expedition,false,amber)
     elseif page==2 then
@@ -2414,7 +2499,8 @@ function UI.update(s)
     if system~=A.systems[p.system] then
         system=A.systems[p.system]
         compare=nil
-        selected=1
+        selected=route(p,true).index
+        suggestedCourse=nil
         hud.galaxy.Text=A.galaxies[system.galaxy].name.."    /    Система "..system.name
         lastMode=nil
     end
@@ -2438,6 +2524,15 @@ function UI.update(s)
         if s.mode=="space" and lastMode=="dock" then selected=route(p).index end
         lastMode=s.mode
     end
+    if s.mode=="space" then
+        local recommended=route(p,true)
+        if recommended then
+            if not s.nav and not object and page~=6 and suggestedCourse and selected==suggestedCourse and recommended.index~=suggestedCourse then
+                selected=recommended.index
+            end
+            suggestedCourse=recommended.index
+        end
+    else suggestedCourse=nil end
     if s.seq~=lastSeq then
         if s.message then
             toastUntil=os.clock()+3.4
@@ -2568,7 +2663,6 @@ function UI.update(s)
     prompt.jade=p.seen.jade and "Планета изучена" or "F    Анализ облаков"
     prompt.lab=p.seen.lab and "Ключ получен   /   M → Врата" or "F    Ключ к вратам Таласа"
     hud.near.Text=surface and "F    Взять образец до 66 м" or site and prompt[site.id] or "M   Карта      L   Атлас  "..progress()
-    if s.mode=="space" and not s.nav and s.civilRelay then hud.near.Text="F   Связь: "..s.civilRelay end
     hud.keys.Text=surface and "W S   Тяга     A D   Поворот     X   Тормоз" or "Z  Цель   T  Авто   ЛКМ / B  Огонь"..(stats.rockets>0 and "   R  Ракета" or "")
     hud.tips.Text=surface and "Летите к маркеру образца" or "W S   Тяга     A D   Поворот     ↑ ↓   Тангаж     X   Стоп"
     hud.extra.Text=surface and "F   Сбор     H   Взлёт" or "C   Штурвал     N   Объект     Shift   Форсаж     M   Карта"
@@ -2725,6 +2819,34 @@ function UI.update(s)
     if s.mode=="down" then hud.job.Text=system.byId.port.name.."   /   Возвращение через "..(s.recoverIn or 0).." с" end
     hud.aim.Visible=s.mode=="space" and (s.target~=nil or s.pvpTarget~=nil)
     if s.mode=="space" and s.pvp then hud.extra.Text="P  Игрок PvP  •  Z  NPC  •  H  Уход" end
+    -- During autopilot, keep the near line's phase/ETA and use the quiet
+    -- existing job line for this optional server-authorised radio contact.
+    if s.mode=="space" and s.civilRelay and s.safe and not s.zone and not s.danger and not s.pvp
+        and not s.rocketAlert and not s.elitePhase and not s.target and not s.pvpTarget and not site
+        and not s.scan and not s.research and not s.rareStage and not s.archiveProgress and not s.neutralProgress
+        and s.speedRelayLeft==nil and not inOutlands(s) and not inRaid(s)
+        and not A.bossAt(p,s.mode,s.pos) and not A.archiveAt(p,s.mode,s.pos) and not A.neutralAt(p,s.mode,s.pos)
+        and not A.surveyAt(system,s.pos) then
+        local rare=A.rareEvents[s.rareEvent or 0]
+        if not rare or (s.pos-rare.pos).Magnitude>1300 then
+            if s.nav then hud.job.Text="F   Радио: "..s.civilRelay.."  •  курс сохранится"
+            else hud.near.Text="F   Связь: "..s.civilRelay end
+        end
+    end
+    -- The primary goal occupies the existing job line only in quiet
+    -- ordinary space; combat, local interactions and chosen specialist
+    -- activities keep their original, more specific messages.
+    if s.mode=="space" and not s.zone and not s.danger and not s.pvp and not s.rocketAlert and not s.elitePhase
+        and not s.target and not s.pvpTarget and not s.scan and not s.research and not s.rareStage
+        and not s.archiveProgress and not s.neutralProgress and not s.civilRelay and s.speedRelayLeft==nil
+        and not inOutlands(s) and not inRaid(s) and not s.stationPortal and not s.raidPortal
+        and not A.bossAt(p,s.mode,s.pos) and not A.archiveAt(p,s.mode,s.pos) and not A.neutralAt(p,s.mode,s.pos) then
+        local rare=A.rareEvents[s.rareEvent or 0]
+        if not rare or (s.pos-rare.pos).Magnitude>1300 then
+            local main=currentGoal(s,site,dest,goal,job,stats)
+            if main then hud.job.Text=main end
+        end
+    end
     -- Replace just the existing third control line, never any combat/context alert.
     if s.mode=="space" and firstFlightEligible(p) and s.safe and not s.zone and not s.danger and not s.pvp
         and not s.target and not s.pvpTarget and not s.rocketAlert and not s.elitePhase

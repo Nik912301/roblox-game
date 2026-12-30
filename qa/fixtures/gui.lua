@@ -795,12 +795,19 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
                     verify()
                 end
                 if cases==1 and profile.system=="thalas" then
-                    s.civilRelay="Артель 01"
-                    s.nav=nil UI.update(s)
+                    -- Real civilRelay is served only in protected open space.
+                    local radio=table.clone(s)
+                    radio.mode,radio.pos,radio.nav,radio.drive,radio.speed,radio.vel="space",Vector3.new(0,0,1200),nil,nil,0,Vector3.zero
+                    radio.safe,radio.zone,radio.danger,radio.pvp=true,nil,false,nil
+                    radio.rocketAlert,radio.elitePhase,radio.target,radio.pvpTarget=nil,nil,nil,nil
+                    radio.scan,radio.research,radio.rareEvent,radio.rareStage,radio.archiveProgress,radio.neutralProgress,radio.speedRelayLeft=nil,nil,nil,nil,nil,nil,nil
+                    radio.civilRelay="Артель 01"
+                    UI.update(radio)
                     assert(hasLesson(root,"F   Связь: Артель 01"),"civil prompt absent")
-                    s.nav="gate" UI.update(s)
-                    assert(not hasLesson(root,"F   Связь: Артель 01"),"civil prompt displaced navigation")
-                    s.nav=nil s.civilRelay=nil
+                    radio.nav="gate" UI.update(radio)
+                    assert(hasLesson(root,"F   Радио: Артель 01  •  курс сохранится"),"civil radio prompt absent on allowed nav")
+                    assert(not hasLesson(root,"F   Связь: Артель 01"),"manual prompt leaked")
+                    UI.update(s)
                     profile.completed[A.civilRelay.receipt]=true
                     s.seq+=1 UI.update(s)
                     verify()["Журнал"]()

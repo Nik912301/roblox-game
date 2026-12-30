@@ -30878,9 +30878,21 @@ local anomaly
 local ground=Instance.new("Folder")
 ground.Name="Frost"
 local part,ball,ring=M.part,M.ball,M.ring
-local function stone(p,r,index,kind)
+local function stone(p,r,index,kind,oldFreight)
     local cf=C(p)*R(rand(0,5),rand(0,5),rand(0,5))
     if kind=="scrap" then
+        if oldFreight then
+            -- One actual existing large scrap in the neutral caravan: a
+            -- recognizable old freight section. Keep its full main block,
+            -- secondary oriented envelope and procedural RNG untouched.
+            part(space,cf,V(r*1.14,r*.35,r*.61),rgb(97,108,119),Enum.Material.CorrodedMetal)
+            part(space,cf*R(.25,.34,.15),V(.4*r,.52*r,1.08*r),dark,Enum.Material.DiamondPlate,"wedge")
+            part(space,cf*C(0,-r*.19,0),V(.87*r,.04*r,.16*r),rgb(158,112,72),Enum.Material.Metal)
+            for _,side in ipairs({-1,1}) do
+                part(space,cf*C(side*r*.24,r*.175,r*.05),V(.14*r,.06*r,.38*r),rgb(137,153,161),Enum.Material.CorrodedMetal)
+            end
+            return
+        end
         part(space,cf,V(r*1.14,r*.35,r*.61),dark,Enum.Material.CorrodedMetal)
         part(space,cf*R(.25,.34,.15),V(.4*r,.52*r,1.08*r),steel,Enum.Material.DiamondPlate)
         part(space,cf*C(0,-r*.19,0),V(.87*r,.04*r,.16*r),gold,neon)
@@ -31350,12 +31362,18 @@ local function sector(sys)
     local folder=Instance.new("Folder")
     folder.Name=sys.id
     space=folder
+    local oldFreight
+    if sys.id=="rune" then
+        for _,rock in ipairs(rocks[sys.id] or {}) do
+            if rock.cluster=="runeShards" and rock.kind=="scrap" and (not oldFreight or rock.size&gt;oldFreight.size) then oldFreight=rock end
+        end
+    end
     for i,rock in ipairs(rocks[sys.id] or {}) do
         -- New remote formations must not perturb the old planets, outposts
         -- or later sector compositions that share the scene RNG.
         local original=rng
         if rock.cluster then rng=Random.new(2707+i) end
-        stone(rock.pos,rock.size,i,rock.kind)
+        stone(rock.pos,rock.size,i,rock.kind,rock==oldFreight)
         rng=original
     end
     for _,zone in ipairs(A.patrols or {}) do
@@ -31683,12 +31701,42 @@ function Scene.raid(p,mode,state)
     end
 end
 
+-- The guide already reveals the current neutral observation within 850 m.
+-- Visualize that same point, not another target; cache one model per note.
+local surveyViews,activeSurvey={},nil
+local function neutralObservation(p,mode,pos)
+    local note=mode=="space" and A.neutralNext(p) or nil
+    local dist=note and note.system==p.system and (pos-note.pos).Magnitude or math.huge
+    local parent=dist&lt;850 and sectors[note.system] or nil
+    local selected=parent and surveyViews[note.id] or nil
+    if parent and not selected then
+        local model=Detail.neutralObservation(nil,C(note.pos)*R(.18,.45,.12),note.id)
+        if model then selected={model=model,parts={},fade=nil};surveyViews[note.id]=selected
+            for _,part in ipairs(model:GetChildren()) do if part:IsA("BasePart") then table.insert(selected.parts,part) end end
+        end
+    end
+    if activeSurvey~=selected then
+        if activeSurvey then activeSurvey.model.Parent=nil end
+        activeSurvey=selected
+    end
+    if selected then
+        local t=math.clamp((dist-600)/250,0,1)
+        local fade=math.floor(t*t*(3-2*t)*1000+.5)/1000
+        if selected.fade~=fade then
+            for _,part in ipairs(selected.parts) do part.LocalTransparencyModifier=fade end
+            selected.fade=fade
+        end
+        if selected.model.Parent~=parent then selected.model.Parent=parent end
+    end
+end
+
 local personal=Instance.new("Folder")
 personal.Name="Ward7"
 local lastPattern,folder
 function Scene.ward(p,mode,now,pos,station)
     chronicleAccent(p,mode,pos)
     updateStationProjection(p,mode,station)
+    neutralObservation(p,mode,pos)
     if anomaly then
         local parent=A.available(A.signals[4],now) and sectors.nacre or nil
         if anomaly.Parent~=parent then anomaly.Parent=parent end
@@ -31863,6 +31911,7 @@ end
 local system
 local following=false
 local selected=2
+local suggestedCourse
 local signalsOpen=false
 local markers,dots,bars={},{},{}
 local dotRoles={}
@@ -32251,17 +32300,100 @@ local function group(parent)
 end
 
 local compare
-local function route(p)
+local function route(p,freshSystem)
     if inOutlands(snap) or inRaid(snap) then return system.byId.port end
-    if page==6 and system.id=="thalas" and compare=="rune" then
+    if not freshSystem and page==6 and system.id=="thalas" and compare=="rune" then
         return p.seen.jade and system.byId.arch or system.byId.jade
     end
-    if page==6 or system.peaceful then
+    if not freshSystem and page==6 then
         return p.seen.lab and system.byId.gate or system.byId.lab
     end
     local job=A.jobs[p.job]
-    -- With no accepted contract, never offer the pirate rift as a fallback.
-    return system.byId[job and job.site or A.destination(p,"space") or "port"] or system.byId.port
+    local goal=A.destination(p,"space")
+    if p.system=="nacre" and job and not p.completed[job.id] and not following then
+        return p.progress&gt;=job.goal and system.byId.port or system.byId[job.site] or system.byId.port
+    end
+    if goal and system.byId[goal] then return system.byId[goal] end
+    local tracked=Chapter.byId[p.chapter2.tracked]
+    if Chapter.active(p,tracked) then return system.byId[Chapter.nextSite(p,tracked)] or system.byId.port end
+    local delivery=Chapter.delivery(p)
+    if delivery then return system.byId[Chapter.nextSite(p,delivery)] or system.byId.port end
+    -- Do not auto-launch or select a dangerous contract when none is accepted.
+    if system.peaceful then return system.byId.gate or system.byId.port end
+    return system.byId.port
+end
+
+-- One immediate action, derived from the current authoritative profile
+-- and navigation. This is display-only, not a new task or route selector.
+local function currentGoal(s,site,dest,goal,job,stats)
+    local p=s.p
+    local tracked=Chapter.byId[p.chapter2.tracked]
+    local function chapterGoal(row,postal)
+        local title=postal and ("Почта "..(p.postal.step+1).."/6") or row.title
+        local nextId=Chapter.nextSite(p,row)
+        local target=system.byId[nextId]
+        if not target then return end
+        local progress=not postal and Chapter.progress(p,row) or ""
+        if Chapter.here(p,row,s.mode,s.pos) then return "Цель: "..title.." • K → действие" end
+        if s.nav==nextId then return "Цель: "..target.name.." • в пути" end
+        if site==target then
+            if target.id=="port" then return "Цель: "..title.." • H стыковка" end
+            if target.to then return "Цель: "..target.name.." • "..(s.speed&gt;A.surveySpeed and "X стоп" or "F переход") end
+        end
+        return "Цель: "..target.name.." • K → Курс"..(progress~="" and (" • "..progress) or "")
+    end
+    if Chapter.active(p,tracked) then return chapterGoal(tracked,false) end
+    if job and not p.completed[job.id] and p.progress&gt;=job.goal then
+        return "Цель: забрать награду • H порт"
+    end
+    local function storyGoal()
+        local target=goal and system.byId[goal]
+        if not target then return end
+        local title=p.sail and "Отчёт" or "Три огня"
+        if s.nav==goal then return "Цель: "..target.name.." • в пути" end
+        if site==target then
+            if target.id=="port" then return "Цель: "..title.." • H стыковка" end
+            if s.speed&gt;A.surveySpeed then return "Цель: "..target.name.." • X стоп" end
+            local action=target.to and "F переход" or target.id=="amber" and "F посадка" or "F исследовать"
+            return "Цель: "..target.name.." • "..action
+        end
+        return "Цель: "..target.name.." • J курс"
+    end
+    if (following or system.peaceful) and goal then return storyGoal() end
+    if job and not p.completed[job.id] then
+        local progress=p.progress.."/"..job.goal
+        local target=system.byId[job.site]
+        if not target or p.system~="nacre" then
+            local gate=system.byId.gate
+            if gate then
+                if s.nav==gate.id then return "Цель: контракт "..progress.." • домой" end
+                if site==gate then return "Цель: Нейра • "..(s.speed&gt;A.surveySpeed and "X стоп" or "F переход") end
+                return "Цель: Нейра • "..(dest==gate and "G курс" or "M карта")
+            end
+            return "Цель: контракт "..progress.." • M карта"
+        end
+        if job.id=="ore" then
+            local prefix="Цель: руда "..progress.." т • "
+            if A.cargo(p)&gt;=stats.hold then return prefix.."H трюм полон" end
+            if s.nav==target.id then return prefix.."в пути к Россыпи" end
+            if site==target then
+                return prefix..(s.speed&gt;10 and "X стоп" or s.mine&gt;0 and ("бур "..math.ceil(s.mine).." с") or "F добыть")
+            end
+            return prefix..(dest==target and "G Россыпь" or "M Россыпь")
+        end
+        if s.nav==target.id then return "Цель: "..target.name.." • "..progress.." • в пути" end
+        if site==target then
+            local action=job.id=="scan" and (s.speed&gt;A.surveySpeed and "X стоп" or "F посадка") or "Z цель / ЛКМ"
+            return "Цель: "..job.name.." "..progress.." • "..action
+        end
+        return "Цель: "..target.name.." "..progress.." • "..(dest==target and "G курс" or "M карта")
+    end
+    if goal then return storyGoal() end
+    local delivery=Chapter.delivery(p)
+    if delivery then return chapterGoal(delivery,true) end
+    for _,row in ipairs(Chapter.list) do
+        if Chapter.active(p,row) then return chapterGoal(row,false) end
+    end
 end
 
 local dockPage
@@ -32872,14 +33004,15 @@ dockPage=function(s)
             label(body,0,100,408,33,"Ремонт "..repair.total.." кр.  •  Нет средств",14,amber)
         end
         line(body,141,408)
-        label(body,0,148,405,20,"КОНТРАКТ    /    "..(job and job.faction or "НЕТ АКТИВНЫХ"),13,amber,bold)
+        label(body,0,148,405,20,"ТЕКУЩАЯ ЦЕЛЬ    /    "..(job and job.faction or "ВЫБОР МАРШРУТА"),13,amber,bold)
         label(body,0,170,410,30,job and job.name or "Свободный полёт",21,white,bold)
-        label(body,0,201,410,20,job and (job.desc.."   "..p.progress.."/"..job.goal) or "Выберите задание во вкладке «Задания»",15,steel)
+        local summary=job and (job.id=="ore" and "Добыть руду в Россыпи • "..p.progress.."/"..job.goal.." т" or job.name.." • "..p.progress.."/"..job.goal) or "Выберите контракт в «Задания» или сюжет ниже."
+        label(body,0,201,410,20,summary,15,steel)
         if job and p.progress&gt;=job.goal then
             button(body,0,237,408,40,"Забрать награду   +"..job.reward.." кр.",function() send("job",p.job) end,true)
         else
             label(body,0,224,415,22,firstFlightEligible(p) and "Первый полёт: Enter — вылет" or ("G   "..route(p).name.."     /     M   Карта     /     Z   Захват"),15,ice)
-            label(body,0,248,415,22,stats.rockets&gt;0 and "ЛКМ   Лазеры     /     R   Ракета     /     H   Домой" or "ЛКМ   Лазеры     /     Без ракет     /     H   Домой",15,steel)
+            label(body,0,248,415,22,job and job.id=="ore" and "После вылета: G Россыпь → F добыча → H порт" or stats.rockets&gt;0 and "ЛКМ   Лазеры     /     R   Ракета     /     H   Домой" or "ЛКМ   Лазеры     /     Без ракет     /     H   Домой",15,steel)
         end
         button(body,0,282,408,32,p.sail and "J    Чьи огни видны из дома" or "J    Экспедиция «Три огня»   →   Кромка",UI.expedition,false,amber)
     elseif page==2 then
@@ -34201,7 +34334,8 @@ function UI.update(s)
     if system~=A.systems[p.system] then
         system=A.systems[p.system]
         compare=nil
-        selected=1
+        selected=route(p,true).index
+        suggestedCourse=nil
         hud.galaxy.Text=A.galaxies[system.galaxy].name.."    /    Система "..system.name
         lastMode=nil
     end
@@ -34225,6 +34359,15 @@ function UI.update(s)
         if s.mode=="space" and lastMode=="dock" then selected=route(p).index end
         lastMode=s.mode
     end
+    if s.mode=="space" then
+        local recommended=route(p,true)
+        if recommended then
+            if not s.nav and not object and page~=6 and suggestedCourse and selected==suggestedCourse and recommended.index~=suggestedCourse then
+                selected=recommended.index
+            end
+            suggestedCourse=recommended.index
+        end
+    else suggestedCourse=nil end
     if s.seq~=lastSeq then
         if s.message then
             toastUntil=os.clock()+3.4
@@ -34355,7 +34498,6 @@ function UI.update(s)
     prompt.jade=p.seen.jade and "Планета изучена" or "F    Анализ облаков"
     prompt.lab=p.seen.lab and "Ключ получен   /   M → Врата" or "F    Ключ к вратам Таласа"
     hud.near.Text=surface and "F    Взять образец до 66 м" or site and prompt[site.id] or "M   Карта      L   Атлас  "..progress()
-    if s.mode=="space" and not s.nav and s.civilRelay then hud.near.Text="F   Связь: "..s.civilRelay end
     hud.keys.Text=surface and "W S   Тяга     A D   Поворот     X   Тормоз" or "Z  Цель   T  Авто   ЛКМ / B  Огонь"..(stats.rockets&gt;0 and "   R  Ракета" or "")
     hud.tips.Text=surface and "Летите к маркеру образца" or "W S   Тяга     A D   Поворот     ↑ ↓   Тангаж     X   Стоп"
     hud.extra.Text=surface and "F   Сбор     H   Взлёт" or "C   Штурвал     N   Объект     Shift   Форсаж     M   Карта"
@@ -34512,6 +34654,34 @@ function UI.update(s)
     if s.mode=="down" then hud.job.Text=system.byId.port.name.."   /   Возвращение через "..(s.recoverIn or 0).." с" end
     hud.aim.Visible=s.mode=="space" and (s.target~=nil or s.pvpTarget~=nil)
     if s.mode=="space" and s.pvp then hud.extra.Text="P  Игрок PvP  •  Z  NPC  •  H  Уход" end
+    -- During autopilot, keep the near line's phase/ETA and use the quiet
+    -- existing job line for this optional server-authorised radio contact.
+    if s.mode=="space" and s.civilRelay and s.safe and not s.zone and not s.danger and not s.pvp
+        and not s.rocketAlert and not s.elitePhase and not s.target and not s.pvpTarget and not site
+        and not s.scan and not s.research and not s.rareStage and not s.archiveProgress and not s.neutralProgress
+        and s.speedRelayLeft==nil and not inOutlands(s) and not inRaid(s)
+        and not A.bossAt(p,s.mode,s.pos) and not A.archiveAt(p,s.mode,s.pos) and not A.neutralAt(p,s.mode,s.pos)
+        and not A.surveyAt(system,s.pos) then
+        local rare=A.rareEvents[s.rareEvent or 0]
+        if not rare or (s.pos-rare.pos).Magnitude&gt;1300 then
+            if s.nav then hud.job.Text="F   Радио: "..s.civilRelay.."  •  курс сохранится"
+            else hud.near.Text="F   Связь: "..s.civilRelay end
+        end
+    end
+    -- The primary goal occupies the existing job line only in quiet
+    -- ordinary space; combat, local interactions and chosen specialist
+    -- activities keep their original, more specific messages.
+    if s.mode=="space" and not s.zone and not s.danger and not s.pvp and not s.rocketAlert and not s.elitePhase
+        and not s.target and not s.pvpTarget and not s.scan and not s.research and not s.rareStage
+        and not s.archiveProgress and not s.neutralProgress and not s.civilRelay and s.speedRelayLeft==nil
+        and not inOutlands(s) and not inRaid(s) and not s.stationPortal and not s.raidPortal
+        and not A.bossAt(p,s.mode,s.pos) and not A.archiveAt(p,s.mode,s.pos) and not A.neutralAt(p,s.mode,s.pos) then
+        local rare=A.rareEvents[s.rareEvent or 0]
+        if not rare or (s.pos-rare.pos).Magnitude&gt;1300 then
+            local main=currentGoal(s,site,dest,goal,job,stats)
+            if main then hud.job.Text=main end
+        end
+    end
     -- Replace just the existing third control line, never any combat/context alert.
     if s.mode=="space" and firstFlightEligible(p) and s.safe and not s.zone and not s.danger and not s.pvp
         and not s.target and not s.pvpTarget and not s.rocketAlert and not s.elitePhase
@@ -35074,6 +35244,34 @@ function D.archiveMarker(parent,cf,key)
     model.WorldPivot=cf
     model.Parent=parent
     return model
+end
+-- An open visualization of an existing survey position, never a physical
+-- object or additional discovery. No label, ray, collider or interactive part.
+function D.neutralObservation(parent,cf,key)
+    if key~="neutralRidge" and key~="neutralShards" then return nil end
+    local m=Instance.new("Model");m.Name="SurveyView_"..key
+    if key=="neutralRidge" then
+        -- A three-sided viewing fan echoes the mineral strata. Open centre
+        -- leaves the entire approach readable, even when flown through.
+        for i=0,2 do
+            local axis=cf*R(0,0,i*math.pi*2/3)*C(0,28,0)
+            panel(m,axis,V(10,16,5),rgb(113,169,180),Enum.Material.Glass,"fin").Transparency=.55
+            panel(m,axis*C(0,0,-2.6),V(1.6,10,.5),ice,neon).Transparency=.58
+        end
+    else
+        -- Two asymmetric salvage-style observation brackets distinguish
+        -- the old caravan survey from mineral sampling; the middle is empty.
+        for _,side in ipairs({-1,1}) do
+            local axis=cf*C(side*26,0,0)
+            panel(m,axis,V(2.5,24,4),silver,Enum.Material.Glass).Transparency=.55
+            for _,endSign in ipairs({-1,1}) do
+                panel(m,axis*C(-side*5,endSign*10.8,0),V(13,2.5,4),silver,Enum.Material.Glass).Transparency=.55
+            end
+            panel(m,axis*C(0,side*4,-2.1),V(1.5,8,.35),ice,neon).Transparency=.58
+        end
+    end
+    m.WorldPivot=cf;m.Parent=parent
+    return m
 end
 -- A pirate base is a compact, unmistakable silhouette, sized to its
 -- server sphere (server movement, not these local parts, handles collisions).
@@ -36947,8 +37145,9 @@ end
 -- window. No new NPC slots: these signals reuse the local pirate crews.
 -- Only the completed rescue/report is a persistent, once-per-profile reward.
 -- A one-time civic radio log from existing moving cargo traffic.
-Atlas.civilRelay={system="thalas",receipt="civil:thalassRelay",minimum=120,maximum=320,
-    log="Артель сверяет безопасные пути для гражданских рейсов."}
+Atlas.civilRelay={system="thalas",receipt="civil:thalassRelay",minimum=120,maximum=520,
+    transit={port=true,gate=true,garden=true,jade=true,arch=true},
+    log="Артель: первый след сети «Перигей» над Линзой, следующий — над Садами."}
 -- Optional speed certification along an existing protected course.
 -- Optional post-Ward inquiry; no economy or navigational mutation.
 Atlas.chronicle={accepted="chronicle:accepted",verified="chronicle:verified",amend="chronicle:amend",record="chronicle:record",
@@ -40834,7 +41033,8 @@ end
 -- gateways, existing research or an active return mission.
 local function civilContact(w,s)
     local rule=A.civilRelay
-    if w.system.id~=rule.system or s.world~=w or w.players[s.id]~=s or s.mode~="space" or s.hp&lt;=0 or s.nav or s.p.completed[rule.receipt]
+    if w.system.id~=rule.system or s.world~=w or w.players[s.id]~=s or s.mode~="space" or s.hp&lt;=0
+        or (s.nav and not rule.transit[s.nav]) or s.p.completed[rule.receipt]
         or not A.protected(w.system,s.pos) or A.near(s.pos,w.system) or A.archiveAt(s.p,s.mode,s.pos)
         or A.surveyAt(w.system,s.pos) or (s.rare and s.rare.stage=="return") then return end
     local rare=A.rareOpen(s.p,w:rareNow())

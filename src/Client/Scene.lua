@@ -33,9 +33,21 @@ local anomaly
 local ground=Instance.new("Folder")
 ground.Name="Frost"
 local part,ball,ring=M.part,M.ball,M.ring
-local function stone(p,r,index,kind)
+local function stone(p,r,index,kind,oldFreight)
     local cf=C(p)*R(rand(0,5),rand(0,5),rand(0,5))
     if kind=="scrap" then
+        if oldFreight then
+            -- One actual existing large scrap in the neutral caravan: a
+            -- recognizable old freight section. Keep its full main block,
+            -- secondary oriented envelope and procedural RNG untouched.
+            part(space,cf,V(r*1.14,r*.35,r*.61),rgb(97,108,119),Enum.Material.CorrodedMetal)
+            part(space,cf*R(.25,.34,.15),V(.4*r,.52*r,1.08*r),dark,Enum.Material.DiamondPlate,"wedge")
+            part(space,cf*C(0,-r*.19,0),V(.87*r,.04*r,.16*r),rgb(158,112,72),Enum.Material.Metal)
+            for _,side in ipairs({-1,1}) do
+                part(space,cf*C(side*r*.24,r*.175,r*.05),V(.14*r,.06*r,.38*r),rgb(137,153,161),Enum.Material.CorrodedMetal)
+            end
+            return
+        end
         part(space,cf,V(r*1.14,r*.35,r*.61),dark,Enum.Material.CorrodedMetal)
         part(space,cf*R(.25,.34,.15),V(.4*r,.52*r,1.08*r),steel,Enum.Material.DiamondPlate)
         part(space,cf*C(0,-r*.19,0),V(.87*r,.04*r,.16*r),gold,neon)
@@ -505,12 +517,18 @@ local function sector(sys)
     local folder=Instance.new("Folder")
     folder.Name=sys.id
     space=folder
+    local oldFreight
+    if sys.id=="rune" then
+        for _,rock in ipairs(rocks[sys.id] or {}) do
+            if rock.cluster=="runeShards" and rock.kind=="scrap" and (not oldFreight or rock.size>oldFreight.size) then oldFreight=rock end
+        end
+    end
     for i,rock in ipairs(rocks[sys.id] or {}) do
         -- New remote formations must not perturb the old planets, outposts
         -- or later sector compositions that share the scene RNG.
         local original=rng
         if rock.cluster then rng=Random.new(2707+i) end
-        stone(rock.pos,rock.size,i,rock.kind)
+        stone(rock.pos,rock.size,i,rock.kind,rock==oldFreight)
         rng=original
     end
     for _,zone in ipairs(A.patrols or {}) do
@@ -838,12 +856,42 @@ function Scene.raid(p,mode,state)
     end
 end
 
+-- The guide already reveals the current neutral observation within 850 m.
+-- Visualize that same point, not another target; cache one model per note.
+local surveyViews,activeSurvey={},nil
+local function neutralObservation(p,mode,pos)
+    local note=mode=="space" and A.neutralNext(p) or nil
+    local dist=note and note.system==p.system and (pos-note.pos).Magnitude or math.huge
+    local parent=dist<850 and sectors[note.system] or nil
+    local selected=parent and surveyViews[note.id] or nil
+    if parent and not selected then
+        local model=Detail.neutralObservation(nil,C(note.pos)*R(.18,.45,.12),note.id)
+        if model then selected={model=model,parts={},fade=nil};surveyViews[note.id]=selected
+            for _,part in ipairs(model:GetChildren()) do if part:IsA("BasePart") then table.insert(selected.parts,part) end end
+        end
+    end
+    if activeSurvey~=selected then
+        if activeSurvey then activeSurvey.model.Parent=nil end
+        activeSurvey=selected
+    end
+    if selected then
+        local t=math.clamp((dist-600)/250,0,1)
+        local fade=math.floor(t*t*(3-2*t)*1000+.5)/1000
+        if selected.fade~=fade then
+            for _,part in ipairs(selected.parts) do part.LocalTransparencyModifier=fade end
+            selected.fade=fade
+        end
+        if selected.model.Parent~=parent then selected.model.Parent=parent end
+    end
+end
+
 local personal=Instance.new("Folder")
 personal.Name="Ward7"
 local lastPattern,folder
 function Scene.ward(p,mode,now,pos,station)
     chronicleAccent(p,mode,pos)
     updateStationProjection(p,mode,station)
+    neutralObservation(p,mode,pos)
     if anomaly then
         local parent=A.available(A.signals[4],now) and sectors.nacre or nil
         if anomaly.Parent~=parent then anomaly.Parent=parent end

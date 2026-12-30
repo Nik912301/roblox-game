@@ -371,7 +371,8 @@ end
 -- gateways, existing research or an active return mission.
 local function civilContact(w,s)
     local rule=A.civilRelay
-    if w.system.id~=rule.system or s.world~=w or w.players[s.id]~=s or s.mode~="space" or s.hp<=0 or s.nav or s.p.completed[rule.receipt]
+    if w.system.id~=rule.system or s.world~=w or w.players[s.id]~=s or s.mode~="space" or s.hp<=0
+        or (s.nav and not rule.transit[s.nav]) or s.p.completed[rule.receipt]
         or not A.protected(w.system,s.pos) or A.near(s.pos,w.system) or A.archiveAt(s.p,s.mode,s.pos)
         or A.surveyAt(w.system,s.pos) or (s.rare and s.rare.stage=="return") then return end
     local rare=A.rareOpen(s.p,w:rareNow())

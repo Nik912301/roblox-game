@@ -13,7 +13,7 @@ if(process.argv[2]!=='--suite'){
     const suites=process.argv.includes('--offline-flight')?['server','frontier','storage','transit','routes']:['server','frontier','storage','layout','controls']
     if(process.argv.includes('--extended')&&!suites.includes('routes')) suites.push('transit','routes')
     if(suites.includes('routes')) suites.push('ash-routes')
-    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Station-Commissioning.rbxlx'))
+    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-First-Light.rbxlx'))
     const failures=[]
     for(const name of suites){
         try {
@@ -24,7 +24,7 @@ if(process.argv[2]!=='--suite'){
     process.exit(failures.length ? 1 : 0)
 }
 const suite=process.argv[3]
-const serverCases=['EconomyPace','Survey','Commerce','Expedition','Economy','Ward','Postal','PostalTrade','MultiplayerNPC','ManualBoost']
+const serverCases=['EconomyPace','Survey','Commerce','Expedition','Economy','Ward','Postal','PostalTrade','MultiplayerNPC','ManualBoost','CivilRelayRoute']
 // One process per scenario: the Luau WASM heap can retain allocated memory across tests.
 if(suite==='server'){
     const failures=[]

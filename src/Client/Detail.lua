@@ -326,6 +326,34 @@ function D.archiveMarker(parent,cf,key)
     model.Parent=parent
     return model
 end
+-- An open visualization of an existing survey position, never a physical
+-- object or additional discovery. No label, ray, collider or interactive part.
+function D.neutralObservation(parent,cf,key)
+    if key~="neutralRidge" and key~="neutralShards" then return nil end
+    local m=Instance.new("Model");m.Name="SurveyView_"..key
+    if key=="neutralRidge" then
+        -- A three-sided viewing fan echoes the mineral strata. Open centre
+        -- leaves the entire approach readable, even when flown through.
+        for i=0,2 do
+            local axis=cf*R(0,0,i*math.pi*2/3)*C(0,28,0)
+            panel(m,axis,V(10,16,5),rgb(113,169,180),Enum.Material.Glass,"fin").Transparency=.55
+            panel(m,axis*C(0,0,-2.6),V(1.6,10,.5),ice,neon).Transparency=.58
+        end
+    else
+        -- Two asymmetric salvage-style observation brackets distinguish
+        -- the old caravan survey from mineral sampling; the middle is empty.
+        for _,side in ipairs({-1,1}) do
+            local axis=cf*C(side*26,0,0)
+            panel(m,axis,V(2.5,24,4),silver,Enum.Material.Glass).Transparency=.55
+            for _,endSign in ipairs({-1,1}) do
+                panel(m,axis*C(-side*5,endSign*10.8,0),V(13,2.5,4),silver,Enum.Material.Glass).Transparency=.55
+            end
+            panel(m,axis*C(0,side*4,-2.1),V(1.5,8,.35),ice,neon).Transparency=.58
+        end
+    end
+    m.WorldPivot=cf;m.Parent=parent
+    return m
+end
 -- A pirate base is a compact, unmistakable silhouette, sized to its
 -- server sphere (server movement, not these local parts, handles collisions).
 function D.pirateBase(parent,cf,name,risk)

@@ -1061,10 +1061,11 @@ do
     move(a,safe)
     move(b,safe)
     assert(w:snapshot(a).civilRelay==cargo.name and w:snapshot(b).civilRelay==cargo.name)
-    a.nav="gate"
+    -- Only protected ordinary transit courses can be hailed in flight.
+    a.nav="rareCourier"
     assert(not w:snapshot(a).civilRelay)
     w:command(a,"use")
-    assert(not a.p.completed[rule.receipt] and a.nav=="gate")
+    assert(not a.p.completed[rule.receipt] and a.nav=="rareCourier")
     move(a,original-side*20)
     assert(not w:snapshot(a).civilRelay)
     w:command(a,"use")

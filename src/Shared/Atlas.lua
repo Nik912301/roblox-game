@@ -627,8 +627,9 @@ end
 -- window. No new NPC slots: these signals reuse the local pirate crews.
 -- Only the completed rescue/report is a persistent, once-per-profile reward.
 -- A one-time civic radio log from existing moving cargo traffic.
-Atlas.civilRelay={system="thalas",receipt="civil:thalassRelay",minimum=120,maximum=320,
-    log="Артель сверяет безопасные пути для гражданских рейсов."}
+Atlas.civilRelay={system="thalas",receipt="civil:thalassRelay",minimum=120,maximum=520,
+    transit={port=true,gate=true,garden=true,jade=true,arch=true},
+    log="Артель: первый след сети «Перигей» над Линзой, следующий — над Садами."}
 -- Optional speed certification along an existing protected course.
 -- Optional post-Ward inquiry; no economy or navigational mutation.
 Atlas.chronicle={accepted="chronicle:accepted",verified="chronicle:verified",amend="chronicle:amend",record="chronicle:record",
