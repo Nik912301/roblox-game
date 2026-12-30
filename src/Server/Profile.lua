@@ -102,6 +102,10 @@ function Profile.read(data)
             local key="rare:"..row.id
             if data.completed[key]==true then p.completed[key]=true end
         end
+        for _,row in ipairs(A.factionContracts) do
+            local key=A.factionKey(row)
+            if data.completed[key]==true then p.completed[key]=true end
+        end
         for i,job in ipairs(A.jobs) do
             if data.completed[job.id]==true then
                 p.completed[job.id]=true
@@ -187,8 +191,43 @@ function Profile.find(p,index,mode,pos,now)
     return row.log.."  /  +"..paid.." кр."..(q.coupon and "  •  скидка 60" or "")
 end
 
-function Profile.port(p,action,index)
-    if action=="mail" then
+-- Called only from the dock command path. The market's purchase lots
+-- retain their origin and remaining quantities after the faction delivery.
+function Profile.factionClaim(p,index)
+    local row=A.factionContracts[index]
+    if not row then return end
+    local state=A.factionState(p,row)
+    if state=="done" then return "Поручение уже закрыто" end
+    if state=="rep" then return "Нужна репутация "..row.faction.." ≥ "..row.rep.."  /  "..row.hint end
+    if state=="goal" then return "Ещё не выполнено  /  "..row.objective end
+    if state=="port" then return "Сдайте в порту «"..A.systems[row.port].byId.port.name.."»" end
+    if state~="ready" then return end
+    if row.kind=="cargo" then
+        local needed=row.goal
+        local keep={}
+        -- Build the remainder before modifying the authoritative profile.
+        for _,lot in ipairs(p.lots.cells) do
+            local used=lot.origin=="nacre" and math.min(needed,lot.count) or 0
+            needed-=used
+            if lot.count>used then table.insert(keep,{origin=lot.origin,cost=lot.cost,count=lot.count-used}) end
+        end
+        if needed>0 or p.cells<row.goal then return "Нет подходящих батарей" end
+        p.cells-=row.goal
+        p.lots.cells=keep
+        p.legacyHold=nil
+        if A.cargo(p)>A.stats(p).hold then p.legacyHold=A.cargo(p) end
+    end
+    p.completed[A.factionKey(row)]=true
+    p.credits+=row.reward
+    Profile.rep(p,row.faction,2)
+    if row.conflict then Profile.rep(p,row.conflict,-2) end
+    return row.title.."  /  +"..row.reward.." кр.  •  "..row.faction.." +2"..(row.conflict and "  •  Дозор −2" or "")
+end
+
+function Profile.port(p,action,index,now)
+    if action=="faction" then
+        return Profile.factionClaim(p,index)
+    elseif action=="mail" then
         if p.system=="rune" and not p.mail then
             if p.mailAt>os.time() then return "Новый выпуск через "..(p.mailAt-os.time()).." с" end
             p.mail=true
@@ -246,10 +285,15 @@ function Profile.port(p,action,index)
         p.legacyHold=nil
         return "Активный корабль  •  "..ship.name
     elseif action=="buy" or action=="fill" or action=="sellGoods" or action=="sell" then
-        local good=A.goods[action=="sell" and 1 or index]
+        -- One server timestamp for validation and execution. If the displayed
+        -- quote expired, refresh price without taking cargo or credits.
+        local pricedAt=now or os.time()
+        local goodIndex=action=="sell" and 1 or A.marketIndex(p,index,pricedAt)
+        if not goodIndex then return "Цена изменилась  /  обновите рынок" end
+        local good=A.goods[goodIndex]
         if not good then return end
         local k=good.key
-        local buy,sell=A.prices(p,k)
+        local buy,sell=A.prices(p,k,nil,pricedAt)
         if action=="sell" or action=="sellGoods" then
             if p[k]==0 then return "Нет товара в трюме" end
             local total=p[k]*sell

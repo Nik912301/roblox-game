@@ -75,6 +75,7 @@ end)()
 local profile={system="SYSTEM_ID",cells=3,silk=2,completed={},seen={lab=true,jade=true},beacons=1,level={gun=0,hp=0,shield=0,speed=0,hold=0},ship=1,owned={["1"]=true},credits=100,job=1,progress=0,ore=0,kills=0,
 rep={["Артель"]=0,["Дозор"]=0,["Пепел"]=0,["Спектр"]=0}}
 profile.survey={window=4,paid=0,samples=0,pass=0,found={}}
+profile.lots={cells={{origin="nacre",cost=10,count=3}},silk={},ore={}}
 Chapter.restore(profile) local s={now=3600,power=1,p=profile,mode="dock",seq=0,pos=Vector3.zero,storage="session",hp=110,shield=90,armor=55,energy=100,speed=0,ammo=6,mine=0,reload=0}
 local function none() error("Unexpected game action") end
 local issued,index,turned=nil,nil,0 UI.build(function(cmd,n) issued,index=cmd,n end,function() turned+=1 end)
@@ -141,11 +142,52 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
         UI.update(s)
         if not baseline then assert(window.HorizontalAlignment=="Right") end
         local buttons=verify()
-        for _,tab in ipairs({"Модули","Верфь","Задания","Трюм","Рынок","База"}) do
+        for _,tab in ipairs({"Модули","Верфь","Задания","Трюм","Рынок","Фракции","База"}) do
             assert(buttons[tab],tab)()
             buttons=verify()
         end
+        -- Faction board: client displays locks and only sends a claim if ready at the right port.
+        buttons["Фракции"]()
+        local locked=verify()
+        assert(locked["Закрыто"])
+        issued,index=nil,nil
+        locked["Закрыто"]()
+        assert(not issued,"locked faction button sent action")
+        if profile.system=="thalas" then
+            profile.rep["Артель"]=1
+            s.seq+=1 UI.update(s)
+            local ready=assert(verify()["+90 кр."])
+            ready()
+            assert(issued=="faction" and index==1)
+            profile.completed[A.factionKey(A.factionContracts[1])]=true
+            s.seq+=1 UI.update(s)
+            assert(not verify()["+90 кр."],"claimed faction contract retained")
+            profile.completed[A.factionKey(A.factionContracts[1])]=nil
+            profile.rep["Артель"]=0
+        end
+        s.seq+=1 UI.update(s)
+        buttons=verify()
         buttons["Рынок"]()
+        if cases==1 then
+            -- Re-price on the server snapshot boundary, without a new action/seq.
+            local priorNow,priorRep=s.now,profile.rep["Артель"]
+            profile.rep["Артель"]=8 s.now=A.marketPeriod-1
+            s.seq+=1 UI.update(s)
+            local now=s.now
+            local price=A.prices(profile,"cells",nil,now)
+            local quote=A.marketQuote(profile,2,now)
+            assert(verify()["+1   "..price])()
+            assert(issued=="buy" and index==quote,"UI displayed quote mismatch")
+            issued,index=nil,nil
+            s.now=now+1 UI.update(s)
+            local nextPrice=A.prices(profile,"cells",nil,s.now)
+            local nextQuote=A.marketQuote(profile,2,s.now)
+            assert(nextQuote~=quote and verify()["+1   "..nextPrice])()
+            assert(issued=="buy" and index==nextQuote,"UI stale market after phase boundary")
+            issued,index=nil,nil
+            profile.rep["Артель"],s.now=priorRep,priorNow
+            s.seq+=1 UI.update(s)
+        end
                 local flipped=false
                 for text,action in pairs(verify()) do
                     if string.find(text,"↻") then action() flipped=true break end

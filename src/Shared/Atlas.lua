@@ -210,6 +210,36 @@ function Atlas.stats(p)
     end
     return stats
 end
+-- A permanent, small board of optional faction commissions. Their progress
+-- uses existing server-owned cargo origins, atlas visits and radio receipts.
+-- No additional repeatable income or compulsory story flags.
+Atlas.factionContracts={
+    {id="artelSupply",faction="Артель",rep=1,port="thalas",title="Поставка каравану",objective="В Прилив: 2 т батарей из Нейры",hint="3 т межсистемно с прибылью",kind="cargo",goal=2,reward=90},
+    {id="spectrumAtlas",faction="Спектр",rep=1,port="nacre",title="Карта двух миров",objective="В Гавань: атлас Инеи и Киновари",hint="исследуйте Линзу",kind="atlas",goal=2,reward=35},
+    {id="watchRescue",faction="Дозор",rep=1,port="nacre",title="После сигнала SOS",objective="В Гавань: завершённая эвакуация",hint="победа над пиратом",kind="record",receipt="rareRescue",goal=1,reward=25},
+    {id="ashCopy",faction="Пепел",rep=-2,port="thalas",title="Серая копия",objective="Прилив: журнал • Пепел +2, Дозор −2",hint="не атакуйте Пепел",kind="record",receipt="rareCourier",goal=1,reward=35,conflict="Дозор"},
+}
+function Atlas.factionKey(row) return "faction:"..row.id end
+function Atlas.factionProgress(p,row)
+    if row.kind=="cargo" then
+        local n=0
+        for _,lot in ipairs(p.lots.cells) do
+            if lot.origin=="nacre" then n+=lot.count end
+        end
+        return math.min(n,p.cells,row.goal)
+    elseif row.kind=="atlas" then
+        local n=Atlas.surveyProgress(p,"nacre")
+        return math.min(n,row.goal)
+    end
+    return p.completed["rare:"..row.receipt] and 1 or 0
+end
+function Atlas.factionState(p,row)
+    if p.completed[Atlas.factionKey(row)] then return "done" end
+    if p.rep[row.faction]<row.rep then return "rep" end
+    if Atlas.factionProgress(p,row)<row.goal then return "goal" end
+    if p.system~=row.port then return "port" end
+    return "ready"
+end
 Atlas.jobs={
     {id="hunt",name="Зачистка разлома",faction="Дозор",goal=2,reward=95,site="rift",desc="Дозор ищет конвой. Найдите обеих Ос"},
     {id="ore",name="Сырьё для верфи",faction="Артель",goal=6,reward=55,site="belt",desc="Для анализа обломков добудьте 6 т руды"},
@@ -481,12 +511,58 @@ function Atlas.freightDiscount(p)
     if p.ship==nil then return p.rep["Артель"]>=8 and 5 or 0 end
     return 0
 end
-function Atlas.prices(p,key,destination)
+-- An hourly regional dispatch schedule: six ten-minute periods, with demand
+-- pressure offset by region/resource. It is the same on every server. Stable
+-- tutorial/quest quotes are intentionally excluded; no save fields are needed.
+Atlas.marketPeriod=600
+local marketPressure={-1,-1,0,1,1,0}
+local marketOffsets={nacre={ore=0,cells=4,silk=2},thalas={ore=2,cells=1,silk=5},rune={ore=4,cells=3,silk=0}}
+function Atlas.marketPhase(p,now)
+    if not p.ship or not p.seen or not p.seen.jade or p.rep["Артель"]<8 then return -1 end
+    return math.floor((now or os.time())/Atlas.marketPeriod)%#marketPressure
+end
+function Atlas.marketStatus(p,key,system,now)
+    local phase=Atlas.marketPhase(p,now)
+    if phase<0 then return "стабильно" end
+    local pressure=marketPressure[(phase+marketOffsets[system or p.system][key])%#marketPressure+1]
+    return ({[-1]="избыток",[0]="норма",[1]="дефицит"})[pressure]
+end
+local function marketPrices(system,key,phase,discount)
+    local base=system.market[key]
+    local buy,sell=base[1],base[2]
+    if phase>=0 then
+        local pressure=marketPressure[(phase+marketOffsets[system.id][key])%#marketPressure+1]
+        if buy>0 then
+            buy+=pressure<0 and -1 or pressure>0 and 3 or 0
+        end
+        sell+=2*pressure
+        -- Even a discounted freighter cannot buy during surplus and later
+        -- resell at this same station for a gain. This cap spans all phases.
+        if base[1]>0 then sell=math.min(sell,math.ceil((base[1]-1)*.9)-1) end
+    end
+    return math.ceil(buy*(1-discount/100)),sell
+end
+function Atlas.prices(p,key,destination,now)
     local system=Atlas.systems[p.system]
-    local prices=system.market[key]
-    local discount=1-Atlas.freightDiscount(p)/100
+    local phase=Atlas.marketPhase(p,now)
+    local buy,sell=marketPrices(system,key,phase,Atlas.freightDiscount(p))
     local remote=Atlas.systems[destination or system.byId.gate.to]
-    return math.ceil(prices[1]*discount),prices[2],remote.market[key][2]
+    local _,abroad=marketPrices(remote,key,phase,0)
+    return buy,sell,abroad
+end
+-- Pack displayed phase and freight class into the existing bounded numeric
+-- command argument. A returned phase has identical prices after an hour.
+-- Raw 1..3 is kept for legacy internal commands; their price is server-only.
+function Atlas.marketQuote(p,index,now)
+    local freight=Atlas.freightDiscount(p)/5
+    return index+4*(Atlas.marketPhase(p,now)+2)+32*freight
+end
+function Atlas.marketIndex(p,arg,now)
+    if type(arg)~="number" or arg%1~=0 or arg<1 or arg>128 then return end
+    if arg<=#Atlas.goods then return arg end
+    local index=arg%4
+    if index<1 or index>#Atlas.goods or arg~=Atlas.marketQuote(p,index,now) then return end
+    return index
 end
 Atlas.surface=V(0,24000,0)
 Atlas.samples={V(0,0,-250),V(280,0,-460),V(-360,0,-375)}

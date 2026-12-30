@@ -114,8 +114,8 @@ function Chapter.deliver(p,mode,pos,action)
     elseif row.id=="D3" then
         if option~=0 then return end
         if q.mode=="own" then
-            local _,sell=A.prices(p,"cells")
-            delta+=2*sell
+            local _,income=Chapter.invoice(p)
+            delta+=income
         end
     elseif row.id=="D4" then
         if option~=1 then return "Проверьте номера фрагментов и попробуйте снова." end

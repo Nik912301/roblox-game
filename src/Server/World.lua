@@ -256,6 +256,7 @@ function World:command(s,cmd,arg)
     if type(cmd)~="string" or s.mode=="down" or s.saving then return end
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg<1 or arg>128 then arg=0 end
     if cmd=="find" or cmd=="rare" then return end -- internal claims, never accept a remote index
+    if cmd=="faction" and s.mode~="dock" then return end
     if cmd=="power" then
         if s.mode~="space" or self.time<(s.switchAt or 0) then return end
         s.power=(s.power or 1)%#A.power+1

@@ -114,9 +114,9 @@ local function outposts()
         part(space,cf,V(8,rand(26,51),9),cyan,neon,"wedge")
     end
     local lab=C(A.byId.lab.pos)*R(.32,-.6,.18)
-    Civil.place("Prism",space,lab*C(0,-70,0),3)
-    Civil.place("Relay",space,lab*C(0,62,0),3.5)
-    Civil.place("Parallax",space,lab*C(0,36.5,-43),2.2)
+    Civil.place("Prism",space,lab*C(0,-70,0),3,"spectrum")
+    Civil.place("Relay",space,lab*C(0,62,0),3.5,"spectrum","Исследования")
+    Civil.place("Parallax",space,lab*C(0,36.5,-43),2.2,"spectrum")
     ring(space,lab,82,9,14,24,steel)
     ring(space,lab,76,2,2,24,cyan,neon)
     part(space,lab,V(18,107,18),steel)
@@ -205,10 +205,10 @@ local function tradeSector(sys)
     local jade=sys.byId.jade
     Civil.place("Tide",space,C(jade.pos)*R(-.26,0,.51),jade.solid/16)
     local farm=C(sys.byId.garden.pos)*R(.2,-.4,.28)
-    Civil.place("Garden",space,farm,7)
+    Civil.place("Garden",space,farm,7,"artel","Фермы")
     for i=1,3 do
         local site=farm*R(0,math.pi*2*i/3,0)*C(0,14,48)
-        local model=Civil.place("Arbor",space,site,3)
+        local model=Civil.place("Arbor",space,site,3,"artel")
         model.Name="Arbor"..i
         local lamp=part(space,site*C(0,8,0),V(14,.9,2),gold,neon)
         lamp.Name="WardLamp"..i
@@ -318,9 +318,11 @@ local function sector(sys)
             Detail.pirateBase(space,C(zone.pos)*R(.18,.5,0),zone.name)
         end
     end
-    Civil.place("Exchange",space,C(75,35,-8),4)
-    if sys.id=="thalas" then Civil.place("Lantern",space,C(54,44.4,-17),3) end
-    Civil.place("Harbor",space,C(0,0,122)*R(math.pi/2,0,0),3.5)
+    -- These are signs of local representatives/service, not ownership of free ports.
+    local portLivery=({nacre="watch",thalas="artel",rune="spectrum"})[sys.id]
+    Civil.place("Exchange",space,C(75,35,-8),4,portLivery,"Поручения")
+    if sys.id=="thalas" then Civil.place("Lantern",space,C(54,44.4,-17),3,"artel") end
+    Civil.place("Harbor",space,C(0,0,122)*R(math.pi/2,0,0),3.5,portLivery)
     local sun=ball(space,sys.sun,1020,sys.id=="thalas" and mint or rgb(255,220,145),neon)
     M.glow(sun,6300,sys.id=="thalas" and mint or gold,.06)
     M.glow(sun,3400,rgb(255,243,216),.1)

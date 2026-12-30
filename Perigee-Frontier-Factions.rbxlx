@@ -30749,9 +30749,9 @@ local function outposts()
         part(space,cf,V(8,rand(26,51),9),cyan,neon,"wedge")
     end
     local lab=C(A.byId.lab.pos)*R(.32,-.6,.18)
-    Civil.place("Prism",space,lab*C(0,-70,0),3)
-    Civil.place("Relay",space,lab*C(0,62,0),3.5)
-    Civil.place("Parallax",space,lab*C(0,36.5,-43),2.2)
+    Civil.place("Prism",space,lab*C(0,-70,0),3,"spectrum")
+    Civil.place("Relay",space,lab*C(0,62,0),3.5,"spectrum","Исследования")
+    Civil.place("Parallax",space,lab*C(0,36.5,-43),2.2,"spectrum")
     ring(space,lab,82,9,14,24,steel)
     ring(space,lab,76,2,2,24,cyan,neon)
     part(space,lab,V(18,107,18),steel)
@@ -30840,10 +30840,10 @@ local function tradeSector(sys)
     local jade=sys.byId.jade
     Civil.place("Tide",space,C(jade.pos)*R(-.26,0,.51),jade.solid/16)
     local farm=C(sys.byId.garden.pos)*R(.2,-.4,.28)
-    Civil.place("Garden",space,farm,7)
+    Civil.place("Garden",space,farm,7,"artel","Фермы")
     for i=1,3 do
         local site=farm*R(0,math.pi*2*i/3,0)*C(0,14,48)
-        local model=Civil.place("Arbor",space,site,3)
+        local model=Civil.place("Arbor",space,site,3,"artel")
         model.Name="Arbor"..i
         local lamp=part(space,site*C(0,8,0),V(14,.9,2),gold,neon)
         lamp.Name="WardLamp"..i
@@ -30953,9 +30953,11 @@ local function sector(sys)
             Detail.pirateBase(space,C(zone.pos)*R(.18,.5,0),zone.name)
         end
     end
-    Civil.place("Exchange",space,C(75,35,-8),4)
-    if sys.id=="thalas" then Civil.place("Lantern",space,C(54,44.4,-17),3) end
-    Civil.place("Harbor",space,C(0,0,122)*R(math.pi/2,0,0),3.5)
+    -- These are signs of local representatives/service, not ownership of free ports.
+    local portLivery=({nacre="watch",thalas="artel",rune="spectrum"})[sys.id]
+    Civil.place("Exchange",space,C(75,35,-8),4,portLivery,"Поручения")
+    if sys.id=="thalas" then Civil.place("Lantern",space,C(54,44.4,-17),3,"artel") end
+    Civil.place("Harbor",space,C(0,0,122)*R(math.pi/2,0,0),3.5,portLivery)
     local sun=ball(space,sys.sun,1020,sys.id=="thalas" and mint or rgb(255,220,145),neon)
     M.glow(sun,6300,sys.id=="thalas" and mint or gold,.06)
     M.glow(sun,3400,rgb(255,243,216),.1)
@@ -31130,6 +31132,7 @@ local selected=2
 local signalsOpen=false
 local markers,dots,bars={},{},{}
 local lastMode,lastSeq,toastUntil,lastView
+local lastMarketQuote
 local mapOpen,wardOpen=false,false
 local postOpen=false
 local guideRegion,refreshMap
@@ -31275,20 +31278,33 @@ local function market(body,p,stats)
         dockPage(snap)
     end,false,ice)
     label(body,265,0,142,21,"Трюм  "..A.cargo(p).."/"..stats.hold.." т",14,white,bold,right)
-    label(body,0,27,408,19,"Цены за 1 т в кредитах    /    "..(p.ship==4 and ("льгота Баржи "..A.freightDiscount(p).."%") or "льготы закупки у Баржи"),13,steel)
+    local now=snap.now
+    local phase=A.marketPhase(p,now)
+    local period=phase&lt;0 and "стабильные" or (phase+1).."/6"
+    if phase&gt;=0 then
+        local nextAt=(math.floor(now/A.marketPeriod)+1)*A.marketPeriod
+        period..=(" · до %02d:%02d UTC"):format(math.floor(nextAt/3600)%24,math.floor(nextAt/60)%60)
+    end
+    lastMarketQuote=A.marketQuote(p,1,now)
+    label(body,0,27,408,19,"За 1 т · "..period..(p.ship==4 and (" · Баржа −"..A.freightDiscount(p).."%") or ""),13,steel)
     for i,good in ipairs(A.goods) do
         local y=58+(i-1)*65
-        local buy,sell,abroad=A.prices(p,good.key,other.id)
+        local buy,sell,abroad=A.prices(p,good.key,other.id,now)
+        local quote=A.marketQuote(p,i,now)
         local stock=p[good.key]
         label(body,0,y,151,22,good.name.."  ×"..stock,15,white,bold)
         if buy&gt;0 then
-            button(body,151,y,80,31,"+1   "..buy,function() send("buy",i) end,false,ice)
-            button(body,235,y,65,31,"Макс.",function() send("fill",i) end,false,ice)
+            button(body,151,y,80,31,"+1   "..buy,function() send("buy",quote) end,false,ice)
+            button(body,235,y,65,31,"Макс.",function() send("fill",quote) end,false,ice)
         else
             label(body,151,y,149,31,"Добыча в Россыпи",13,steel)
         end
-        button(body,304,y,104,31,"Продать "..stock*sell,function() send("sellGoods",i) end,false,stock&gt;0 and amber or steel)
-        label(body,0,y+32,407,20,"Скупка   "..system.name.."  "..sell.."     /     "..other.name.."  "..abroad,13,abroad&gt;sell and ice or steel)
+        button(body,304,y,104,31,"Продать "..stock*sell,function() send("sellGoods",quote) end,false,stock&gt;0 and amber or steel)
+        local localState=A.marketStatus(p,good.key,system.id,now)
+        local remoteState=A.marketStatus(p,good.key,other.id,now)
+        local localText=phase&lt;0 and "" or " ("..localState..")"
+        local remoteText=phase&lt;0 and "" or " ("..remoteState..")"
+        label(body,0,y+32,407,20,system.name.." "..sell..localText.."  /  "..other.name.." "..abroad..remoteText,13,abroad&gt;sell and ice or steel)
         line(body,y+58,408)
     end
     if system.id=="rune" or (system.id=="thalas" and p.mail) then
@@ -31355,11 +31371,12 @@ dockPage=function(s)
     label(panel,24,12,320,19,"П Е Р И Г Е Й     /     "..system.name,14,ice,bold)
     label(panel,24,32,260,26,"Порт «"..system.byId.port.name.."»",22,white,bold)
     label(panel,265,14,165,36,p.credits.." кр.",20,amber,bold,right)
-    for i,name in ipairs({"База","Модули","Верфь","Задания","Трюм","Рынок"}) do
-        button(panel,22+(i-1)*69,78,66,34,name,function()
-            page=i
+    for i,name in ipairs({"База","Модули","Верфь","Задания","Трюм","Рынок","Фракции"}) do
+        local section=i==7 and 8 or i -- journal remains page 7 via J
+        button(panel,22+(i-1)*59,78,56,34,name,function()
+            page=section
             dockPage(snap)
-        end,page==i)
+        end,page==section)
     end
     if p.sail then button(panel,221,16,92,32,"K  Палата 7",UI.ward,false,ice) end
     local body=box(panel,23,133,410,315,ink,1)
@@ -31445,6 +31462,26 @@ dockPage=function(s)
         end
     elseif page==7 then
         journal(body,p)
+    elseif page==8 then
+        local opened=0
+        for i,row in ipairs(A.factionContracts) do
+            local state=A.factionState(p,row)
+            if state=="done" then continue end
+            local y=opened*73
+            opened+=1
+            local count=A.factionProgress(p,row)
+            local color=state=="ready" and ice or state=="rep" and red or amber
+            label(body,0,y,294,23,row.faction.."  /  "..row.title,16,color,bold)
+            label(body,0,y+23,408,20,row.objective,13,white)
+            label(body,0,y+44,408,19,"Реп. "..p.rep[row.faction].."/"..row.rep.."  •  "..row.hint.."  •  "..count.."/"..row.goal,13,steel)
+            local title=state=="ready" and "+"..row.reward.." кр." or state=="rep" and "Закрыто" or state=="port" and "В другой порт" or "Выполните"
+            button(body,300,y,108,32,title,function()
+                if state=="ready" then send("faction",i) end
+            end,state=="ready",color)
+            line(body,y+66,408)
+        end
+        if opened==0 then label(body,0,0,408,27,"Все поручения фракций закрыты",18,ice,bold) end
+        label(body,0,295,408,19,"Разовые поручения  •  репутация определяет доступ",13,steel)
     else
         market(body,p,stats)
     end
@@ -32124,6 +32161,8 @@ function UI.update(s)
         if s.mode=="dock" then dockPage(s) end
         if wardOpen then drawWard() end
         lastSeq=s.seq
+    elseif s.mode=="dock" and page==6 and lastMarketQuote~=A.marketQuote(p,1,s.now) then
+        dockPage(s)
     end
     if mapOpen and refreshMap then refreshMap() end
     layoutPanels()
@@ -32414,14 +32453,14 @@ return UI
 local Detail=require(script.Parent:WaitForChild("Detail"))
 local Civil={}
 -- Authored origin and orientation matter for the off-centre moon and ship.
-function Civil.place(name,parent,origin,scale)
+function Civil.place(name,parent,origin,scale,faction,role)
     local model=templates:WaitForChild(name):Clone()
     for _,part in ipairs(model:GetChildren()) do
         local cf=part.CFrame
         part.Size*=scale
         part.CFrame=origin*CFrame.new(cf.Position*scale)*cf.Rotation
     end
-    Detail.civil(model,name,scale)
+    Detail.civil(model,name,scale,faction,role)
     model.WorldPivot=origin
     model.Parent=parent
     return model
@@ -32511,13 +32550,74 @@ function D.ship(m,id,l,e)
         panel(m,axis*C(.4,0,0),V(.12,.75,.75),silver,nil,"disc")
     end
 end
+-- Local faction livery: art and signage only, no claim of sector ownership.
+local factionStyle={
+    artel={name="Артель",color=rgb(237,174,86)},
+    watch={name="Дозор",color=rgb(92,185,235)},
+    spectrum={name="Спектр",color=rgb(179,135,237)},
+    ash={name="Пепел",color=rgb(233,104,75)},
+}
+function D.factionMark(parent,cf,key,size,role)
+    local style=factionStyle[key]
+    if not style then return end
+    local tint=style.color
+    local board=panel(parent,cf,V(size,size,.11*size),ink)
+    board.Name="FactionMark_"..key
+    local face=cf*C(0,0,-.074*size)
+    local function stroke(x,y,angle,length,width)
+        panel(parent,face*C(x*size,y*size,0)*R(0,0,angle),V(length*size,width*size,.04*size),tint,neon)
+    end
+    if key=="artel" then
+        -- Three stacked beams: trade and engineering.
+        for i=-1,1 do stroke(0,.22*i,0,.68,.095) end
+    elseif key=="watch" then
+        -- A directed chevron over a horizontal watch line.
+        stroke(-.17,.12,.65,.43,.09)
+        stroke(.17,.12,-.65,.43,.09)
+        stroke(0,-.22,0,.56,.09)
+    elseif key=="spectrum" then
+        -- A diamond and one small solid center (research prism).
+        for i=0,3 do
+            local angle=i*math.pi/2+math.pi/4
+            stroke(.24*math.cos(angle),.24*math.sin(angle),angle+math.pi/2,.34,.075)
+        end
+        stroke(0,0,math.pi/4,.14,.12)
+    else
+        -- A broken diagonal instead of flashing warning lights.
+        stroke(-.19,-.17,.88,.45,.12)
+        stroke(.19,.17,.88,.45,.12)
+    end
+    local sign=Instance.new("BillboardGui")
+    sign.Name="FactionInscription"
+    sign.Size=UDim2.fromOffset(168,25)
+    sign.StudsOffsetWorldSpace=V(0,size*.9,0)
+    sign.MaxDistance=900
+    sign.AlwaysOnTop=false
+    sign.LightInfluence=0
+    sign.Parent=board
+    local line=Instance.new("TextLabel")
+    line.Size=UDim2.fromScale(1,1)
+    line.BackgroundTransparency=.24
+    line.BackgroundColor3=ink
+    line.BorderSizePixel=0
+    line.TextColor3=tint
+    line.TextStrokeTransparency=.55
+    line.Font=Enum.Font.GothamMedium
+    line.TextSize=12
+    line.Text=style.name..(role and "  •  "..role or "")
+    line.Parent=sign
+    return board
+end
 local natural={Tide=Enum.Material.Ice,Ochre=Enum.Material.Sand,Basalt=Enum.Material.Slate,Glacier=Enum.Material.Glacier,FrostFan=Enum.Material.Ice}
 local warm={Exchange=true,Caravan=true,Courier=true,Folio=true,Harbor=true,Lantern=true,Waymark=true}
-function D.civil(m,name,scale)
+function D.civil(m,name,scale,faction,role)
     local best,area=nil,0
-    local accent=warm[name] and amber or ice
+    local style=factionStyle[faction]
+    local accent=style and style.color or (warm[name] and amber or ice)
     for _,p in ipairs(m:GetChildren()) do
-        if p.Material~=neon then
+        if style and p.Material==neon then
+            p.Color=p.Color:Lerp(accent,.72)
+        elseif p.Material~=neon then
             if natural[name] then
                 p.Material=natural[name]
             else
@@ -32538,6 +32638,10 @@ function D.civil(m,name,scale)
     panel(m,cf,V(a.X*.84,h,.11*scale),ink)
     for i=-1,1 do
         panel(m,cf*C(i*a.X*.26,0,-.07*scale),V(a.X*.21,h*.45,.055*scale),i==0 and silver or accent,neon)
+    end
+    if style and role then
+        local size=math.clamp(math.min(a.X,a.Y)*.48,2.4,22)
+        D.factionMark(m,best.CFrame*C(0,0,-a.Z*.5-size*.085),faction,size,role)
     end
 end
 function D.rock(m,cf,r,i)
@@ -32598,6 +32702,7 @@ function D.pirateBase(parent,cf,name)
         panel(model,cf*C(sign*17,52,7),V(7,4,7),alarm,neon)
         panel(model,cf*C(sign*45,-18,0),V(21,8,36),rust,nil,"fin")
     end
+    D.factionMark(model,cf*C(0,17,-50),"ash",16,"База")
     model.WorldPivot=cf
     model.Parent=parent
     return model
@@ -33377,6 +33482,36 @@ function Atlas.stats(p)
     end
     return stats
 end
+-- A permanent, small board of optional faction commissions. Their progress
+-- uses existing server-owned cargo origins, atlas visits and radio receipts.
+-- No additional repeatable income or compulsory story flags.
+Atlas.factionContracts={
+    {id="artelSupply",faction="Артель",rep=1,port="thalas",title="Поставка каравану",objective="В Прилив: 2 т батарей из Нейры",hint="3 т межсистемно с прибылью",kind="cargo",goal=2,reward=90},
+    {id="spectrumAtlas",faction="Спектр",rep=1,port="nacre",title="Карта двух миров",objective="В Гавань: атлас Инеи и Киновари",hint="исследуйте Линзу",kind="atlas",goal=2,reward=35},
+    {id="watchRescue",faction="Дозор",rep=1,port="nacre",title="После сигнала SOS",objective="В Гавань: завершённая эвакуация",hint="победа над пиратом",kind="record",receipt="rareRescue",goal=1,reward=25},
+    {id="ashCopy",faction="Пепел",rep=-2,port="thalas",title="Серая копия",objective="Прилив: журнал • Пепел +2, Дозор −2",hint="не атакуйте Пепел",kind="record",receipt="rareCourier",goal=1,reward=35,conflict="Дозор"},
+}
+function Atlas.factionKey(row) return "faction:"..row.id end
+function Atlas.factionProgress(p,row)
+    if row.kind=="cargo" then
+        local n=0
+        for _,lot in ipairs(p.lots.cells) do
+            if lot.origin=="nacre" then n+=lot.count end
+        end
+        return math.min(n,p.cells,row.goal)
+    elseif row.kind=="atlas" then
+        local n=Atlas.surveyProgress(p,"nacre")
+        return math.min(n,row.goal)
+    end
+    return p.completed["rare:"..row.receipt] and 1 or 0
+end
+function Atlas.factionState(p,row)
+    if p.completed[Atlas.factionKey(row)] then return "done" end
+    if p.rep[row.faction]&lt;row.rep then return "rep" end
+    if Atlas.factionProgress(p,row)&lt;row.goal then return "goal" end
+    if p.system~=row.port then return "port" end
+    return "ready"
+end
 Atlas.jobs={
     {id="hunt",name="Зачистка разлома",faction="Дозор",goal=2,reward=95,site="rift",desc="Дозор ищет конвой. Найдите обеих Ос"},
     {id="ore",name="Сырьё для верфи",faction="Артель",goal=6,reward=55,site="belt",desc="Для анализа обломков добудьте 6 т руды"},
@@ -33648,12 +33783,58 @@ function Atlas.freightDiscount(p)
     if p.ship==nil then return p.rep["Артель"]&gt;=8 and 5 or 0 end
     return 0
 end
-function Atlas.prices(p,key,destination)
+-- An hourly regional dispatch schedule: six ten-minute periods, with demand
+-- pressure offset by region/resource. It is the same on every server. Stable
+-- tutorial/quest quotes are intentionally excluded; no save fields are needed.
+Atlas.marketPeriod=600
+local marketPressure={-1,-1,0,1,1,0}
+local marketOffsets={nacre={ore=0,cells=4,silk=2},thalas={ore=2,cells=1,silk=5},rune={ore=4,cells=3,silk=0}}
+function Atlas.marketPhase(p,now)
+    if not p.ship or not p.seen or not p.seen.jade or p.rep["Артель"]&lt;8 then return -1 end
+    return math.floor((now or os.time())/Atlas.marketPeriod)%#marketPressure
+end
+function Atlas.marketStatus(p,key,system,now)
+    local phase=Atlas.marketPhase(p,now)
+    if phase&lt;0 then return "стабильно" end
+    local pressure=marketPressure[(phase+marketOffsets[system or p.system][key])%#marketPressure+1]
+    return ({[-1]="избыток",[0]="норма",[1]="дефицит"})[pressure]
+end
+local function marketPrices(system,key,phase,discount)
+    local base=system.market[key]
+    local buy,sell=base[1],base[2]
+    if phase&gt;=0 then
+        local pressure=marketPressure[(phase+marketOffsets[system.id][key])%#marketPressure+1]
+        if buy&gt;0 then
+            buy+=pressure&lt;0 and -1 or pressure&gt;0 and 3 or 0
+        end
+        sell+=2*pressure
+        -- Even a discounted freighter cannot buy during surplus and later
+        -- resell at this same station for a gain. This cap spans all phases.
+        if base[1]&gt;0 then sell=math.min(sell,math.ceil((base[1]-1)*.9)-1) end
+    end
+    return math.ceil(buy*(1-discount/100)),sell
+end
+function Atlas.prices(p,key,destination,now)
     local system=Atlas.systems[p.system]
-    local prices=system.market[key]
-    local discount=1-Atlas.freightDiscount(p)/100
+    local phase=Atlas.marketPhase(p,now)
+    local buy,sell=marketPrices(system,key,phase,Atlas.freightDiscount(p))
     local remote=Atlas.systems[destination or system.byId.gate.to]
-    return math.ceil(prices[1]*discount),prices[2],remote.market[key][2]
+    local _,abroad=marketPrices(remote,key,phase,0)
+    return buy,sell,abroad
+end
+-- Pack displayed phase and freight class into the existing bounded numeric
+-- command argument. A returned phase has identical prices after an hour.
+-- Raw 1..3 is kept for legacy internal commands; their price is server-only.
+function Atlas.marketQuote(p,index,now)
+    local freight=Atlas.freightDiscount(p)/5
+    return index+4*(Atlas.marketPhase(p,now)+2)+32*freight
+end
+function Atlas.marketIndex(p,arg,now)
+    if type(arg)~="number" or arg%1~=0 or arg&lt;1 or arg&gt;128 then return end
+    if arg&lt;=#Atlas.goods then return arg end
+    local index=arg%4
+    if index&lt;1 or index&gt;#Atlas.goods or arg~=Atlas.marketQuote(p,index,now) then return end
+    return index
 end
 Atlas.surface=V(0,24000,0)
 Atlas.samples={V(0,0,-250),V(280,0,-460),V(-360,0,-375)}
@@ -33879,8 +34060,8 @@ function Chapter.deliver(p,mode,pos,action)
     elseif row.id=="D3" then
         if option~=0 then return end
         if q.mode=="own" then
-            local _,sell=A.prices(p,"cells")
-            delta+=2*sell
+            local _,income=Chapter.invoice(p)
+            delta+=income
         end
     elseif row.id=="D4" then
         if option~=1 then return "Проверьте номера фрагментов и попробуйте снова." end
@@ -34678,6 +34859,10 @@ function Profile.read(data)
             local key="rare:"..row.id
             if data.completed[key]==true then p.completed[key]=true end
         end
+        for _,row in ipairs(A.factionContracts) do
+            local key=A.factionKey(row)
+            if data.completed[key]==true then p.completed[key]=true end
+        end
         for i,job in ipairs(A.jobs) do
             if data.completed[job.id]==true then
                 p.completed[job.id]=true
@@ -34763,8 +34948,43 @@ function Profile.find(p,index,mode,pos,now)
     return row.log.."  /  +"..paid.." кр."..(q.coupon and "  •  скидка 60" or "")
 end
 
-function Profile.port(p,action,index)
-    if action=="mail" then
+-- Called only from the dock command path. The market's purchase lots
+-- retain their origin and remaining quantities after the faction delivery.
+function Profile.factionClaim(p,index)
+    local row=A.factionContracts[index]
+    if not row then return end
+    local state=A.factionState(p,row)
+    if state=="done" then return "Поручение уже закрыто" end
+    if state=="rep" then return "Нужна репутация "..row.faction.." ≥ "..row.rep.."  /  "..row.hint end
+    if state=="goal" then return "Ещё не выполнено  /  "..row.objective end
+    if state=="port" then return "Сдайте в порту «"..A.systems[row.port].byId.port.name.."»" end
+    if state~="ready" then return end
+    if row.kind=="cargo" then
+        local needed=row.goal
+        local keep={}
+        -- Build the remainder before modifying the authoritative profile.
+        for _,lot in ipairs(p.lots.cells) do
+            local used=lot.origin=="nacre" and math.min(needed,lot.count) or 0
+            needed-=used
+            if lot.count&gt;used then table.insert(keep,{origin=lot.origin,cost=lot.cost,count=lot.count-used}) end
+        end
+        if needed&gt;0 or p.cells&lt;row.goal then return "Нет подходящих батарей" end
+        p.cells-=row.goal
+        p.lots.cells=keep
+        p.legacyHold=nil
+        if A.cargo(p)&gt;A.stats(p).hold then p.legacyHold=A.cargo(p) end
+    end
+    p.completed[A.factionKey(row)]=true
+    p.credits+=row.reward
+    Profile.rep(p,row.faction,2)
+    if row.conflict then Profile.rep(p,row.conflict,-2) end
+    return row.title.."  /  +"..row.reward.." кр.  •  "..row.faction.." +2"..(row.conflict and "  •  Дозор −2" or "")
+end
+
+function Profile.port(p,action,index,now)
+    if action=="faction" then
+        return Profile.factionClaim(p,index)
+    elseif action=="mail" then
         if p.system=="rune" and not p.mail then
             if p.mailAt&gt;os.time() then return "Новый выпуск через "..(p.mailAt-os.time()).." с" end
             p.mail=true
@@ -34822,10 +35042,15 @@ function Profile.port(p,action,index)
         p.legacyHold=nil
         return "Активный корабль  •  "..ship.name
     elseif action=="buy" or action=="fill" or action=="sellGoods" or action=="sell" then
-        local good=A.goods[action=="sell" and 1 or index]
+        -- One server timestamp for validation and execution. If the displayed
+        -- quote expired, refresh price without taking cargo or credits.
+        local pricedAt=now or os.time()
+        local goodIndex=action=="sell" and 1 or A.marketIndex(p,index,pricedAt)
+        if not goodIndex then return "Цена изменилась  /  обновите рынок" end
+        local good=A.goods[goodIndex]
         if not good then return end
         local k=good.key
-        local buy,sell=A.prices(p,k)
+        local buy,sell=A.prices(p,k,nil,pricedAt)
         if action=="sell" or action=="sellGoods" then
             if p[k]==0 then return "Нет товара в трюме" end
             local total=p[k]*sell
@@ -34993,7 +35218,11 @@ function Storage.port(player,p,cmd,index,mode,pos)
         return Profile.port(profile,cmd,index)
     end
     local claim
-    if cmd=="rare" then
+    if cmd=="faction" then
+        local row=A.factionContracts[index]
+        if mode~="dock" or not row then return end
+        claim=A.factionKey(row)
+    elseif cmd=="rare" then
         local row=A.rareEvents[index]
         if not A.rareDelivery(row,p,mode,pos) then return end
         claim="rare:"..row.id
@@ -35334,6 +35563,7 @@ function World:command(s,cmd,arg)
     if type(cmd)~="string" or s.mode=="down" or s.saving then return end
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg&lt;1 or arg&gt;128 then arg=0 end
     if cmd=="find" or cmd=="rare" then return end -- internal claims, never accept a remote index
+    if cmd=="faction" and s.mode~="dock" then return end
     if cmd=="power" then
         if s.mode~="space" or self.time&lt;(s.switchAt or 0) then return end
         s.power=(s.power or 1)%#A.power+1

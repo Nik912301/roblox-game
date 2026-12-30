@@ -29,6 +29,7 @@ local selected=2
 local signalsOpen=false
 local markers,dots,bars={},{},{}
 local lastMode,lastSeq,toastUntil,lastView
+local lastMarketQuote
 local mapOpen,wardOpen=false,false
 local postOpen=false
 local guideRegion,refreshMap
@@ -174,20 +175,33 @@ local function market(body,p,stats)
         dockPage(snap)
     end,false,ice)
     label(body,265,0,142,21,"Трюм  "..A.cargo(p).."/"..stats.hold.." т",14,white,bold,right)
-    label(body,0,27,408,19,"Цены за 1 т в кредитах    /    "..(p.ship==4 and ("льгота Баржи "..A.freightDiscount(p).."%") or "льготы закупки у Баржи"),13,steel)
+    local now=snap.now
+    local phase=A.marketPhase(p,now)
+    local period=phase<0 and "стабильные" or (phase+1).."/6"
+    if phase>=0 then
+        local nextAt=(math.floor(now/A.marketPeriod)+1)*A.marketPeriod
+        period..=(" · до %02d:%02d UTC"):format(math.floor(nextAt/3600)%24,math.floor(nextAt/60)%60)
+    end
+    lastMarketQuote=A.marketQuote(p,1,now)
+    label(body,0,27,408,19,"За 1 т · "..period..(p.ship==4 and (" · Баржа −"..A.freightDiscount(p).."%") or ""),13,steel)
     for i,good in ipairs(A.goods) do
         local y=58+(i-1)*65
-        local buy,sell,abroad=A.prices(p,good.key,other.id)
+        local buy,sell,abroad=A.prices(p,good.key,other.id,now)
+        local quote=A.marketQuote(p,i,now)
         local stock=p[good.key]
         label(body,0,y,151,22,good.name.."  ×"..stock,15,white,bold)
         if buy>0 then
-            button(body,151,y,80,31,"+1   "..buy,function() send("buy",i) end,false,ice)
-            button(body,235,y,65,31,"Макс.",function() send("fill",i) end,false,ice)
+            button(body,151,y,80,31,"+1   "..buy,function() send("buy",quote) end,false,ice)
+            button(body,235,y,65,31,"Макс.",function() send("fill",quote) end,false,ice)
         else
             label(body,151,y,149,31,"Добыча в Россыпи",13,steel)
         end
-        button(body,304,y,104,31,"Продать "..stock*sell,function() send("sellGoods",i) end,false,stock>0 and amber or steel)
-        label(body,0,y+32,407,20,"Скупка   "..system.name.."  "..sell.."     /     "..other.name.."  "..abroad,13,abroad>sell and ice or steel)
+        button(body,304,y,104,31,"Продать "..stock*sell,function() send("sellGoods",quote) end,false,stock>0 and amber or steel)
+        local localState=A.marketStatus(p,good.key,system.id,now)
+        local remoteState=A.marketStatus(p,good.key,other.id,now)
+        local localText=phase<0 and "" or " ("..localState..")"
+        local remoteText=phase<0 and "" or " ("..remoteState..")"
+        label(body,0,y+32,407,20,system.name.." "..sell..localText.."  /  "..other.name.." "..abroad..remoteText,13,abroad>sell and ice or steel)
         line(body,y+58,408)
     end
     if system.id=="rune" or (system.id=="thalas" and p.mail) then
@@ -254,11 +268,12 @@ dockPage=function(s)
     label(panel,24,12,320,19,"П Е Р И Г Е Й     /     "..system.name,14,ice,bold)
     label(panel,24,32,260,26,"Порт «"..system.byId.port.name.."»",22,white,bold)
     label(panel,265,14,165,36,p.credits.." кр.",20,amber,bold,right)
-    for i,name in ipairs({"База","Модули","Верфь","Задания","Трюм","Рынок"}) do
-        button(panel,22+(i-1)*69,78,66,34,name,function()
-            page=i
+    for i,name in ipairs({"База","Модули","Верфь","Задания","Трюм","Рынок","Фракции"}) do
+        local section=i==7 and 8 or i -- journal remains page 7 via J
+        button(panel,22+(i-1)*59,78,56,34,name,function()
+            page=section
             dockPage(snap)
-        end,page==i)
+        end,page==section)
     end
     if p.sail then button(panel,221,16,92,32,"K  Палата 7",UI.ward,false,ice) end
     local body=box(panel,23,133,410,315,ink,1)
@@ -344,6 +359,26 @@ dockPage=function(s)
         end
     elseif page==7 then
         journal(body,p)
+    elseif page==8 then
+        local opened=0
+        for i,row in ipairs(A.factionContracts) do
+            local state=A.factionState(p,row)
+            if state=="done" then continue end
+            local y=opened*73
+            opened+=1
+            local count=A.factionProgress(p,row)
+            local color=state=="ready" and ice or state=="rep" and red or amber
+            label(body,0,y,294,23,row.faction.."  /  "..row.title,16,color,bold)
+            label(body,0,y+23,408,20,row.objective,13,white)
+            label(body,0,y+44,408,19,"Реп. "..p.rep[row.faction].."/"..row.rep.."  •  "..row.hint.."  •  "..count.."/"..row.goal,13,steel)
+            local title=state=="ready" and "+"..row.reward.." кр." or state=="rep" and "Закрыто" or state=="port" and "В другой порт" or "Выполните"
+            button(body,300,y,108,32,title,function()
+                if state=="ready" then send("faction",i) end
+            end,state=="ready",color)
+            line(body,y+66,408)
+        end
+        if opened==0 then label(body,0,0,408,27,"Все поручения фракций закрыты",18,ice,bold) end
+        label(body,0,295,408,19,"Разовые поручения  •  репутация определяет доступ",13,steel)
     else
         market(body,p,stats)
     end
@@ -1023,6 +1058,8 @@ function UI.update(s)
         if s.mode=="dock" then dockPage(s) end
         if wardOpen then drawWard() end
         lastSeq=s.seq
+    elseif s.mode=="dock" and page==6 and lastMarketQuote~=A.marketQuote(p,1,s.now) then
+        dockPage(s)
     end
     if mapOpen and refreshMap then refreshMap() end
     layoutPanels()

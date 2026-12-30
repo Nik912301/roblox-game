@@ -99,7 +99,11 @@ function Storage.port(player,p,cmd,index,mode,pos)
         return Profile.port(profile,cmd,index)
     end
     local claim
-    if cmd=="rare" then
+    if cmd=="faction" then
+        local row=A.factionContracts[index]
+        if mode~="dock" or not row then return end
+        claim=A.factionKey(row)
+    elseif cmd=="rare" then
         local row=A.rareEvents[index]
         if not A.rareDelivery(row,p,mode,pos) then return end
         claim="rare:"..row.id

@@ -82,13 +82,74 @@ function D.ship(m,id,l,e)
         panel(m,axis*C(.4,0,0),V(.12,.75,.75),silver,nil,"disc")
     end
 end
+-- Local faction livery: art and signage only, no claim of sector ownership.
+local factionStyle={
+    artel={name="Артель",color=rgb(237,174,86)},
+    watch={name="Дозор",color=rgb(92,185,235)},
+    spectrum={name="Спектр",color=rgb(179,135,237)},
+    ash={name="Пепел",color=rgb(233,104,75)},
+}
+function D.factionMark(parent,cf,key,size,role)
+    local style=factionStyle[key]
+    if not style then return end
+    local tint=style.color
+    local board=panel(parent,cf,V(size,size,.11*size),ink)
+    board.Name="FactionMark_"..key
+    local face=cf*C(0,0,-.074*size)
+    local function stroke(x,y,angle,length,width)
+        panel(parent,face*C(x*size,y*size,0)*R(0,0,angle),V(length*size,width*size,.04*size),tint,neon)
+    end
+    if key=="artel" then
+        -- Three stacked beams: trade and engineering.
+        for i=-1,1 do stroke(0,.22*i,0,.68,.095) end
+    elseif key=="watch" then
+        -- A directed chevron over a horizontal watch line.
+        stroke(-.17,.12,.65,.43,.09)
+        stroke(.17,.12,-.65,.43,.09)
+        stroke(0,-.22,0,.56,.09)
+    elseif key=="spectrum" then
+        -- A diamond and one small solid center (research prism).
+        for i=0,3 do
+            local angle=i*math.pi/2+math.pi/4
+            stroke(.24*math.cos(angle),.24*math.sin(angle),angle+math.pi/2,.34,.075)
+        end
+        stroke(0,0,math.pi/4,.14,.12)
+    else
+        -- A broken diagonal instead of flashing warning lights.
+        stroke(-.19,-.17,.88,.45,.12)
+        stroke(.19,.17,.88,.45,.12)
+    end
+    local sign=Instance.new("BillboardGui")
+    sign.Name="FactionInscription"
+    sign.Size=UDim2.fromOffset(168,25)
+    sign.StudsOffsetWorldSpace=V(0,size*.9,0)
+    sign.MaxDistance=900
+    sign.AlwaysOnTop=false
+    sign.LightInfluence=0
+    sign.Parent=board
+    local line=Instance.new("TextLabel")
+    line.Size=UDim2.fromScale(1,1)
+    line.BackgroundTransparency=.24
+    line.BackgroundColor3=ink
+    line.BorderSizePixel=0
+    line.TextColor3=tint
+    line.TextStrokeTransparency=.55
+    line.Font=Enum.Font.GothamMedium
+    line.TextSize=12
+    line.Text=style.name..(role and "  •  "..role or "")
+    line.Parent=sign
+    return board
+end
 local natural={Tide=Enum.Material.Ice,Ochre=Enum.Material.Sand,Basalt=Enum.Material.Slate,Glacier=Enum.Material.Glacier,FrostFan=Enum.Material.Ice}
 local warm={Exchange=true,Caravan=true,Courier=true,Folio=true,Harbor=true,Lantern=true,Waymark=true}
-function D.civil(m,name,scale)
+function D.civil(m,name,scale,faction,role)
     local best,area=nil,0
-    local accent=warm[name] and amber or ice
+    local style=factionStyle[faction]
+    local accent=style and style.color or (warm[name] and amber or ice)
     for _,p in ipairs(m:GetChildren()) do
-        if p.Material~=neon then
+        if style and p.Material==neon then
+            p.Color=p.Color:Lerp(accent,.72)
+        elseif p.Material~=neon then
             if natural[name] then
                 p.Material=natural[name]
             else
@@ -109,6 +170,10 @@ function D.civil(m,name,scale)
     panel(m,cf,V(a.X*.84,h,.11*scale),ink)
     for i=-1,1 do
         panel(m,cf*C(i*a.X*.26,0,-.07*scale),V(a.X*.21,h*.45,.055*scale),i==0 and silver or accent,neon)
+    end
+    if style and role then
+        local size=math.clamp(math.min(a.X,a.Y)*.48,2.4,22)
+        D.factionMark(m,best.CFrame*C(0,0,-a.Z*.5-size*.085),faction,size,role)
     end
 end
 function D.rock(m,cf,r,i)
@@ -169,6 +234,7 @@ function D.pirateBase(parent,cf,name)
         panel(model,cf*C(sign*17,52,7),V(7,4,7),alarm,neon)
         panel(model,cf*C(sign*45,-18,0),V(21,8,36),rust,nil,"fin")
     end
+    D.factionMark(model,cf*C(0,17,-50),"ash",16,"База")
     model.WorldPivot=cf
     model.Parent=parent
     return model

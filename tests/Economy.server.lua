@@ -62,6 +62,82 @@ local function run()
     end
     assert(haul(false)==1000 and haul(true)==1250)
     print("[Economy] PASS all hulls/markets: rates, no local arbitrage, freighter module and saved cargo")
+    -- The advanced regional market is unlocked only after the third system
+    -- and trade reputation. No save mutation is required for changing prices.
+    local Chapter=require(game.ReplicatedStorage.Perigee.Chapter)
+    local function trader(hull)
+        local q=Profile.new()
+        q.ship,q.owned[tostring(hull)]=hull,true
+        q.seen.lab,q.seen.jade,q.rep["Артель"],q.credits=true,true,8,5000
+        return q
+    end
+    for id in pairs(A.systems) do
+        for _,good in ipairs(A.goods) do
+            local minBuy,maxSell,states=math.huge,0,{}
+            for i=0,5 do
+                local t=i*A.marketPeriod
+                local q=trader(4) q.system=id
+                local buy,sell=A.prices(q,good.key,nil,t)
+                local peer=trader(4) peer.system=id
+                assert(A.marketStatus(q,good.key,id,t)==A.marketStatus(peer,good.key,id,t))
+                states[A.marketStatus(q,good.key,id,t)]=true
+                if buy>0 then minBuy=math.min(minBuy,buy) end
+                maxSell=math.max(maxSell,sell)
+                for _,hull in ipairs({1,2,3,5}) do
+                    local other=trader(hull) other.system=id
+                    local b,s=A.prices(other,good.key,nil,t)
+                    assert(s==sell and b>=buy)
+                end
+                local qb,qs=A.prices(q,good.key,nil,t+6*A.marketPeriod)
+                assert(buy==qb and sell==qs,"Repeatable hourly cycle")
+            end
+            assert(states["избыток"] and states["норма"] and states["дефицит"])
+            if good.key~="ore" then assert(minBuy>maxSell,"Cross-phase arbitrage") end
+        end
+    end
+    -- Worst-case round-trip margins remain positive across a phase change.
+    for i=0,5 do for j=0,5 do
+        local q=trader(1)
+        local c=A.prices(q,"cells",nil,i*A.marketPeriod)
+        q.system="thalas"
+        local s,sell=A.prices(q,"silk",nil,j*A.marketPeriod)
+        local _,cellSale=A.prices(q,"cells",nil,j*A.marketPeriod)
+        q.system="nacre"
+        local _,silkSale=A.prices(q,"silk",nil,i*A.marketPeriod)
+        assert(cellSale>c and silkSale>s)
+    end end
+    local q=trader(4)
+    local t=A.marketPeriod-1
+    local quote=A.marketQuote(q,2,t)
+    local displayed=A.prices(q,"cells",nil,t)
+    local start=q.credits
+    local rejected=Profile.port(q,"buy",quote,t+1)
+    assert(rejected=="Цена изменилась  /  обновите рынок" and q.credits==start and q.cells==0)
+    -- Two clients see the same server schedule but keep separate balances.
+    local r=Profile.read(q)
+    assert(A.marketQuote(r,2,t)==quote and A.prices(r,"cells",nil,t)==displayed)
+    Profile.port(q,"buy",quote,t)
+    assert(q.credits==start-displayed and q.cells==1 and q.lots.cells[1].cost==displayed and r.credits==start)
+    q=Profile.read(q)
+    assert(q.cells==1 and q.credits==start-displayed and q.seen.jade and q.rep["Артель"]==8)
+    assert(q.lots.cells[1].cost==displayed and A.marketPhase(q,t+1)==1)
+    local oldSell=A.marketQuote(q,2,t)
+    rejected=Profile.port(q,"sellGoods",oldSell,t+1)
+    assert(rejected=="Цена изменилась  /  обновите рынок" and q.cells==1 and q.credits==start-displayed)
+    local _,sale=A.prices(q,"cells",nil,t+1)
+    Profile.port(q,"sellGoods",A.marketQuote(q,2,t+1),t+1)
+    assert(q.cells==0 and q.credits==start-displayed+sale)
+    local before=Chapter.invoice(q)
+    assert(before==58 and Chapter.invoice(r)==58,"Story invoice stays fixed")
+    r.seen.jade=false
+    assert(A.marketPhase(r,t)==-1 and A.marketPhase(r,t+1)==-1)
+    r.seen.jade=true r.rep["Артель"]=7
+    assert(A.marketPhase(r,t)==-1)
+    -- Same phase but different freighter class: stale quotes still rejected.
+    local cheap=A.marketQuote(q,2,t)
+    q.ship=1
+    assert(not A.marketIndex(q,cheap,t))
+    print("[Economy] PASS six regional market phases, cross-phase spreads, stale quotes, saves and fixed invoices")
     p=Profile.new()
     p.ore=6 p.crossed=true
     port("sellGoods",1)
