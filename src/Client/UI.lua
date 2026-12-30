@@ -79,6 +79,42 @@ local archive,chosen
 local snap
 local menuScale,mapPanel,mapScale
 local object,mouseMode,lastNav
+-- Local, non-interactive civilian radio on two charted protected legs.
+-- No contact, mission, command, sound, persistence or player information.
+local radioRoutes={thalas={target="arch",text="Артель: Арка свободна"},rune={target="echo",text="Спектр: архивный канал свободен"}}
+local radioLeg,radioUntil,radioNext=nil,nil,0
+local function transitRadio(s)
+    local sys=A.systems[s.p.system]
+    local row=radioRoutes[sys.id]
+    if s.mode~="space" or not row or s.nav~=row.target then
+        radioLeg,radioUntil=nil,nil
+        return
+    end
+    local start,finish=sys.byId.gate.pos,sys.byId[row.target].pos
+    local axis=finish-start
+    local t=(s.pos-start):Dot(axis)/axis:Dot(axis)
+    local safe=s.safe and A.safeLane(sys,s.pos) and not s.danger and not s.pvp and not s.zone
+        and s.speedRelayLeft==nil and s.rareStage==nil and s.archiveProgress==nil and s.research==nil
+    if not radioLeg or radioLeg.system~=sys.id then
+        radioUntil=nil
+        radioLeg={system=sys.id,eligible=(s.pos-start).Magnitude<=700 and safe,used=false}
+    end
+    if not safe or not A.clearLane(s.pos,start,finish) then
+        -- At a gate the protected 700 m approach is wider than the lane.
+        if not safe or (s.pos-start).Magnitude>700 then radioLeg.eligible=false end
+        radioUntil=nil
+        return
+    end
+    if not radioLeg.eligible then return end
+    if not radioLeg.used and t>=.35 then
+        radioLeg.used=true
+        if t<=.65 and s.now>=radioNext then
+            radioUntil=s.now+5
+            radioNext=s.now+45
+        end
+    end
+    if radioUntil and s.now<radioUntil and t<=.65 then return row.text end
+end
 
 -- Use the wider side of the screen outside the chat column. Coordinates in HUD units.
 local function panelLayout(width,height,first,last,bottom,isDock,top)
@@ -1449,6 +1485,7 @@ end
 
 function UI.update(s)
     snap=s
+    local radio=transitRadio(s)
     if s.mode=="space" then
         learned.flight=true
         if s.nav then learned.course=true end
@@ -1573,6 +1610,7 @@ function UI.update(s)
     if s.mode=="space" and s.safe and not s.danger and not s.pvp and s.speedRelayLeft~=nil then
         zone..=("  •  Реле %.1f с  •  X отмена"):format(s.speedRelayLeft)
     end
+    if radio then zone..="  •  "..radio end
     hud.zone.TextColor3=(s.pvp or s.danger) and red or s.zone and amber or ice
     hud.zone.Text=s.mode=="down" and "АВАРИЙНОЕ ВОЗВРАЩЕНИЕ" or zone
     hud.tip.Visible=s.mode~="down"
@@ -1656,7 +1694,8 @@ function UI.update(s)
     hud.extra.Text=surface and "F   Сбор     H   Взлёт" or "C   Штурвал     N   Объект     Shift   Форсаж     M   Карта"
     if phase then
         local hint=site==dest and hud.near.Text or "X   Стоп"
-        hud.near.Text=driveNames[phase]..(eta and ("    •    ≈ "..eta.." с") or "")
+        local waiting=s.nav and remaining and remaining>0 and not s.zone and not s.danger and not s.pvp and not s.rocketAlert and not s.elitePhase
+        hud.near.Text=driveNames[phase]..(eta and ("    •    ≈ "..eta.." с") or waiting and " • время уточняется" or "")
         local context=zoneHint=="belt" and "Пояс астероидов" or "Автопилот"
         if s.cooling then context="Заряд форсажа"
         elseif mouseMode and phase=="cruise" then context="Shift   Форсаж" end

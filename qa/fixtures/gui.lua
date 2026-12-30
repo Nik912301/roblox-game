@@ -156,6 +156,39 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
         help["К модулям"]()
         verify()["Помощь пилоту"]()
         verify()["К контрактам"]()
+        if (profile.system=="thalas" or profile.system=="rune") and X==640 and Y==360 and kind=="none" then
+            local sys=A.systems[profile.system]
+            local dest=profile.system=="thalas" and "arch" or "echo"
+            local text=profile.system=="thalas" and "Артель: Арка свободна" or "Спектр: архивный канал свободен"
+            local old={}
+            local keys={"mode","nav","pos","safe","zone","danger","pvp","speedRelayLeft","rareStage","archiveProgress","research","now"}
+            for _,k in ipairs(keys) do old[k]=s[k] end
+            local a,b=sys.byId.gate.pos,sys.byId[dest].pos
+            local function has(item)
+                if not item.Visible then return false end
+                if item.class=="TextLabel" and string.find(item.Text,text,1,true) then return true end
+                for _,child in ipairs(item.children) do if has(child) then return true end end
+                return false
+            end
+            for i=0,100 do assert(A.safeLane(sys,a+(b-a)*(i/100)) and A.protected(sys,a+(b-a)*(i/100))) end
+            s.mode="space" s.safe=true s.zone=nil s.danger=false s.pvp=nil s.speedRelayLeft=nil s.rareStage=nil s.archiveProgress=nil s.research=nil
+            s.now=1000000 s.nav=dest s.pos=a s.seq+=1 UI.update(s)
+            s.pos=a+(b-a)*.4 UI.update(s) assert(has(root) and not issued,"radio absent or command issued")
+            verify()
+            s.now+=5 UI.update(s) assert(not has(root))
+            s.pos=a+(b-a)*.5 s.now+=90 UI.update(s) assert(not has(root),"repeat same leg")
+            s.nav=nil UI.update(s) s.nav=dest UI.update(s) assert(not has(root),"mid-route rearm")
+            s.mode="dock" UI.update(s) s.mode="space" s.pos=a+(b-a)*.4 UI.update(s) assert(not has(root),"rejoin mid-leg")
+            s.nav=nil UI.update(s) s.pos=a s.nav=dest s.now+=90 UI.update(s)
+            s.pos=a+(b-a)*.4 s.danger=true UI.update(s) assert(not has(root),"danger radio")
+            s.danger=false UI.update(s) assert(not has(root),"unsafe leg rearmed")
+            s.nav=nil UI.update(s) s.pos=a s.nav=dest s.now+=90 UI.update(s)
+            s.pos=a+(b-a)*.4 UI.update(s) assert(has(root),"new safe leg")
+            s.nav=nil UI.update(s) assert(not has(root),"cancelled leg radio")
+            s.pos=a s.nav=dest UI.update(s) s.pos=a+(b-a)*.4 UI.update(s) assert(not has(root),"cooldown ignored")
+            for _,k in ipairs(keys) do s[k]=old[k] end
+            s.seq+=1 UI.update(s)
+        end
         if profile.system=="thalas" and (cases==1 or (X==640 and Y==360 and kind=="none")) then
             local priorCompleted,priorSail,priorEnding,priorChapter,priorPostal=profile.completed,profile.sail,profile.ending,profile.chapter2,profile.postal
             local priorJade=profile.seen.jade
@@ -198,6 +231,28 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             s.seq+=1 UI.update(s)
             assert(verify()["Задания"])()
             assert(not issued)
+        end
+        if X==640 and Y==360 and kind=="none" then
+            local sys=A.systems[profile.system]
+            local old={}
+            local keys={"mode","nav","pos","speed","vel","drive","safe","zone","danger","pvp","risk","rocketAlert","elitePhase"}
+            for _,k in ipairs(keys) do old[k]=s[k] end
+            s.mode="space" s.nav="gate" s.pos=Vector3.zero s.safe=true s.zone=nil s.danger=false s.pvp=nil s.rocketAlert=nil s.elitePhase=nil
+            s.speed=0 s.vel=nil s.drive="maneuver" s.seq+=1 UI.update(s)
+            assert(hasLesson(root,"Манёвр • время уточняется"),"unexplained pending ETA") verify()
+            s.drive="cruise" s.speed=200 s.vel={Dot=function() return 200 end} UI.update(s)
+            local _,_,eta=A.transit(s,A.stats(profile))
+            assert(eta and hasLesson(root,"Крейсерский ход    •    ≈ "..eta.." с"),"valid ETA changed")
+            s.vel=nil s.zone="Тревога" s.risk=3 s.danger=true UI.update(s)
+            assert(hasLesson(root,"Крейсерский ход"),"danger pending ETA overlaid")
+            s.zone=nil s.danger=false s.pvp="PVP" UI.update(s)
+            assert(hasLesson(root,"Крейсерский ход"),"PvP pending ETA overlaid")
+            s.pvp=nil s.rocketAlert=2 UI.update(s) assert(hasLesson(root,"Крейсерский ход"))
+            s.rocketAlert=nil s.pos=sys.byId.gate.pos s.drive="approach" UI.update(s)
+            assert(hasLesson(root,"Подход"),"arrival reported waiting ETA")
+            s.nav=nil UI.update(s) assert(not hasLesson(root,"Подход • время уточняется"))
+            for _,k in ipairs(keys) do s[k]=old[k] end
+            s.seq+=1 UI.update(s) assert(not issued)
         end
         if cases==1 and profile.system=="nacre" then
             local contracts=verify()
