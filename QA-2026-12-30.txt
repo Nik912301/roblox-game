@@ -1,8 +1,8 @@
-Frontier Design II — targeted client QA, without Roblox Studio. All 18 remodeled assets verified (6 newly in this release), unchanged total 460 static parts and name/ref/flag invariants, AABB from per-model structural reports; five hull visual variants verified by agent's 185-combination mathematical fixture in each of two rounds, constant count/bounds and gear. No server, market, quest, controls or collision changes. Previous Design targeted and Elite full QA passed. Nine audio IDs unchanged; live appearance and FPS untested.
+Visual-only Scene.lua update. Four batches verified exact geometry, centers, flags, counts and RNG: surface 114+4 civil; gates 109+1 and 133+1; science95+5 and trade67+5; anomaly49; archive rim146+2, caldera265 including three mock beacons; ice16 and gas112 (52 RNG calls). Models, hulls, nine audio IDs and gameplay byte-identical to Design II; compile and control suite passed; prior full gameplay suites not rerun. Studio actual rendering/audio not tested.
 PASS Luau compilation 38 files
 [Perigee] Client online
 [Perigee] Client mode	space	nacre
 [Perigee] Client mode	dock	nacre
 Controls PASS input, toggle, mouse axes, no lift, map, object, chat, menu, focus, dock, NPC fade and outline
 
-Release SHA-256 48d3ba0ffc0502ae7019aa2c9b50692bb9c9c7227cc698e3e4de1e5ee005de9b
+Release SHA-256 508e323e5b6ecb913976cdfd4185b85bf9ec41f24544621531cb91e29cca3f51

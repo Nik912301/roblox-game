@@ -48,22 +48,29 @@ local function stone(p,r,index,kind)
 end
 local function planet(site,col,atmo)
     local d=site.solid*2
-    local body=ball(space,site.pos,d,col,Enum.Material.SmoothPlastic)
-    body.Reflectance=.035
-    ball(space,site.pos,d*1.015,atmo,neon).Transparency=.91
-    ball(space,site.pos,d*1.04,atmo,neon).Transparency=.94
-    M.glow(body,d*1.85,atmo,.06,"rbxasset://textures/ui/InGameMenu/BackgroundGlow.png")
+    local gas=site.id=="gas"
+    local body=ball(space,site.pos,d,gas and rgb(169,105,73) or col,Enum.Material.SmoothPlastic)
+    body.Reflectance=gas and .018 or .035
+    ball(space,site.pos,d*1.015,atmo,neon).Transparency=.92
+    ball(space,site.pos,d*1.04,atmo,neon).Transparency=.95
+    M.glow(body,d*1.85,atmo,.15,"rbxasset://textures/ui/InGameMenu/BackgroundGlow.png")
     local frame=C(site.pos)*R(-.26,0,.32)
+    -- The warm giant has coherent atmospheric belts; the colder world has
+    -- a blue equator and brighter polar haze. These are stylized static layers.
+    local belts={rgb(174,118,83),rgb(205,159,116),rgb(140,90,73),rgb(222,178,132),rgb(174,108,76),rgb(207,155,113),rgb(135,85,67),rgb(222,182,136),rgb(177,115,81),rgb(211,158,115),rgb(146,94,75),rgb(202,152,112),rgb(177,122,87)}
     for i=-6,6 do
         local y=d*i/15
         local width=math.sqrt(d*d-4*y*y)
-        local band=part(space,frame*C(0,y,0)*R(0,0,math.pi/2),V(d*rand(.013,.05),width*1.007,width*1.007),atmo,Enum.Material.SmoothPlastic,"cylinder")
-        band.Transparency=rand(.54,.89)
+        local polar=math.abs(i)/6
+        local bandColor=gas and belts[i+7] or rgb(56,132,180):Lerp(rgb(204,232,240),polar^1.6)
+        local band=part(space,frame*C(0,y,0)*R(0,0,math.pi/2),V(d*rand(.013,.05),width*1.007,width*1.007),bandColor,Enum.Material.SmoothPlastic,"cylinder")
+        local opacity=rand(.54,.89)
+        band.Transparency=gas and math.clamp(opacity-.10,.47,.79) or math.clamp(opacity+.07-polar*.14,.53,.88)
     end
-    if site.id=="gas" then
+    if gas then
         local tilt=C(site.pos)*R(.23,0,-.34)
-        ring(space,tilt,1420,175,9,48,rgb(214,157,121),Enum.Material.SmoothPlastic,.32)
-        ring(space,tilt,1620,96,7,48,gold,neon,.69)
+        ring(space,tilt,1420,175,9,48,rgb(189,153,119),Enum.Material.SmoothPlastic,.30)
+        ring(space,tilt,1620,96,7,48,rgb(126,104,89),Enum.Material.SmoothPlastic,.51)
     end
 end
 
@@ -117,15 +124,23 @@ local function outposts()
     Civil.place("Prism",space,lab*C(0,-70,0),3,"spectrum")
     Civil.place("Relay",space,lab*C(0,62,0),3.5,"spectrum","Исследования")
     Civil.place("Parallax",space,lab*C(0,36.5,-43),2.2,"spectrum")
-    ring(space,lab,82,9,14,24,steel)
-    ring(space,lab,76,2,2,24,cyan,neon)
-    part(space,lab,V(18,107,18),steel)
-    ball(space,lab.Position,40,cyan,neon)
+    -- Four dark radial joints distinguish the laboratory frame from its optics.
+    local length=2*82*math.tan(math.pi/24)
+    for i=1,24 do
+        local section=lab*R(0,i*math.pi*2/24,0)*C(0,0,82)
+        local joint=i%6==0
+        part(space,section,V(length*1.01,14,9),joint and rgb(62,78,101) or rgb(142,164,183),joint and Enum.Material.DiamondPlate or Enum.Material.Metal)
+    end
+    ring(space,lab,76,2,2,24,cyan,neon,.21)
+    part(space,lab,V(18,107,18),rgb(83,104,128),Enum.Material.DiamondPlate)
+    local optics=ball(space,lab.Position,40,rgb(87,155,185),Enum.Material.Glass)
+    optics.Reflectance=.13
     for i=0,3 do
         local base=lab*R(0,i*math.pi/2,0)
-        part(space,base*C(43,0,0),V(80,7,11),dark)
-        part(space,base*C(0,34,48),V(34,3,83),rgb(53,85,155))
-        part(space,base*C(0,36,48),V(1,1,77),cyan,neon)
+        part(space,base*C(43,0,0),V(80,7,11),rgb(49,62,82),Enum.Material.DiamondPlate)
+        local array=part(space,base*C(0,34,48),V(34,3,83),i%2==0 and rgb(49,92,136) or rgb(67,95,142),Enum.Material.Glass)
+        array.Reflectance=.12
+        part(space,base*C(0,36,48),V(1,1,77),cyan,neon).Transparency=.23
     end
     local wreck=C(A.byId.wreck.pos)*R(.34,1.8,.72)
     Detail.discovery(space,"wreck",wreck)
@@ -157,14 +172,19 @@ end
 
 local function surface()
     local base=A.surface
-    part(ground,C(base-V(0,24,0)),V(2000,22,2000),rgb(98,160,197),Enum.Material.Ice)
+    part(ground,C(base-V(0,24,0)),V(2000,22,2000),rgb(116,172,196),Enum.Material.Ice)
+    -- Ice fields follow broad geographic belts, not alternating random blocks.
+    local strata={rgb(129,175,199),rgb(172,208,221),rgb(206,225,230),rgb(115,158,187)}
     Civil.place("Strata",ground,C(base+V(31,-13,-36))*R(0,-.7,0),3)
     for i=1,70 do
         local a=i*2.4
         local r=rand(790,955)
         local h=rand(80,405)
         local cf=C(base+V(r*math.sin(a),h*.5-21,r*math.cos(a)))*R(0,a,rand(-.48,.48))
-        part(ground,cf,V(rand(115,255),h,rand(100,270)),rgb(166,202,229),Enum.Material.Glacier,"wedge")
+        local belt=math.floor((a%(math.pi*2))/(math.pi*.5))+1
+        local color=strata[belt]:Lerp(rgb(218,232,236),math.clamp((h-160)/350,0,.52))
+        local mat=h<150 and Enum.Material.Ice or Enum.Material.Glacier
+        part(ground,cf,V(rand(115,255),h,rand(100,270)),color,mat,"wedge")
     end
     for _,v in ipairs(A.samples) do
         local cf=C(base+v)
@@ -182,23 +202,31 @@ local function gateway(site)
     Civil.place("Waymark",space,axis*C(91,23,0)*R(-math.pi/2,0,0),4)
     local glow=site.tag=="ГАЛАКТИКА" and violet or mint
     if site.tag=="ГАЛАКТИКА" then
-        ring(space,axis*C(0,-14,0),116,4,4,12,gold,neon)
-        ring(space,axis*C(0,14,0),128,3,7,12,violet,neon)
+        ring(space,axis*C(0,-14,0),116,4,4,12,gold,neon,.26)
+        ring(space,axis*C(0,14,0),128,3,7,12,violet,neon,.22)
     end
-    ring(space,axis,90,16,24,24,steel)
-    ring(space,axis,79,3,7,24,glow,neon)
+    -- Six service bays interrupt the metal collar, while the route ribbon
+    -- keeps its original mint/violet code and exact geometry.
+    local length=2*90*math.tan(math.pi/24)
+    for i=1,24 do
+        local section=axis*R(0,i*math.pi*2/24,0)*C(0,0,90)
+        local joint=i%4==0
+        part(space,section,V(length*1.01,24,16),joint and rgb(67,82,102) or rgb(126,149,169),joint and Enum.Material.DiamondPlate or Enum.Material.Metal)
+    end
+    ring(space,axis,79,3,7,24,glow,neon,.18)
     ring(space,axis,65,1,1,24,glow,neon,.54)
     for i=0,5 do
         local arm=axis*R(0,i*math.pi/3,0)*C(0,0,98)
         for j=-1,1 do
-            part(space,arm*C(j*6,22,0),V(3,3,26-math.abs(j)*8),glow,neon)
+            local lamp=part(space,arm*C(j*6,22,0),V(3,3,26-math.abs(j)*8),glow,neon)
+            lamp.Transparency=j==0 and .10 or .34
         end
-        part(space,arm,V(22,42,37),dark)
-        part(space,arm*C(0,0,11),V(23,43,5),gold,neon)
-        part(space,arm*C(0,0,-13),V(23,44,2),glow,neon)
+        part(space,arm,V(22,42,37),rgb(49,62,81),Enum.Material.DiamondPlate)
+        part(space,arm*C(0,0,11),V(23,43,5),rgb(171,138,84),Enum.Material.Metal)
+        part(space,arm*C(0,0,-13),V(23,44,2),glow,neon).Transparency=.27
     end
     local core=ball(space,site.pos,9,glow,neon)
-    M.glow(core,166,glow,.09)
+    M.glow(core,166,glow,.21)
 end
 
 local function tradeSector(sys)
@@ -214,13 +242,18 @@ local function tradeSector(sys)
         lamp.Name="WardLamp"..i
     end
     -- Customs towers and a second orbital collar distinguish the port at arrival.
-    ring(space,C(0,0,53)*R(math.pi/2,0,0),189,5,12,32,mint,neon)
+    ring(space,C(0,0,53)*R(math.pi/2,0,0),189,5,12,32,mint,neon,.24)
     for i=-1,1,2 do
         for j=-1,1,2 do
             local tower=C(i*96,j*90,45)*R(0,0,-i*j*.68)
-            part(space,tower,V(26,158,36),steel)
+            part(space,tower,V(26,158,36),rgb(66,86,98),Enum.Material.DiamondPlate)
             for floor=0,5 do
-                part(space,tower*C(0,j*(floor*10+12),0),V(27,3,37),mint,neon)
+                -- End markers remain mint; intermediate floors read as industrial
+                -- structural bands instead of six equally luminous stripes.
+                local navigation=floor==0 or floor==5
+                local lit=floor==1 or floor==4
+                local band=part(space,tower*C(0,j*(floor*10+12),0),V(27,3,37),(navigation or lit) and mint or rgb(130,151,154),(navigation or lit) and neon or Enum.Material.Metal)
+                if navigation or lit then band.Transparency=navigation and .10 or .36 end
             end
         end
         part(space,C(i*17,-5.7,0),V(.7,.1,78),mint,neon)
@@ -235,19 +268,21 @@ local function rimSector(sys)
     Detail.discovery(space,"signal",archive)
     for i=0,2 do
         local band=archive*R(0,i*math.pi/3,.88)
-        ring(space,band,66+i*7,4,8,16,steel)
-        ring(space,band,62+i*7,1,4,16,violet,neon)
+        ring(space,band,66+i*7,4,8,16,({rgb(73,65,91),rgb(95,83,115),rgb(116,102,136)})[i+1],i==0 and Enum.Material.DiamondPlate or Enum.Material.Metal)
+        ring(space,band,62+i*7,1,4,16,violet,neon,.16+i*.08)
     end
-    M.glow(ball(space,archive.Position,32,violet,neon),155,violet,.2)
+    local lens=ball(space,archive.Position,32,rgb(120,92,167),Enum.Material.Glass)
+    lens.Reflectance=.11
+    M.glow(lens,155,violet,.34)
     local twin=ball(space,sys.sun+V(1240,390,500),630,violet,neon)
     M.glow(twin,2200,violet,.16)
     for i=1,8 do
         local spoke=C(0,0,56)*R(0,0,i*math.pi/4)
-        part(space,spoke*C(0,190,0),V(16,87,28),dark)
-        part(space,spoke*C(0,225,0),V(18,6,32),violet,neon)
-        part(space,spoke*C(0,257,0),V(3,60,3),gold,neon)
+        part(space,spoke*C(0,190,0),V(16,87,28),i%2==0 and rgb(48,46,65) or rgb(65,54,78),Enum.Material.DiamondPlate)
+        part(space,spoke*C(0,225,0),V(18,6,32),violet,neon).Transparency=i%2==0 and .17 or .37
+        part(space,spoke*C(0,257,0),V(3,60,3),gold,neon).Transparency=.32
     end
-    ring(space,C(0,0,56)*R(math.pi/2,0,0),190,5,4,24,violet,neon)
+    ring(space,C(0,0,56)*R(math.pi/2,0,0),190,5,4,24,violet,neon,.30)
 end
 
 local caldera
@@ -259,22 +294,27 @@ local function buildCaldera()
     local obsidian=rgb(58,38,53)
     local magma=rgb(255,87,27)
     part(caldera,C(base-V(0,25,0)),V(2000,22,2000),obsidian,Enum.Material.Basalt)
+    local strata={rgb(71,47,51),rgb(92,59,48),rgb(54,47,61),rgb(80,57,65)}
     for i=1,52 do
         local a=i*2.4
         local h=rand(110,354)
         local rim=C(base)*R(0,a,0)*C(0,h*.5-38,rand(840,955))
-        part(caldera,rim*R(.12,0,rand(-.3,.3)),V(rand(135,242),h,190),obsidian,Enum.Material.Rock,"wedge")
+        local belt=math.floor((a%(math.pi*2))/(math.pi*.5))+1
+        local color=strata[belt]:Lerp(rgb(121,85,70),math.clamp((h-170)/360,0,.37))
+        part(caldera,rim*R(.12,0,rand(-.3,.3)),V(rand(135,242),h,190),color,h<175 and Enum.Material.Basalt or Enum.Material.Rock,"wedge")
         if i%3==0 then
-            part(caldera,rim*C(0,-28,-83),V(6,h*.57,6),magma,neon)
+            part(caldera,rim*C(0,-28,-83),V(6,h*.57,6),magma,neon).Transparency=.22
         end
     end
     for i=1,8 do
         local stream=C(base)*R(0,i*math.pi/4,0)*C(0,-13.7,125)
-        for _=1,7 do
+        for segment=1,7 do
             stream=stream*R(0,rand(-.42,.42),0)
-            part(caldera,stream*C(0,0,54),V(rand(3,10),.3,113),magma,neon)
+            local heat=(8-segment)/7
+            local lava=part(caldera,stream*C(0,0,54),V(rand(3,10),.3,113),rgb(155,49,28):Lerp(magma,heat),neon)
+            lava.Transparency=.13+(1-heat)*.22
             stream=stream*C(0,0,108)
-            part(caldera,stream*C(18,1,0)*R(.2,0,.2),V(18,6,28),obsidian,Enum.Material.Basalt)
+            part(caldera,stream*C(18,1,0)*R(.2,0,.2),V(18,6,28),rgb(71,52,54):Lerp(obsidian,heat),Enum.Material.Basalt)
         end
     end
     M.glow(ball(caldera,base+V(670,380,-1360),364,violet,neon),860,violet,.35)
