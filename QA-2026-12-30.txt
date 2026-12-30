@@ -1,25 +1,13 @@
-Frontier Elite — final programmatic QA (no Roblox Studio or live DataStore).
+Frontier Navigator — final targeted programmatic QA (no Roblox Studio or live DataStore).
+Server/economy/flight rules unchanged since Frontier Elite, whose full QA passed including 248 routes. The four affected suites (compile, layout, controls, frontier) passed on this release.
 PASS Luau compilation 38 files
-Survey PASS Atlas: 6 routes, speed, range, manual stop, 1 notice, gate hints, profiles v1/v2, no quest or credit awards
-PASS manual flight: 5 ships, 41-42% in 0.30s, same coast and top speed, reverse, brake, rest
-Commerce [TradeCheck] PASS first 100 -> 210, flight 67.4s
-[TradeCheck] PASS second 210 -> 380, flight 48.3s
-Expedition [Journey] PASS server: old profile, gate, interrupt, resume, reward once, speed, return
-Economy [Economy] PASS 21 starter loops, migration and capacity
-[Economy] PASS all hulls/markets: rates, no local arbitrage, freighter module and saved cargo
-[Economy] PASS six regional market phases, cross-phase spreads, stale quotes, saves and fixed invoices
-[Economy] PASS provenance, mail, repairs
-[Economy] PASS distinct events, saved cooldown, one-time jobs, two endings
-Ward [Ward] PASS 23 states, both branches, +100 once
-[Ward] PASS route via 3 systems, full hold, 435 -> 510 -> 540 -> 565
-[Postal] PASS real C10 -> D1-D6, 565 -> 630, flight 91.5s simulated
-[Postal] PASS return to board, no additional payment
-[Ward] PASS sale provenance and rejoin at 2/3
-Postal PASS 16 combinations C06 x discount x shipment x treaty, 45 once; own +65/+67, sealed +45, C10 guard, invalid action, replay D1-D6, reload
-PASS reserve: fill, collection and smaller ship blocked; simulated Jade impact, dock recovery 4s, cargo preserved, D3 paid once
-PASS Storage mock: rejected write, lost replies, receipt lookup, stale revision, D2 exit, resume D3, +65 incl. margin
-PostalTrade PASS simulated ordinary cargo cycle: 3 cells out, 5 silk back, 100 -> 210, 57.7s, 114.5 credits/min incl. Lens, 83.2 trade only
-PASS simulated first hull upgrade 220 at 81.5s (second Thalas sale, 280 -> 60); no menu or loading time
+nacre PASS UI layout 45 scenarios 3678 views 38678 button bounds
+thalas PASS UI layout 45 scenarios 3498 views 33818 button bounds
+rune PASS UI layout 45 scenarios 3548 views 32857 button bounds
+[Perigee] Client online
+[Perigee] Client mode	space	nacre
+[Perigee] Client mode	dock	nacre
+Controls PASS input, toggle, mouse axes, no lift, map, object, chat, menu, focus, dock, NPC fade and outline
 Frontier PASS 5 hulls, slot caps, forged actions, 3 special modules, saved cargo
 PASS 3 rare modules: contracts, reputation, dock, price, replay, effects, old saves, fitting and hull switch
 PASS distinct armor progression: zero light hulls, paid plating, caps, save
@@ -32,45 +20,7 @@ PASS seven optional pirate sectors, 18 slots, four roles, safe lanes, staggered 
 PASS 3 rotating radio events, distinct safe returns, expired courses, interrupted scans, death and one-time rewards
 PASS pirate tiers: stationary starter P3 3.9s P4 3.4s; heavy P3 survived 20s; special alert, escape and damage
 PASS elite P4: explicit clearance, starter gate, capped inbound, shield/telegraph/weak, observer immunity, skilled synthetic victory, abort and no combat payout
-Storage PASS packed market quote C05, stale quote, rejection, readback, duplicate C06 choice and rejoin
-PASS salvage save rejection, lost reply and replay after rejoin
-PASS 4 faction commissions, reputation gates, cargo provenance, wrong port, conflict, failed write, rejoin and replay
-PASS 3 advanced contracts: actual freight lot basis, distant atlas, verified boss, zero-credit trophy, retry and stale replay
-PASS linked 3-system archive trail, protected sites, scan interruption, forged claim, old save, failed write and replay
-PASS simulated UpdateAsync replay, failed writes, stale revision, session, readback and rejoin
-nacre PASS UI layout 45 scenarios 2850 views 29745 button bounds
-thalas PASS UI layout 45 scenarios 2670 views 24660 button bounds
-rune PASS UI layout 45 scenarios 2720 views 24006 button bounds
-[Perigee] Client online
-[Perigee] Client mode	space	nacre
-[Perigee] Client mode	dock	nacre
-Controls PASS input, toggle, mouse axes, no lift, map, object, chat, menu, focus, dock, NPC fade and outline
-Transit PASS ETA guards: port radius, stationary, transverse, reverse, charge, arrival, surface
-nacre belt 4570 m 12.4/11.6 s 470/583 m/s -100 energy
-nacre ice 7593 m 17.1/16.1 s 470/583 m/s -100 energy
-nacre lab 3915 m 12.0/11.4 s 470/583 m/s -100 energy
-nacre gas 10468 m 22.7/21.4 s 470/583 m/s -100 energy
-nacre gate 4446 m 12.4/11.7 s 470/583 m/s -100 energy
-thalas gate 4426 m 12.9/12.2 s 470/583 m/s -100 energy
-thalas garden 4350 m 11.9/11.2 s 470/583 m/s -100 energy
-thalas jade 6878 m 15.3/14.4 s 470/583 m/s -100 energy
-thalas arch 7119 m 17.5/16.5 s 470/583 m/s -100 energy
-rune gate 5164 m 14.8/14.0 s 470/583 m/s -100 energy
-rune amber 5765 m 13.3/12.5 s 470/583 m/s -100 energy
-rune echo 4994 m 14.3/13.5 s 470/583 m/s -100 energy
-PASS ETA on 485 snapshots: median 0.27 s, p90 0.63 s, worst 1.13 s
-PASS transit: clearances, 12 destinations, 5 ships, boost, brake, override
-Boost cargo PASS simulated ordinary cargo cycle: 3 cells out, 5 silk back, 100 -> 210, 54.8s, 120.4 credits/min incl. Lens, 87.5 trade only
-PASS simulated first hull upgrade 220 at 77.5s (second Thalas sale, 280 -> 60); no menu or loading time
-FlightQA [FlightQA] PASS claim before/after reload
-[FlightQA] PASS controls, hull, gate, rock, planet, recovery
-[FlightQA] PASS inbound NPC, two ships, civilian traffic
-[FlightQA] PASS sample navigation and surface collision
-[FlightQA] PASS all port departures and returns
-All routes ETA deviation: belt->lab 2.7
-PASS ETA on 228 routes, 4734 samples: median 0.30 s, p90 0.67 s, worst 2.73 s
-PASS 248 routes, no damaging impacts, longest 30.4 s
-PASS 100 round-trip legs: all hulls, with and without sail, no forced encounters
 
+Mock operation counts: hidden NPC pivot 60 to 0 over 60 frames; 20 unchanged camera transitions 1220 redundant assignments eliminated; 100 unchanged Ward snapshots 500 assignments eliminated. No real FPS measurement.
 Verified all nine audio IDs unchanged; actual Studio playback untested.
-Release SHA-256 bf251f4bd582c30ac3eec155e902c8e7df27c1a7c8490394eace4f08917dc8cc
+Release SHA-256 306b31a85c988bbacb6713b733992b6052496147f7f51c7612742ea16228cfa3

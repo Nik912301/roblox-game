@@ -23,7 +23,41 @@ local UI={}
 local Fx=require(script.Parent:WaitForChild("Fx"))
 local root,scale,dock,flight,overlay,send,menu,hud,notices
 local page=1
+local shipyardChoice
 local advancedFactions=false
+local pinnedJob
+local function pinKey(row)
+    return row.site and A.archiveKey(row) or A.factionKey(row)
+end
+local function togglePin(row)
+    local key=pinKey(row)
+    if pinnedJob==key then pinnedJob=nil else pinnedJob=key end
+end
+local function pinTitle(row,i)
+    return (pinnedJob==pinKey(row) and "Снять " or "Закрепить ")..i
+end
+local function pinInfo(p,snap)
+    if not pinnedJob then return end
+    if p.completed[pinnedJob] then pinnedJob=nil return end
+    for _,row in ipairs(A.factionContracts) do
+        if pinnedJob==A.factionKey(row) then
+            local progress=A.factionProgress(p,row).."/"..row.goal
+            local state=A.factionState(p,row)
+            local target=A.systems[row.port].byId.port.name
+            local extra=state=="rep" and ("Реп. "..p.rep[row.faction].."/"..row.rep) or state=="prereq" and "Пред. поручение" or state=="ready" and "Сдать" or state=="port" and "Сдать" or "Цель"
+            return row.title,progress.."  •  "..extra.."  •  "..target
+        end
+    end
+    for _,row in ipairs(A.archiveTrail) do
+        if pinnedJob==A.archiveKey(row) then
+            local nextRow=A.archiveNext(p)
+            local scan=nextRow==row and A.archiveAt(p,snap.mode,snap.pos) and snap.archiveProgress
+            local progress=scan and (math.floor(scan*100).."%  •  "..(scan>=1 and "F сохранить" or "Сканирование")) or nextRow==row and "0/1  •  Поиск" or "0/1  •  Пред. запись"
+            return row.name,progress.."  •  "..A.systems[row.system].name
+        end
+    end
+    pinnedJob=nil
+end
 local system
 local following=false
 local selected=2
@@ -87,11 +121,12 @@ local function layoutPanels()
     if not isDock and not mapOpen then
         local beside=math.clamp((width-last-34)/254,.01,1)
         local below=math.max(227,bottom+12)
-        if math.min(1,(height-196-below)/245)>beside then
-            hud.sideZoom.Scale=math.min(1,(height-196-below)/245)
+        local sideHeight=pinnedJob and 281 or 245
+        if math.min(1,(height-196-below)/sideHeight)>beside then
+            hud.sideZoom.Scale=math.min(1,(height-196-below)/sideHeight)
             hud.side.Position=UDim2.new(1,-26,0,below)
         else
-            hud.sideZoom.Scale=beside
+            hud.sideZoom.Scale=pinnedJob and math.min(beside,math.max(.01,(height-196-227)/sideHeight)) or beside
             hud.side.Position=UDim2.new(1,-26,0,227)
         end
         return
@@ -273,6 +308,7 @@ dockPage=function(s)
         local section=i==7 and 8 or i -- journal remains page 7 via J
         button(panel,22+(i-1)*59,78,56,34,name,function()
             page=section
+            if section==3 then shipyardChoice=p.ship end
             if section==8 then advancedFactions=false end
             dockPage(snap)
         end,page==section)
@@ -331,14 +367,50 @@ dockPage=function(s)
             label(body,0,291,410,20,p.ship==1 and "Бесплатный ремонт  •  нет ракетных слотов" or "Скоростной корпус  •  трюм фиксирован",13,steel)
         end
     elseif page==3 then
+        -- Select a comparison row without purchasing or changing the ship.
+        shipyardChoice=shipyardChoice or p.ship
+        local choices={}
+        local roles={"Учебный · бесплатный ремонт · без ракет", "Быстрые перелёты · малый трюм", "Исследование сигналов · ранний радар",
+            "Караваны · грузовой трюм · льгота закупки", "Бронированный тяжёлый · медленный поворот"}
         for i,ship in ipairs(A.ships) do
-            local y=(i-1)*61
-            label(body,0,y,280,22,ship.name.."   /   "..ship.kind..(ship.rockets>0 and "  •  R "..ship.rockets or "  •  без R"),15,white,bold)
-            label(body,0,y+23,278,18,ship.speed.." м/с    "..ship.hp.." HP    "..ship.gun.." урон    "..ship.hold.." т",13,steel)
-            local owned=p.owned[tostring(i)]
-            button(body,282,y+1,126,37,p.ship==i and "Активен" or owned and "Выбрать" or ship.price.." кр.",function() send("ship",i) end,p.ship==i,ice)
-            line(body,y+52,408)
+            local y=(i-1)*31
+            local preview=A.shipPreview(p,i)
+            choices[i]=preview
+            local fit=preview.stats
+            button(body,0,y,130,28,ship.name,function() shipyardChoice=i dockPage(snap) end,shipyardChoice==i,ice)
+            label(body,136,y,130,16,("%d м/с · %.2f пов."):format(fit.speed,fit.turn),14,white)
+            label(body,136,y+15,130,14,"Трюм "..preview.capacity.." т",13,steel)
+            label(body,269,y,139,16,"P4 "..(preview.boss and "да" or "нет").." · "..preview.cargoGoal.."т "..(preview.freight and "да" or "нет"),13,(preview.boss or preview.freight) and ice or steel)
+            label(body,269,y+15,139,14,p.ship==i and "Активен" or preview.owned and "Куплен" or ship.price.." кр.",13,p.ship==i and ice or steel)
         end
+        line(body,156,408)
+        local id=shipyardChoice
+        local selectedHull=choices[id]
+        local base,fit=selectedHull.base,selectedHull.stats
+        label(body,0,158,408,20,base.name.."  /  "..base.kind.."  •  база → модули",16,ice,bold)
+        label(body,0,178,408,18,roles[id],14,white)
+        local names={"Корпус","Щит","Броня","Трюм"}
+        local keys={"hp","shield","armor","hold"}
+        for i,key in ipairs(keys) do
+            local x=(i-1)*102
+            label(body,x,197,101,16,names[i],13,steel,bold,center)
+            label(body,x,213,101,19,base[key].."→"..fit[key]..(key=="hold" and " т" or ""),16,white,bold,center)
+        end
+        label(body,0,232,408,16,("Сейчас %s: %d HP · %d щ · %d бр · %d т"):format(stats.name,stats.hp,stats.shield,stats.armor,stats.hold),13,steel)
+        label(body,0,248,408,18,("Скор. %d→%d (%+d) · пов. %.2f→%.2f (%+.2f)"):format(base.speed,fit.speed,fit.speed-stats.speed,base.turn,fit.turn,fit.turn-stats.turn),14,white)
+        local defense=selectedHull.defense.."/"..A.bossChallenge.minimumDefense
+        local allowed="P4 "..(selectedHull.boss and "допуск" or "нет").." ("..defense..") · "..selectedHull.cargoGoal.."т "..(selectedHull.freight and "да" or "нет")
+        label(body,0,267,276,17,allowed,13,selectedHull.boss and ice or steel)
+        local blocked=selectedHull.excess>0
+        local funds=selectedHull.owned or p.credits>=base.price
+        local active=p.ship==id
+        local text=active and "Активен" or blocked and "Разгрузить" or not funds and "Не хватает" or selectedHull.owned and "Выбрать" or "Купить "..base.price.." кр."
+        local cargoText="Груз "..selectedHull.cargo.." / "..selectedHull.capacity.." т"
+        if blocked then cargoText..=" · разгрузить "..selectedHull.excess.." т" end
+        label(body,0,284,278,20,cargoText,14,blocked and red or white,bold)
+        button(body,282,275,126,37,text,function()
+            if not active and not blocked and funds then send("ship",id) end
+        end,not active and not blocked and funds,blocked and red or steel)
     elseif page==4 then
         local visible=0
         for i,j in ipairs(A.jobs) do
@@ -381,7 +453,8 @@ dockPage=function(s)
             local color=state=="ready" and ice or (state=="rep" or state=="prereq") and red or amber
             label(body,0,y,294,23,row.faction.."  /  "..row.title,16,color,bold)
             label(body,0,y+23,408,20,row.objective,13,white)
-            label(body,0,y+44,408,19,"Реп. "..p.rep[row.faction].."/"..row.rep.."  •  "..row.hint.."  •  "..count.."/"..row.goal,13,steel)
+            label(body,0,y+44,300,19,"Реп. "..p.rep[row.faction].."/"..row.rep.."  •  "..row.hint.."  •  "..count.."/"..row.goal,12,steel)
+            button(body,300,y+35,108,27,pinTitle(row,i),function() togglePin(row) dockPage(snap) end,false,ice)
             local title=state=="ready" and (row.trophy and "Забрать знак" or "+"..row.reward.." кр.") or (state=="rep" or state=="prereq") and "Закрыто" or state=="port" and "В другой порт" or "Выполните"
             button(body,300,y,108,32,title,function()
                 if state=="ready" then send("faction",i) end
@@ -406,7 +479,10 @@ dockPage=function(s)
             local read=p.completed[A.archiveKey(row)]
             local active=nextRow==row
             local color=read and ice or active and amber or steel
-            label(body,0,y,408,20,i.."  •  "..row.name.."  /  "..A.systems[row.system].name,14,color,bold)
+            label(body,0,y,296,20,i.."  •  "..row.name.."  /  "..A.systems[row.system].name,14,color,bold)
+            if not read then
+                button(body,298,y,110,22,pinTitle(row,i),function() togglePin(row) dockPage(snap) end,false,ice)
+            end
             local text=read and row.lore or active and row.clue or "Закрыто до предыдущей записи"
             label(body,0,y+21,407,45,text,13,white).TextWrapped=true
             line(body,y+66,408)
@@ -528,6 +604,31 @@ local function drawGuide(panel)
     end
 end
 
+local function drawJobs(panel)
+    local p=snap.p
+    label(panel,28,16,540,38,"ЖУРНАЛ  /  ПОРУЧЕНИЯ",24,white,bold)
+    button(panel,598,18,176,32,"К карте",function() switchPage(nil) end,false,ice)
+    local visible=0
+    for i,row in ipairs(A.factionContracts) do
+        local state=A.factionState(p,row)
+        if state=="done" then continue end
+        local y=70+visible*50
+        visible+=1
+        label(panel,28,y,670,24,row.faction.."  /  "..row.title.."  •  "..A.factionProgress(p,row).."/"..row.goal,16,white,bold)
+        label(panel,28,y+24,670,20,row.objective.."  •  "..(state=="rep" and "Реп. "..p.rep[row.faction].."/"..row.rep or state=="prereq" and row.hint or state=="goal" and row.hint or "К сдаче"),13,steel)
+        button(panel,735,y,172,40,pinTitle(row,i),function() togglePin(row) switchPage("jobs") end,false,ice)
+        line(panel,y+46,880)
+    end
+    if visible==0 then label(panel,28,70,880,30,"Все фракционные поручения выполнены",18,ice) end
+    local nextRow,done=A.archiveNext(p)
+    button(panel,28,440,355,44,"Архив маршрутов  •  "..done.."/3",function() switchPage("archive") end,false,amber)
+    label(panel,398,442,509,40,"Закрепление не меняет курс. Сдача — в порту.",15,steel)
+    local seq=snap.seq
+    refreshMap=function()
+        if snap.seq~=seq then switchPage("jobs") end
+    end
+end
+
 local function drawArchive(panel)
     local p=snap.p
     local nextRow,done=A.archiveNext(p)
@@ -539,7 +640,8 @@ local function drawArchive(panel)
         local color=read and ice or nextRow==row and amber or steel
         local card=box(panel,28,y,880,98,shade)
         box(card,0,0,3,98,color)
-        label(card,17,7,850,28,i.."  •  "..row.name.."   /   "..A.systems[row.system].name,19,color,bold)
+        label(card,17,7,680,28,i.."  •  "..row.name.."   /   "..A.systems[row.system].name,19,color,bold)
+        if not read then button(card,704,7,158,28,pinTitle(row,i),function() togglePin(row) switchPage("archive") end,false,ice) end
         label(card,17,37,850,52,read and row.lore or nextRow==row and row.clue or "Раскроется после предыдущей записи",16,white).TextWrapped=true
     end
     if nextRow then
@@ -565,7 +667,7 @@ drawMap=function()
     mapScale=Instance.new("UIScale",panel)
     button(panel,793,18,116,32,"Закрыть  M",function() UI.toggleMap() end)
     if guideRegion then
-        if guideRegion=="archive" then drawArchive(panel) else drawGuide(panel) end
+        if guideRegion=="archive" then drawArchive(panel) elseif guideRegion=="jobs" then drawJobs(panel) else drawGuide(panel) end
         refreshMap()
         return
     end
@@ -611,7 +713,8 @@ drawMap=function()
             if ready and not done then setCourse(A.bossChallenge.site) end
         end,false,ready and red or steel)
     end
-    local book=button(panel,562,18,212,32,"",function() switchPage(system.id) end,false,ice)
+    local book=button(panel,562,18,123,32,"",function() switchPage(system.id) end,false,ice)
+    button(panel,690,18,84,32,"Задачи",function() switchPage("jobs") end,false,ice)
     local chart=box(panel,24,78,405,405,shade)
     for i=1,8 do
         box(chart,i*45,0,1,405,edge,.49)
@@ -1049,11 +1152,20 @@ function UI.build(action,toggleSteering)
     outline.Color,outline.Thickness,outline.Transparency=ice,1,.56
     box(tasks,0,0,2,103,ice)
     hud.tasks=tasks
-    hud.head=label(tasks,13,2,230,20,"АКТИВНЫЕ ЗАДАНИЯ",12,ice,bold)
-    hud.ward=button(tasks,7,1,240,22,"K    ПАЛАТА 7",UI.ward,false,ice)
+    hud.head=label(tasks,8,2,155,20,"АКТИВНЫЕ ЗАДАНИЯ",12,ice,bold)
+    hud.ward=button(tasks,7,1,154,22,"K    ПАЛАТА 7",UI.ward,false,ice)
+    hud.jobsOpen=button(tasks,166,1,81,22,"Журнал",function()
+        if snap.mode=="space" then UI.toggleMap() switchPage("jobs") end
+    end,false,ice)
     hud.rows={}
     -- One contract, the return letter and C02/C04/C05 may be open together.
     for i=1,5 do hud.rows[i]=label(tasks,11,23+(i-1)*16,240,16,"",13,i<=2 and white or amber) end
+    local pin=box(tasks,0,103,254,36,shade,.35)
+    pin.Name="PinnedJob"
+    pin.Visible=false
+    hud.pin=pin
+    hud.pinName=label(pin,8,0,238,18,"",13,ice,bold)
+    hud.pinProgress=label(pin,8,18,238,16,"",12,steel)
     local controls=box(hud.side,0,109,254,32,ink,1)
     hud.controls=controls
     hud.pick=button(controls,0,0,124,32,"N  Объект",UI.pickObject,false,ice)
@@ -1097,6 +1209,16 @@ function UI.update(s)
     end
     lastNav=s.nav
     local p=s.p
+    local pinName,pinProgress=pinInfo(p,s)
+    local extension=pinName and 36 or 0
+    hud.pin.Visible=pinName~=nil
+    hud.pinName.Text=pinName and ("◆ "..pinName) or ""
+    hud.pinProgress.Text=pinProgress or ""
+    hud.side.Size=off(254,245+extension)
+    hud.tasks.Size=off(254,103+extension)
+    hud.controls.Position=off(0,109+extension)
+    hud.detail.Position=off(0,147+extension)
+    hud.jobsOpen.Visible=s.mode=="space"
     if system~=A.systems[p.system] then
         system=A.systems[p.system]
         compare=nil
@@ -1192,7 +1314,7 @@ function UI.update(s)
         end
     end
     for i,row in ipairs(hud.rows) do row.Visible=i<=count end
-    hud.tasks.Visible=count>0 and s.mode~="down"
+    hud.tasks.Visible=(count>0 or pinName~=nil) and s.mode~="down"
     hud.controls.Visible=s.mode~="down"
     hud.pick.Visible=not onAmber or p.beacons<#A.beacons
     if object and surface then

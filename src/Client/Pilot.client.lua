@@ -151,20 +151,26 @@ local function vessel(id,hostile,courier,caravan,variant,fit)
         glow.Adornee=model
         glow.Parent=model
         obj.glow=glow
+        obj.outline=1
     end
     return obj
 end
-local function visibility(obj,dt)
+local visibilityFar=2850
+local function visibility(obj,dt,distance)
     obj.fade=math.min(1,obj.fade+dt*1.6)
-    local distance=(obj.pose.Position-snap.pos).Magnitude
-    local alpha=math.clamp((2850-distance)/1050,0,1)*obj.fade
+    distance=distance or (obj.pose.Position-snap.pos).Magnitude
+    local alpha=math.clamp((visibilityFar-distance)/1050,0,1)*obj.fade
     alpha=alpha*alpha*(3-2*alpha)
     if obj.glow then
         -- Distant outlines emerge gradually, never through an occluding object.
         -- The body still uses its existing visibility envelope and spawn fade.
         local p=math.clamp((2050-distance)/1700,0,1)
         local weight=.55*p+.45*p*p*(3-2*p)
-        obj.glow.OutlineTransparency=1-.92*alpha*weight
+        local outline=1-.92*alpha*weight
+        if obj.outline~=outline then
+            obj.glow.OutlineTransparency=outline
+            obj.outline=outline
+        end
     end
     if obj.bossLights then
         local style=bossVisual[obj.bossPhase] or bossVisual.shield
@@ -276,11 +282,15 @@ Run:BindToRenderStep("PerigeeCamera",Enum.RenderPriority.Camera.Value+5,function
         mx,my=0,0
     end
     local blend=1-math.exp(-dt*15)
+    local turnBlend=1-math.exp(-dt*6)
     for _,obj in pairs(others) do
         local center=obj.pose.Position:Lerp(obj.goal.Position,blend)
-        obj.pose=C(center)*obj.pose.Rotation:Lerp(obj.goal.Rotation,1-math.exp(-dt*6))
-        obj.model:PivotTo(obj.pose)
-        visibility(obj,dt)
+        obj.pose=C(center)*obj.pose.Rotation:Lerp(obj.goal.Rotation,turnBlend)
+        local distance=(obj.pose.Position-snap.pos).Magnitude
+        -- Keep interpolating the authoritative pose while the model is fully
+        -- faded out. Restore its current pose BEFORE rendering the first visible frame.
+        if distance<visibilityFar then obj.model:PivotTo(obj.pose) end
+        visibility(obj,dt,distance)
     end
     local warp=Fx.frame(cam,snap,dt,active and held(key.W)>0,held(key.LeftShift)>0)
     if mode=="dock" then

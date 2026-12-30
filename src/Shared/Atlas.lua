@@ -686,6 +686,26 @@ end
 function Atlas.hold(p,ship)
     return math.max(Atlas.capacity(p,ship),p.legacyHold or 0)
 end
+-- Read-only shipyard projection. Switching hulls discards grandfathered
+-- cargo space; shared purchased levels and the candidate's actual special
+-- modules follow exactly the same rules as authoritative flight stats.
+function Atlas.shipPreview(p,id)
+    local base=Atlas.ships[id]
+    if not base then return end
+    local candidate=table.clone(p)
+    candidate.ship,candidate.legacyHold=id,nil
+    local stats=Atlas.stats(candidate)
+    local capacity=Atlas.capacity(candidate,id)
+    local cargo=Atlas.cargo(p)
+    local cargoGoal
+    for _,row in ipairs(Atlas.factionContracts) do
+        if row.id=="artelDeepFreight" then cargoGoal=row.goal break end
+    end
+    return {base=table.clone(base),stats=stats,capacity=capacity,cargo=cargo,
+        excess=math.max(0,cargo-capacity),owned=p.owned[tostring(id)]==true,
+        boss=Atlas.bossEligible(candidate),defense=stats.hp+stats.armor+stats.shield,
+        freight=cargoGoal~=nil and capacity-Atlas.reserved(p)>=cargoGoal,cargoGoal=cargoGoal}
+end
 
 -- A pilot can leave the expedition and resume from any system.
 function Atlas.destination(p,mode)

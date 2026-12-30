@@ -352,19 +352,28 @@ function Scene.build()
     surface()
 end
 
+local sceneId,sceneSurface
 function Scene.setLocation(id,active)
+    -- Dock, space and recovery share the same orbital scene. No detach/re-add
+    -- of the cached environment or lighting changes on camera-only mode changes.
+    if id==sceneId and active==sceneSurface then return end
     local sys=A.systems[id]
     space.Parent=nil
     space=sectors[id] or sector(sys)
-    -- Retint the existing far-away nebula once on a sector change, reusing
-    -- the same 52 billboards. No new geometry, textures, or per-frame work.
-    local palette=nebulaPalettes[id] or nebulaPalettes.nacre
-    for _,cloud in ipairs(nebulaClouds) do
-        cloud.image.ImageColor3=palette[1]:Lerp(palette[2],cloud.weight)
+    -- Retint the 52 cached billboards only when the sector really changes.
+    if id~=sceneId then
+        local palette=nebulaPalettes[id] or nebulaPalettes.nacre
+        for _,cloud in ipairs(nebulaClouds) do
+            cloud.image.ImageColor3=palette[1]:Lerp(palette[2],cloud.weight)
+        end
     end
-    skybox.Parent=workspace
-    if active then skybox.Parent=nil end
-    if active then space.Parent=nil else space.Parent=workspace end
+    if active then
+        skybox.Parent=nil
+        space.Parent=nil
+    else
+        skybox.Parent=workspace
+        space.Parent=workspace
+    end
     local amber=active and id=="rune"
     ground.Parent=active and not amber and workspace or nil
     if amber and not caldera then buildCaldera() end
@@ -379,13 +388,17 @@ function Scene.setLocation(id,active)
         Light.ColorShift_Top=rgb(255,170,102)
         Light.FogColor=amber and rgb(171,72,48) or rgb(40,20,59)
     end
+    sceneId,sceneSurface=id,active
 end
 
 local personal=Instance.new("Folder")
 personal.Name="Ward7"
 local lastPattern,folder
 function Scene.ward(p,mode,now)
-    if anomaly then anomaly.Parent=A.available(A.signals[4],now) and sectors.nacre or nil end
+    if anomaly then
+        local parent=A.available(A.signals[4],now) and sectors.nacre or nil
+        if anomaly.Parent~=parent then anomaly.Parent=parent end
+    end
     local c=p.chapter2
     local q=p.postal
     if q.step==6 and q.branch=="relay" and sectors.rune and not folder then
@@ -394,11 +407,14 @@ function Scene.ward(p,mode,now)
     local farm=sectors.thalas
     if farm then
         for i=1,3 do
-            farm["WardLamp"..i].Color=c.sections.C04[tostring(i)] and mint or gold
+            local lamp=farm["WardLamp"..i]
+            local color=c.sections.C04[tostring(i)] and mint or gold
+            if lamp.Color~=color then lamp.Color=color end
         end
     end
-    personal.Parent=(mode=="dock" and c.done.C04) and workspace or nil
-    if not personal.Parent then return end
+    local parent=(mode=="dock" and c.done.C04) and workspace or nil
+    if personal.Parent~=parent then personal.Parent=parent end
+    if not parent then return end
     local pattern=(p.system=="nacre" and c.done.C10) and c.choice or "garden"
     if p.system=="thalas" and q.step==6 and q.branch=="mailbox" then pattern="artel" end
     if pattern==lastPattern then return end

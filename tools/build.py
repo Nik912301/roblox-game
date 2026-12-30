@@ -10,8 +10,8 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'assets'
-PLACE = ROOT / 'Perigee-Frontier-Elite.rbxlx'
-RELEASE_SHA256 = 'bf251f4bd582c30ac3eec155e902c8e7df27c1a7c8490394eace4f08917dc8cc'
+PLACE = ROOT / 'Perigee-Frontier-Navigator.rbxlx'
+RELEASE_SHA256 = '306b31a85c988bbacb6713b733992b6052496147f7f51c7612742ea16228cfa3'
 
 
 def require(valid, message):

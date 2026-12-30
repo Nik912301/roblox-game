@@ -146,6 +146,46 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             assert(buttons[tab],tab)()
             buttons=verify()
         end
+        if cases==1 or (X==640 and Y==360 and kind=="none") then
+            -- A live preview uses a cloned profile, current fitting and server
+            -- admission, while selection itself never requests a purchase.
+            local priorSpecial,priorCredits=profile.special,profile.credits
+            local priorShip,priorCells,priorSilk=profile.ship,profile.cells,profile.silk
+            local priorBarge,priorHeavy=profile.owned["4"],profile.owned["5"]
+            profile.ship=4 profile.owned["4"]=true profile.owned["5"]=nil
+            profile.special={["4"]=2} profile.cells,profile.silk=20,0 profile.credits=6000
+            s.seq+=1 UI.update(s)
+            local barge=A.shipPreview(profile,4)
+            assert(barge.owned and barge.boss and barge.freight and barge.capacity==58 and barge.stats.speed==68)
+            local starter=A.shipPreview(profile,1)
+            assert(starter.excess==8 and not starter.boss and not starter.freight and starter.stats.armor==0)
+            local q=table.clone(profile) q.ship=5 q.legacyHold=nil
+            local heavy=A.shipPreview(profile,5)
+            assert(heavy.boss==A.bossEligible(q) and heavy.stats.armor==A.stats(q).armor)
+            assert(profile.ship==4 and profile.cells==20 and profile.special["4"]==2 and profile.credits==6000)
+            assert(verify()["Верфь"])()
+            local list=verify()
+            issued,index=nil,nil
+            assert(list["Стриж"])()
+            assert(not issued,"Preview initiated a ship command")
+            assert(verify()["Разгрузить"])()
+            assert(not issued,"Overfull hull initiated a ship command")
+            assert(verify()["Баржа"])()
+            assert(verify()["Активен"])()
+            assert(not issued,"Active hull initiated duplicate purchase")
+            profile.cells=0 s.seq+=1 UI.update(s)
+            assert(verify()["Оплот"])()
+            assert(not issued,"Selection initiated purchase")
+            assert(verify()["Купить 4900 кр."])()
+            assert(issued=="ship" and index==5)
+            issued,index=nil,nil
+            profile.ship,profile.cells,profile.silk=priorShip,priorCells,priorSilk
+            profile.special,profile.credits=priorSpecial,priorCredits
+            profile.owned["4"],profile.owned["5"]=priorBarge,priorHeavy
+            s.seq+=1 UI.update(s)
+            verify()["База"]()
+            buttons=verify()
+        end
         if cases==1 then
             -- Rare equipment: three visible states and distinct client command.
             local priorSpecial,priorCredits=profile.special,profile.credits
@@ -307,6 +347,51 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
                     if label.class=="TextLabel" and label.Visible then active+=1 end
                 end
                 assert(active==5,"simultaneous jobs")
+                -- Optional tracker is local, independent, and preserves every old HUD row.
+                issued,index=nil,nil
+                assert(verify()["Журнал"])()
+                assert(verify()["Закрепить 1"])()
+                assert(not issued,"pin changed route")
+                assert(verify()["Снять 1"])
+                verify()["Закрыть  M"]()
+                UI.update(s)
+                local pin
+                for _,item in ipairs(tasks.children) do
+                    if item.Name=="PinnedJob" then pin=item end
+                end
+                assert(pin and pin.Visible and pin.children[1].Text=="◆ Поставка каравану")
+                assert(string.find(pin.children[2].Text,"2/2",1,true) and string.find(pin.children[2].Text,"Прилив",1,true))
+                local stillActive=0
+                for _,item in ipairs(tasks.children) do
+                    if item.class=="TextLabel" and item.Visible then stillActive+=1 end
+                end
+                assert(stillActive==5,"pin hid existing jobs")
+                assert(verify()["Журнал"])()
+                assert(verify()["Закрепить 5"])()
+                assert(verify()["Снять 5"] and verify()["Закрепить 1"])
+                assert(verify()["Снять 5"])()
+                assert(verify()["Закрепить 5"])
+                assert(verify()["Архив маршрутов  •  0/3"])()
+                assert(verify()["Закрепить 1"])()
+                assert(verify()["Снять 1"])
+                verify()["Закрыть  M"]()
+                UI.update(s)
+                assert(not issued and pin.Visible and string.find(pin.children[1].Text,"Старый буфер Линзы",1,true))
+                profile.completed[A.archiveKey(A.archiveTrail[1])]=true
+                s.seq+=1 UI.update(s)
+                assert(not pin.Visible,"completed archive remained pinned")
+                profile.completed[A.archiveKey(A.archiveTrail[1])]=nil
+                s.seq+=1 UI.update(s)
+                assert(verify()["Журнал"])()
+                assert(verify()["Закрепить 1"])()
+                verify()["Закрыть  M"]()
+                UI.update(s)
+                profile.completed[A.factionKey(A.factionContracts[1])]=true
+                s.seq+=1 UI.update(s)
+                assert(not pin.Visible,"claimed faction remained pinned")
+                profile.completed[A.factionKey(A.factionContracts[1])]=nil
+                s.seq+=1 UI.update(s)
+                verify()
                 UI.ward() verify()["Закрыть  K"]()
                 profile.progress=2 profile.seen.echo=true profile.sail=true profile.ending="public" profile.chapter2.done={C01=true,C02=true,C03=true,C04=true,C05=true,C06=true,C07=true,C08=true,C09=true,C10=true}
                 UI.update(s)
