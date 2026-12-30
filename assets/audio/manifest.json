@@ -1,0 +1,74 @@
+{
+  "Pressure": {
+    "path": "assets/audio/Pressure.wav",
+    "seconds": 44.0,
+    "bytes": 8448044,
+    "sha256": "734f4e12035a488271f9e3d9b9ea66775c9cf5ba60cb8b8a2a645621fdfe0d3e",
+    "rms": -24.5,
+    "peak": -11.0
+  },
+  "Boost": {
+    "path": "assets/audio/Boost.wav",
+    "seconds": 2.0,
+    "bytes": 384044,
+    "sha256": "80b8608816ec466dcd0474d9f54038283a4eabc9f078db3f9330c295f37e8856",
+    "rms": -20.0,
+    "peak": -13.0
+  },
+  "Warp": {
+    "path": "assets/audio/Warp.wav",
+    "seconds": 4.0,
+    "bytes": 768044,
+    "sha256": "30acd8db5ef2a06885545355bec9a036dc77047005fe20e9919ab47f2c802b7d",
+    "rms": -28.3,
+    "peak": -11.0
+  },
+  "Cabin": {
+    "path": "assets/audio/Cabin.wav",
+    "seconds": 12.0,
+    "bytes": 2304044,
+    "sha256": "ac607229094507a0ace3b1029a3343602ae5bea32071b4b3dbb8a5ed753f185e",
+    "rms": -29.6,
+    "peak": -16.0
+  },
+  "Orbit": {
+    "path": "assets/audio/Orbit.wav",
+    "seconds": 56.0,
+    "bytes": 10752044,
+    "sha256": "4dcf9da85695bfff86683d4cfd2233a5657dd9cd93ac71d3d4758b8e29608441",
+    "rms": -23.3,
+    "peak": -10.0
+  },
+  "Engine": {
+    "path": "assets/audio/Engine.wav",
+    "seconds": 9.0,
+    "bytes": 1728044,
+    "sha256": "e63732d0a7b64e21f888862248d884c81a7c2118f185126d5e745d020d588406",
+    "rms": -27.6,
+    "peak": -14.0
+  },
+  "Dock": {
+    "path": "assets/audio/Dock.wav",
+    "seconds": 3.0,
+    "bytes": 576044,
+    "sha256": "9c22c76f315caeeac6e2a574de94e14f29a2ec0392446f4f4392cd62e9662266",
+    "rms": -34.1,
+    "peak": -12.0
+  },
+  "UI": {
+    "path": "assets/audio/UI.wav",
+    "seconds": 1.0,
+    "bytes": 192044,
+    "sha256": "8a58538a1647fc56a23f4f3ba644013052b426bc62261e826bd43681b6d48325",
+    "rms": -41.2,
+    "peak": -16.0
+  },
+  "Bump": {
+    "path": "assets/audio/Bump.wav",
+    "seconds": 2.0,
+    "bytes": 384044,
+    "sha256": "638173fd0e9e8ef8a6cd49d56df46a685aa94869cfebb9f0d45cedbdcaf632e8",
+    "rms": -33.9,
+    "peak": -13.0
+  }
+}

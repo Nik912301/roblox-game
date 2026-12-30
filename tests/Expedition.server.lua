@@ -76,9 +76,11 @@ local function run()
     local before=p.credits
     cmd("expedition") cmd("report") cmd("report")
     assert(p.credits==before+A.expeditionReward and p.sail and saved().sail and p.job==1)
-    cmd("launch") cmd("nav",2) step(45)
-    assert(s.vel.Magnitude>1.6*s.stats.speed,"sail not active")
-    step(330)
+    cmd("launch") cmd("nav",2)
+    local peak=0
+    for _=1,240 do step(1) peak=math.max(peak,s.vel.Magnitude) end
+    assert(peak>1.525*s.stats.speed and peak<=A.cruise(s.stats.speed,true)*2.35,"sail envelope")
+    step(240)
     cmd("use")
     assert(p.system=="thalas" and A.near(s.pos,net.thalas.system).id=="arch","return gate")
     print("[Journey] PASS server: old profile, gate, interrupt, resume, reward once, speed, return")

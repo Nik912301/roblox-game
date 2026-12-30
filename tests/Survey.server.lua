@@ -98,13 +98,13 @@ for i,stats in ipairs(A.ships) do
         return s.vel:Dot(s.dir)/stats.speed
     end
     local forward=fly(9,{1})
-    assert(forward>.61 and forward<.63)
+    assert(math.abs(forward-(1-math.exp(-.30*1.8)))<.001)
     local drift=fly(3,{0})
     assert(math.abs(drift-forward*math.exp(-.082))<.001)
     assert(fly(5,{-1})<0,"reverse")
-    local top=fly(70,{1})
+    local top=fly(95,{1})
     assert(top>.99 and top<=1.0001)
     assert(fly(10,{0,0,0,0,true})<.045,"brake")
     assert(fly(12,{0,0,0,0,true})==0,"rest")
 end
-print("PASS manual flight: 5 ships, 61-63% in 0.30s, same coast and top speed, reverse, brake, rest")
+print("PASS manual flight: 5 ships, 41-42% in 0.30s, same coast and top speed, reverse, brake, rest")

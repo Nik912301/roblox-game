@@ -95,7 +95,7 @@ for _,id in ipairs(A.guideOrder) do
         if v.id=="port" or v.id=="rift" or v.id=="wreck" then continue end
         local time,peak=fly(id,v.id,false)
         local quick,top,energy=fly(id,v.id,true)
-        assert(energy>0 and top>peak and quick<time and peak<1251 and top<=1500)
+        assert(energy>0 and top>peak and quick<time and peak<=950 and top<=1130)
         print(("%s %s %.0f m %.1f/%.1f s %.0f/%.0f m/s -%.0f energy"):format(id,v.id,v.pos.Magnitude,time,quick,peak,top,energy))
     end
 end
@@ -109,10 +109,10 @@ for ship=1,#A.ships do
     for _=1,300 do
         w:input(s,{0,0,0,0,false,true})
         w:step(1/30)
-        if s.drive=="boost" and s.vel.Magnitude>440 then break end
+        if s.drive=="boost" and s.vel.Magnitude>2.65*s.stats.speed then break end
     end
     local v=s.vel.Magnitude
-    assert(s.drive=="boost" and v>440 and s.energy<100)
+    assert(s.drive=="boost" and v>2.65*s.stats.speed and s.energy<100)
     for _=1,18 do w:input(s,{0,0,0,0,true}) w:step(1/30) end
     assert(not s.nav and not s.drive and s.vel.Magnitude<v*.01,"manual brake")
     assert(A.transit(w:snapshot(s),s.stats)==nil,"old ETA after cancel")

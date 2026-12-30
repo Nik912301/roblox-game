@@ -104,17 +104,29 @@ function Collisions.ships(w)
     end
 end
 
--- Replacements enter from outside the patrol area and fly the return leg.
+-- Every player must be outside the 2,850 m render envelope. If the
+-- approaches are occupied, postpone this slot instead of teleporting it.
 function Collisions.inbound(w,e)
     local best=-1
-    for _,axis in ipairs({Vector3.yAxis,-Vector3.yAxis,Vector3.xAxis,-Vector3.xAxis}) do
-        local pos=e.spec.home+axis*3100
+    local home=e.spec.home
+    for _,axis in ipairs({Vector3.yAxis,-Vector3.yAxis,(Vector3.yAxis+Vector3.xAxis*.47).Unit,(-Vector3.yAxis-Vector3.xAxis*.47).Unit}) do
+        local pos=home+axis*3200
+        if pos.Magnitude>=w.system.edge then continue end
         local distance=math.huge
         for _,s in pairs(w.players) do
             if s.mode=="space" then distance=math.min(distance,(pos-s.pos).Magnitude) end
         end
+        if distance<3050 then continue end
+        for _,other in ipairs(w.enemies) do
+            if other.hp>0 and (other.pos-pos).Magnitude<560 then distance=-1 end
+        end
+        -- Prefer a vertical entry so the return leg avoids the launch
+        -- corridor, planets and the protected gateways.
         if distance>best then best=distance e.pos=pos end
+        if best>=3200 then break end
     end
-    e.previous,e.dir=e.pos,(e.spec.home-e.pos).Unit
+    if best<0 then return false end
+    e.previous,e.dir,e.inbound=e.pos,(home-e.pos).Unit,true
+    return true
 end
 return Collisions

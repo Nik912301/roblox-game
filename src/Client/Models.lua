@@ -1,3 +1,4 @@
+local Detail=require(script.Parent:WaitForChild("Detail"))
 local M={}
 local V,C,R=Vector3.new,CFrame.new,CFrame.Angles
 local rgb=Color3.fromRGB
@@ -55,12 +56,14 @@ function M.ring(parent,origin,radius,width,height,count,col,mat,opacity)
     end
 end
 
-function M.ship(parent,id,enemy)
+function M.ship(parent,id,enemy,levels,variant)
     local model=Instance.new("Model")
     model.Name=enemy and "Ash" or "Vessel"
     local light=enemy and red or frost
-    local body=enemy and rgb(109,42,55) or ({pearl,rgb(253,139,61),rgb(77,182,193),rgb(204,157,94),steel})[id]
-    local trim=enemy and rgb(255,115,46) or (id==2 and frost or amber)
+    local hostileColors={rgb(109,42,55),rgb(92,43,86),rgb(103,64,39),rgb(39,44,55)}
+    local hostileTrim={rgb(255,115,46),rgb(211,110,255),rgb(255,191,71),rgb(161,99,113)}
+    local body=enemy and (hostileColors[variant] or hostileColors[1]) or ({pearl,rgb(253,139,61),rgb(77,182,193),rgb(204,157,94),steel})[id]
+    local trim=enemy and (hostileTrim[variant] or hostileTrim[1]) or (id==2 and frost or amber)
     local span=({6.4,5.6,7.7,6,7.1})[id]
     local length=id==2 and 2 or 0
     local function hull(cf,size,color,shape,mat)
@@ -110,6 +113,7 @@ function M.ship(parent,id,enemy)
             hull(at(5.2,1,1.8),V(1.4,1.4,1.4),light,"ball",neon)
         end
     end
+    Detail.ship(model,id,levels,variant)
     model.WorldPivot=CFrame.identity
     model.Parent=parent
     return model

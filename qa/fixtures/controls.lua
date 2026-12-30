@@ -47,7 +47,7 @@ local function model(_,_,enemy)
     if enemy then graphics.part=part end
     return {PivotTo=none,Destroy=none,GetDescendants=function() return {part} end}
 end
-local script={Parent={WaitForChild=child,UI=panel,Models={ship=model},Scene={build=none,setLocation=none,effects=none,ward=none}}}
+local script={Parent={WaitForChild=child,Fx={frame=function() return 0 end,state=none,scan=none,jump=none},UI=panel,Models={ship=model},Scene={build=none,setLocation=none,effects=none,ward=none}}}
 local function client()
 --PILOT--
 end
@@ -72,6 +72,7 @@ assert(mid>0 and mid<1 and graphics.part.LocalTransparencyModifier==0)
 npc.pos=Z*180 sync()
 for _=1,12 do draw() end
 assert(graphics.highlight.OutlineTransparency<mid)
+press("V") assert(sent[#sent]=="power")
 press("C") draw()
 assert(input.MouseBehavior=="LockCenter" and not input.MouseIconEnabled and panel.enabled)
 input.InputChanged.fn({UserInputType="MouseMovement",Delta={X=12,Y=-8}})

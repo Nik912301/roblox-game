@@ -20,11 +20,13 @@ local bold=Enum.Font.GothamBold
 local normal=Enum.Font.GothamMedium
 local mono=Enum.Font.RobotoMono
 local UI={}
+local Fx=require(script.Parent:WaitForChild("Fx"))
 local root,scale,dock,flight,overlay,send,menu,hud,notices
 local page=1
 local system
 local following=false
 local selected=2
+local signalsOpen=false
 local markers,dots,bars={},{},{}
 local lastMode,lastSeq,toastUntil,lastView
 local mapOpen,wardOpen=false,false
@@ -132,6 +134,7 @@ local function button(parent,x,y,w,h,txt,fn,primary,color)
     b.Font=bold
     b.Text=txt
     b.Parent=parent
+    b.Activated:Connect(Fx.click)
     b.Activated:Connect(fn)
     return b
 end
@@ -273,25 +276,39 @@ dockPage=function(s)
             button(body,0,237,408,40,"Забрать награду   +"..job.reward.." кр.",function() send("job",p.job) end,true)
         else
             label(body,0,224,415,22,"G   "..route(p).name.."     /     M   Карта     /     Z   Захват",15,ice)
-            label(body,0,248,415,22,"ЛКМ   Лазеры     /     R   Ракета     /     H   Домой",15,steel)
+            label(body,0,248,415,22,stats.rockets>0 and "ЛКМ   Лазеры     /     R   Ракета     /     H   Домой" or "ЛКМ   Лазеры     /     Без ракет     /     H   Домой",15,steel)
         end
         button(body,0,282,408,32,p.sail and "J    Чьи огни видны из дома" or "J    Экспедиция «Три огня»   →   Кромка",UI.expedition,false,amber)
     elseif page==2 then
         for i,m in ipairs(A.modules) do
-            local y=(i-1)*58
-            local n=p.level[m.key]
-            local cap=A.maxLevel(m)
+            local y=(i-1)*51
+            local cap=A.maxLevel(m,p.ship)
+            local n=math.min(cap,p.level[m.key])
             label(body,0,y,270,23,m.name.."   "..n.."/"..math.max(cap,n),16,white,bold)
-            label(body,0,y+23,272,18,stats[m.key].."  "..m.unit..(n<cap and "   /   +"..m.step or ""),13,steel)
+            local value=stats[m.key].."  "..m.unit..(n<cap and "   /   +"..m.step or "")
+            if m.armor then
+                value=stats[m.key].." HP • "..stats.armor.." броня"..(n<cap and " / +"..m.step.." / +"..m.armor or "")
+            end
+            label(body,0,y+23,272,18,value,13,steel)
             local cost=A.cost(m,n)
-            button(body,280,y+3,128,36,n<cap and cost.." кр." or "Макс.",function() send("upgrade",i) end,false,p.credits>=cost and ice or steel)
-            line(body,y+50,408)
+            button(body,280,y+3,128,36,cap==0 and "Нет слота" or n<cap and cost.." кр." or "Макс.",function() send("upgrade",i) end,false,p.credits>=cost and ice or steel)
+            line(body,y+46,408)
         end
-        label(body,0,292,410,18,"Установка сразу на все корабли в ангаре",13,ice)
+        local mod=A.special[p.ship]
+        if mod then
+            local price=mod.price-(p.survey.coupon and 60 or 0)
+            local has=A.specialized(p,p.ship)
+            label(body,0,257,260,22,mod.name.."   /   "..stats.name,16,ice,bold)
+            label(body,0,281,265,20,mod.info,13,steel)
+            button(body,280,260,128,36,has and "Установлен" or price.." кр.",function() send("special",p.ship) end,has,amber)
+        else
+            label(body,0,265,410,23,"Уровни общие. Предел зависит от корпуса.",14,ice)
+            label(body,0,291,410,20,p.ship==1 and "Бесплатный ремонт  •  нет ракетных слотов" or "Скоростной корпус  •  трюм фиксирован",13,steel)
+        end
     elseif page==3 then
         for i,ship in ipairs(A.ships) do
             local y=(i-1)*61
-            label(body,0,y,280,22,ship.name.."   /   "..ship.kind,15,white,bold)
+            label(body,0,y,280,22,ship.name.."   /   "..ship.kind..(ship.rockets>0 and "  •  R "..ship.rockets or "  •  без R"),15,white,bold)
             label(body,0,y+23,278,18,ship.speed.." м/с    "..ship.hp.." HP    "..ship.gun.." урон    "..ship.hold.." т",13,steel)
             local owned=p.owned[tostring(i)]
             button(body,282,y+1,126,37,p.ship==i and "Активен" or owned and "Выбрать" or ship.price.." кр.",function() send("ship",i) end,p.ship==i,ice)
@@ -378,6 +395,7 @@ end
 local driveNames={cruise="Крейсерский ход",boost="Форсаж",approach="Подход",maneuver="Манёвр"}
 
 local function switchPage(region)
+    signalsOpen=false
     guideRegion=region
     drawMap()
     layoutPanels()
@@ -394,7 +412,7 @@ local function drawGuide(panel)
         local title=A.systems[id].name.."    "..progress(id)
         button(panel,28+(i-1)*296,70,288,44,title,function() switchPage(id) end,id==guideRegion)
     end
-    local zone=region.peaceful and "Мирная система" or "Безопасная зона у порта"
+    local zone=region.peaceful and "Защищённые маршруты" or "Безопасная зона у порта"
     label(panel,28,128,880,24,A.galaxies[region.galaxy].name.."    /    "..zone.."    /    Порт «"..region.byId.port.name.."»",16,ice,bold)
     label(panel,28,155,880,30,guide.intro,16,white)
     local distances={}
@@ -449,7 +467,42 @@ drawMap=function()
         refreshMap()
         return
     end
-    label(panel,28,16,520,38,system.name.."    /    Карта системы",23,white,bold)
+    if signalsOpen and system.id=="nacre" then
+        label(panel,28,16,490,38,"Сигналы  /  Нейра",23,white,bold)
+        button(panel,575,18,200,32,"К карте",function() switchPage(nil) end)
+        local q=snap.p.survey
+        local now=snap.now
+        local fresh=q.window==A.window(now)
+        local left=60-(fresh and q.paid or 0)
+        label(panel,28,60,870,24,"Лимит находок   "..left.." / 60 кр.     •     Обновление через "..math.ceil((900-now%900)/60).." мин     •     "..(q.coupon and "Скидка 60 кр." or "Образцы  "..q.samples.."/3"),16,ice)
+        local rows={}
+        for i,row in ipairs(A.signals) do
+            local y=90+89*(i-1)
+            local done=fresh and q.found[row.id]
+            local color=done and steel or i>=3 and red or amber
+            label(panel,28,y,670,26,"Риск "..i.."    /    "..row.site.name.."    •    "..row.label,18,color,bold)
+            local extra=({"Проход к Гавани","Ремонт брони","Журнал и образец","Запись и два образца"})[i]
+            label(panel,28,y+30,660,22,done and row.log or (extra.."     •     "..A.duration(snap.p,row).." с     •     +"..math.min(left,row.credits).." кр."),15,white)
+            if A.available(row,now) then
+                rows[i]=button(panel,692,y+6,214,44,"",function() setCourse(row.site) end,false,color)
+            else
+                label(panel,684,y+7,230,38,"Через "..math.ceil((3600-now%3600)/60).." мин",16,steel,bold,center)
+            end
+            box(panel,28,y+70,880,1,edge)
+        end
+        label(panel,28,454,879,23,"X   Остановиться     /     F   Сканировать     /     F   Забрать находку",16,white)
+        label(panel,28,485,880,22,"Три образца дают скидку на профильный модуль. Риск 0 на защищённых путях.",14,steel)
+        refreshMap=function()
+            if A.window(now)~=A.window(snap.now) or math.floor(now/60)~=math.floor(snap.now/60) then drawMap() layoutPanels() return end
+            for i,control in pairs(rows) do control.Text="Курс  •  "..lengthText((A.signals[i].pos-snap.pos).Magnitude) end
+        end
+        refreshMap()
+        return
+    end
+    label(panel,28,16,337,38,system.name.."    /    Карта системы",23,white,bold)
+    if system.id=="nacre" then
+        button(panel,371,18,175,32,"Сигналы  1–4",function() signalsOpen=true drawMap() layoutPanels() end,false,amber)
+    end
     local book=button(panel,562,18,212,32,"",function() switchPage(system.id) end,false,ice)
     local chart=box(panel,24,78,405,405,shade)
     for i=1,8 do
@@ -460,8 +513,36 @@ drawMap=function()
     local function project(pos)
         return math.clamp(181+pos.X/metresPerPixel,12,393),math.clamp(256+pos.Z/metresPerPixel,12,393)
     end
+    if system.id=="nacre" then
+        for i,row in ipairs(A.signals) do
+            if A.available(row,snap.now) then
+                local x,y=project(row.pos)
+                local d=math.max(30,2*A.patrols[row.zone].r/metresPerPixel)
+                box(chart,x-d/2,y-d/2,d,d,red,.78)
+                if i==2 or i==4 then
+                    button(chart,x-13,y-13,27,27,"!"..i,function() setCourse(row.site) end,false,amber)
+                end
+            end
+        end
+        if snap.p.survey.pass>snap.now then
+            for j=1,7 do
+                local x,y=project(A.byId.rift.pos*(j/8))
+                box(chart,x-2,y-2,4,4,ice)
+            end
+        end
+    end
+    for _,pirates in ipairs(A.patrols) do
+        if pirates.optional and pirates.system==system.id then
+            local x,y=project(pirates.pos)
+            local d=math.max(32,2*pirates.r/metresPerPixel)
+            local left,top=math.clamp(x-d/2,0,405-d),math.clamp(y-d/2,0,405-d)
+            box(chart,left,top,d,d,red,.82)
+            button(chart,math.clamp(x-16,0,373),math.clamp(y-12,0,381),32,24,"P"..pirates.risk,function() setCourse(pirates.site) end,false,red)
+            label(chart,math.clamp(x-48,0,309),math.clamp(y+13,0,386),96,19,pirates.name,12,red,bold,center)
+        end
+    end
     local rows={}
-    label(panel,26,489,406,20,"Ромб  •  вы      /      Клетка  •  "..lengthText(45*metresPerPixel),14,amber)
+    label(panel,26,489,406,20,"Ромб  •  вы   /   P  •  пираты, риск 2–4",14,amber)
     for i,site in ipairs(system.sites) do
         local c=site.to and amber or (site.id=="rift" or site.id=="wreck") and red or ice
         local px,py=project(site.pos)
@@ -685,6 +766,7 @@ end
 
 function UI.toggleMap(guide)
     if not snap or wardOpen or snap.mode~="space" then return end
+    signalsOpen=false
     mapOpen=not mapOpen
     guideRegion=mapOpen and guide and system.id or nil
     drawMap()
@@ -700,7 +782,7 @@ function UI.isMap() return mapOpen end
 -- N previews a site without changing the route. G confirms the open card.
 local function courseChoice()
     if object and object.index and system.sites[object.index]==object then return object end
-    return system.sites[selected]
+    return system.courses[selected]
 end
 function UI.go()
     if not snap or mapOpen or snap.mode~="space" then return end
@@ -825,7 +907,8 @@ function UI.build(action,toggleSteering)
     end
     local nav=anchor(box(flight,0,0,315,154,ink,.12),1,1,-26,-30)
     hud.nav=nav
-    hud.speed=label(nav,17,7,280,36,"",24,white,bold)
+    hud.speed=label(nav,17,7,157,36,"",19,white,bold)
+    hud.power=button(nav,177,10,119,30,"",function() send("power") end,false,ice)
     hud.course=label(nav,17,48,291,22,"",16,ice,bold)
     hud.near=label(nav,17,75,290,23,"",15,amber,bold)
     hud.action=button(nav,16,107,135,32,"M   Карта",function()
@@ -939,7 +1022,9 @@ function UI.update(s)
     anchor(notices,.5,0,0,87)
     local stats=A.stats(p)
     for k,item in pairs(bars) do
-        item.fill.Size=off(138*math.clamp(s[k]/(stats[k] or 100),0,1),6)
+        local maximum=stats[k] or 100
+        local charge=maximum>0 and math.clamp(s[k]/maximum,0,1) or 0
+        item.fill.Size=off(138*charge,6)
         item.num.Text=tostring(math.ceil(s[k]))
     end
     local surface=s.mode=="surface"
@@ -948,7 +1033,11 @@ function UI.update(s)
     local onAmber=surface and system.id=="rune"
     hud.action.Text=surface and (onAmber and "F   Настроить" or "F   Сбор") or "M   Карта"
     hud.returnToPort.Text=surface and "H   Взлёт" or "H   Возврат"
-    local zone=surface and (onAmber and "ЯНТАРЬ   /   КАЛЬДЕРА" or "ИНЕЯ   /   ПОВЕРХНОСТЬ") or system.name..(s.pos.Magnitude<=system.safe and "   /   БЕЗОПАСНАЯ ЗОНА" or "   /   СВОБОДНЫЙ КОСМОС")
+    local zone=surface and (onAmber and "ЯНТАРЬ   /   КАЛЬДЕРА" or "ИНЕЯ   /   ПОВЕРХНОСТЬ") or system.name..(s.safe and "   /   РИСК 0  •  ЗАЩИТА" or "   /   СВОБОДНЫЙ КОСМОС")
+    if s.zone then
+        zone="Риск "..s.risk.."  /  "..s.zone..(s.danger and "  •  ОПАСНО" or (s.etaRisk and "  •  "..s.etaRisk.." с" or "").."  /  H  уход")
+    end
+    hud.zone.TextColor3=s.danger and red or s.zone and amber or ice
     hud.zone.Text=s.mode=="down" and "АВАРИЙНОЕ ВОЗВРАЩЕНИЕ" or zone
     hud.tip.Visible=s.mode~="down"
     hud.nav.Visible=hud.tip.Visible
@@ -997,9 +1086,12 @@ function UI.update(s)
     end
     hud.scan.Size=off(482*(s.scan or 0),3)
     hud.status.Text=stats.name.."    /    "..p.credits.." кр.    /    "..A.cargo(p).."/"..stats.hold.." т"
-    hud.speed.Text=math.floor(s.speed).." м/с     "..(surface and "ПОЛЁТ" or "R  "..s.ammo..(s.reload>0 and string.format("   %.1f с",s.reload) or ""))
+    hud.power.Visible=not surface
+    local power=A.power[s.power or 1]
+    hud.power.Text="V  "..power.name..((s.switchIn or 0)>0 and "  "..s.switchIn or "")
+    hud.speed.Text=math.floor(s.speed).." м/с"..(not surface and stats.rockets>0 and "   R "..s.ammo or "")
     if s.nav and system.byId[s.nav] then selected=system.byId[s.nav].index end
-    local dest=s.nav and system.sites[selected] or courseChoice()
+    local dest=s.nav and system.courses[selected] or courseChoice()
     local remaining,phase,eta,zoneHint=A.transit(s,stats)
     local distance=remaining or (dest.pos-s.pos).Magnitude
     hud.course.Text=surface and "H    Взлёт на орбиту" or (s.nav and "АВТО    " or "G    ")..dest.name.."   "..lengthText(distance)
@@ -1019,7 +1111,7 @@ function UI.update(s)
     prompt.jade=p.seen.jade and "Планета изучена" or "F    Анализ облаков"
     prompt.lab=p.seen.lab and "Ключ получен   /   M → Врата" or "F    Ключ к вратам Таласа"
     hud.near.Text=surface and "F    Взять образец до 66 м" or site and prompt[site.id] or "M   Карта      L   Атлас  "..progress()
-    hud.keys.Text=surface and "W S   Тяга     A D   Поворот     X   Тормоз" or "Z   Цель     T   Авто     ЛКМ / B   Огонь     R   Ракета"
+    hud.keys.Text=surface and "W S   Тяга     A D   Поворот     X   Тормоз" or "Z  Цель   T  Авто   ЛКМ / B  Огонь"..(stats.rockets>0 and "   R  Ракета" or "")
     hud.tips.Text=surface and "Летите к маркеру образца" or "W S   Тяга     A D   Поворот     ↑ ↓   Тангаж     X   Стоп"
     hud.extra.Text=surface and "F   Сбор     H   Взлёт" or "C   Штурвал     N   Объект     Shift   Форсаж     M   Карта"
     if phase then
@@ -1029,6 +1121,17 @@ function UI.update(s)
         if s.cooling then context="Заряд форсажа"
         elseif mouseMode and phase=="cruise" then context="Shift   Форсаж" end
         hud.tips.Text=context.."     /     "..hint
+    end
+    if not surface and s.mode=="space" then
+        local row=A.surveyAt(system,s.pos)
+        if row and not phase then
+            local q=p.survey
+            if q.window==A.window(s.now) and q.found[row.id] then hud.near.Text="Изучено  •  "..row.site.name
+            elseif not A.available(row,s.now) then hud.near.Text="Сигнал недоступен"
+            elseif s.research then hud.near.Text=s.research>=1 and "F   Забрать находку" or "Сканирование   "..math.floor(s.research*100).."%"
+            else hud.near.Text=s.speed>A.surveySpeed and "X   Остановитесь у сигнала" or "F   Исследовать  •  "..A.duration(p,row).." с" end
+        end
+        if (s.switchIn or 0)>4 then hud.tips.Text="Щит / тяга / огонь     "..power.split end
     end
     if onAmber then
         local b=A.beacons[p.beacons+1]
@@ -1115,6 +1218,11 @@ function UI.render(cam,contacts)
         mark("sample",pos,"Образец  "..math.floor((pos-s.pos).Magnitude).." м",amber,true,cam,w,h)
         blip("sample",pos,amber)
     elseif s.mode=="space" then
+        local signal=system.courses[selected]
+        if signal and signal.index>100 then
+            blip(signal.id,signal.pos,amber)
+            mark(signal.id,signal.pos,signal.name.."  "..lengthText((signal.pos-s.pos).Magnitude),amber,true,cam,w,h)
+        end
         for i,v in ipairs(system.sites) do
             local dist=(v.pos-s.pos).Magnitude
             local main=s.nav==v.id or object==v or (not s.nav and not object and selected==i)
@@ -1143,7 +1251,7 @@ function UI.render(cam,contacts)
             if active then
                 hud.aim.Visible=true
                 hud.focus.Text=name.."   /   "..e.state.."   /   "..math.ceil(e.shield+e.armor+e.hp).." HP"
-                hud.range.Text=(s.track and "АВТО" or "РУЧНОЕ").."    "..(dist>A.range and "Вне дальности лазера" or "Лазер в зоне").."    R  "..math.floor(s.lock*100).."%"
+                hud.range.Text=(s.track and "АВТО" or "РУЧНОЕ").."    "..(dist>A.range and "Вне дальности лазера" or "Лазер в зоне")..(A.ships[s.p.ship].rockets>0 and "    R  "..math.floor(s.lock*100).."%" or "")
             end
         end
     end

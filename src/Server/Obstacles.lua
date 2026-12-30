@@ -81,8 +81,20 @@ function Obstacles.forSystem(sys)
             for i=0,2 do ring(C(p)*R(0,i*math.pi/3,.88),66+i*7,6,8,16) end
         elseif id=="wreck" then
             add(p,114,"rock",id)
-            box(C(p)*R(.34,1.8,.72),V(50,46,184))
+            local wreck=C(p)*R(.34,1.8,.72)
+            box(wreck,V(54,53,184))
+            for i=0,11 do
+                if i~=3 and i~=4 and i~=8 then box(wreck*R(0,0,i*math.pi/6)*C(0,58,0),V(30,8,12)) end
+            end
         end
+    end
+    if sys.id=="nacre" then
+        local pos=A.byId.beltOuter.pos
+        add(pos,66,"rock","beltOuter")
+        for i=-1,1 do box(C(pos)*R(-.26,.5,.1)*C(i*29,0,0)*R(.18*i,0,-.7*i),V(25,21,40)) end
+    end
+    for _,pirates in ipairs(A.patrols) do
+        if pirates.base and pirates.system==sys.id then add(pirates.pos,68,"station",pirates.id) end
     end
     for _,rock in ipairs(rocks[sys.id]) do add(rock.pos,rock.size*.70,"rock") end
     if sys.id=="rune" then

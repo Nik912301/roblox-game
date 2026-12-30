@@ -1,14 +1,80 @@
 {
   "events": {
-    "explore": {"clip":"Orbit","volume":0.18,"loop":true,"fadeIn":3,"fadeOut":2},
-    "thrust": {"clip":"Engine","volume":0.22,"loop":true,"fadeIn":0.35,"fadeOut":0.8},
-    "dock": {"clip":"Dock","volume":0.30,"cooldown":3,"musicCap":0.08},
-    "contact": {"clip":"Bump","volume":0.18,"cooldown":0.5},
-    "beaconFound": {"clip":"UI","volume":0.18,"speed":0.91,"cooldown":8},
-    "scanComplete": {"clip":"UI","volume":0.26,"speed":1.08,"cooldown":1},
-    "archiveSaved": {"clip":"UI","volume":0.30,"speed":1,"cooldown":1.5},
-    "sampleLogged": {"clip":"UI","volume":0.21,"speed":1.04,"cooldown":1}
+    "explore": {
+      "clip": "Orbit",
+      "volume": 0.18,
+      "loop": true,
+      "fadeIn": 3,
+      "fadeOut": 2
+    },
+    "thrust": {
+      "clip": "Engine",
+      "volume": 0.22,
+      "loop": true,
+      "fadeIn": 0.35,
+      "fadeOut": 0.8
+    },
+    "dock": {
+      "clip": "Dock",
+      "volume": 0.3,
+      "cooldown": 3,
+      "musicCap": 0.08
+    },
+    "contact": {
+      "clip": "Bump",
+      "volume": 0.18,
+      "cooldown": 0.5
+    },
+    "beaconFound": {
+      "clip": "UI",
+      "volume": 0.18,
+      "speed": 0.91,
+      "cooldown": 8
+    },
+    "scanComplete": {
+      "clip": "UI",
+      "volume": 0.26,
+      "speed": 1.08,
+      "cooldown": 1
+    },
+    "archiveSaved": {
+      "clip": "UI",
+      "volume": 0.3,
+      "speed": 1,
+      "cooldown": 1.5
+    },
+    "sampleLogged": {
+      "clip": "UI",
+      "volume": 0.21,
+      "speed": 1.04,
+      "cooldown": 1
+    },
+    "danger": {
+      "clip": "Pressure",
+      "volume": 0.18,
+      "loop": true
+    },
+    "interior": {
+      "clip": "Cabin",
+      "volume": 0.21,
+      "loop": true
+    },
+    "jump": {
+      "clip": "Warp",
+      "volume": 0.38,
+      "speed": 1.42
+    },
+    "boost": {
+      "clip": "Boost",
+      "volume": 0.23,
+      "cooldown": 1.8
+    }
   },
-  "archiveOpen":{"musicCap":0.11,"engineCap":0.06},
-  "attack":0.18,"release":1.2,"uiSharedCooldown":0.3
+  "archiveOpen": {
+    "musicCap": 0.11,
+    "engineCap": 0.06
+  },
+  "attack": 0.18,
+  "release": 1.2,
+  "uiSharedCooldown": 0.3
 }

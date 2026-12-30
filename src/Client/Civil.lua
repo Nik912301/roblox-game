@@ -1,4 +1,5 @@
 local templates=game.ReplicatedStorage.Perigee:WaitForChild("CivilModels")
+local Detail=require(script.Parent:WaitForChild("Detail"))
 local Civil={}
 -- Authored origin and orientation matter for the off-centre moon and ship.
 function Civil.place(name,parent,origin,scale)
@@ -8,6 +9,7 @@ function Civil.place(name,parent,origin,scale)
         part.Size*=scale
         part.CFrame=origin*CFrame.new(cf.Position*scale)*cf.Rotation
     end
+    Detail.civil(model,name,scale)
     model.WorldPivot=origin
     model.Parent=parent
     return model

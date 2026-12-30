@@ -19,10 +19,11 @@ function Flight.reset(s)
     local stats=A.stats(s.p)
     s.stats=stats
     s.shield,s.hp,s.armor=stats.shield,stats.hp,stats.armor
-    s.energy,s.ammo=100,A.rockets
+    s.energy,s.ammo=100,stats.rockets
     s.pos,s.vel,s.dir=zero,zero,front
     s.mode,s.nav,s.target,s.track="dock",nil,nil,false
-    s.scan=nil
+    s.scan,s.research=nil,nil
+    if s.hull~=s.p.ship then s.hull,s.power,s.switchAt=s.p.ship,1,0 end
     s.input={}
     s.hit,s.fire,s.rocket,s.lock=-100,0,0,0
     s.bank,s.yawRate,s.pitchRate=0,0,0
@@ -33,6 +34,7 @@ end
 function Flight.launch(s)
     Flight.reset(s)
     s.mode="space"
+    s.grace=s.world.time+6
     s.pos=V(0,0,-115)
     s.vel=front*42
 end
@@ -90,6 +92,7 @@ function Flight.step(s,dt,t,enemies)
     if s.mode=="dock" or s.mode=="down" then return end
     local system=A.systems[s.p.system]
     local surface=s.mode=="surface"
+    local power=A.power[s.power or 1]
     local u=s.input
     if t-(u.time or -10)>.55 then u={} end
     local thrust,yaw,pitch=u.thrust or 0,u.yaw or 0,u.pitch or 0
@@ -104,6 +107,7 @@ function Flight.step(s,dt,t,enemies)
     local goal
     local speed=surface and 86 or s.stats.speed
     local autoVelocity
+    local base=A.cruise(speed,s.p.sail)
     s.drive=nil
     if s.energy>=30 then s.cooling=false end
     if s.nav then
@@ -122,8 +126,7 @@ function Flight.step(s,dt,t,enemies)
         end
         local limit,clear
         goal,limit,clear=Obstacles.course(s,d.Unit,d.Magnitude-site.stop)
-        local cruise=s.p.sail and not surface and 1.6875 or 1.35
-        local top=speed*cruise
+        local top=surface and speed*1.35 or base
         if not surface then
             top,s.drive=A.driveLimit(top,clear,limit,u.boost and not s.cooling and s.energy>1)
         end
@@ -133,25 +136,25 @@ function Flight.step(s,dt,t,enemies)
         if delta.Magnitude>.01 then goal=delta.Unit end
     end
     turn(s,goal,yaw,pitch,dt)
-    local boost=u.boost and thrust>0 and s.energy>1 and not surface
-    if s.drive=="boost" then
+    local boost=u.boost and thrust>0 and not s.cooling and s.energy>1 and not surface
+    if s.drive=="boost" or boost then
+        if boost then speed*=1.45 end
         s.energy=math.max(0,s.energy-dt*28)
         if s.energy<=1 then s.cooling=true end
-    elseif boost then
-        speed*=1.75
-        s.energy=math.max(0,s.energy-dt*28)
     else
         s.energy=math.min(100,s.energy+dt*13)
     end
-    if t-s.hit>5 then s.shield=math.min(s.stats.shield,s.shield+dt*12) end
+    if t-s.hit>5 then s.shield=math.min(s.stats.shield,s.shield+dt*12*power.regen) end
     if autoVelocity then
-        s.vel=s.vel:Lerp(autoVelocity,1-math.exp(-dt*5))
+        local response=surface and 1-math.exp(-dt*5) or A.response(s.vel.Magnitude,autoVelocity.Magnitude,base,s.drive=="boost",dt)
+        s.vel=s.vel:Lerp(autoVelocity,response)
     elseif brake then
         s.vel*=math.exp(-dt*9.5)
         if s.vel.Magnitude<.5 then s.vel=zero end
     else
         local v=s.dir*thrust
-        local response=thrust==0 and .82 or (s.vel:Dot(v)<0 and 4.1 or 3.2)
+        local response=thrust==0 and .82 or (s.vel:Dot(v)<0 and 4.1 or surface and 3.2 or boost and 1.35 or 1.8)
+        if not surface and thrust~=0 then response*=power.accel end
         s.vel=s.vel:Lerp(v*speed,1-math.exp(-dt*response))
     end
     s.pos+=s.vel*dt

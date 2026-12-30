@@ -75,6 +75,20 @@ assert(Storage.save(player,again,true))
 again=Storage.load(player)
 assert(again.chapter2.choice=="artel" and again.chapter2.done.C06 and again.credits==267)
 print("PASS chapter sale, rejection, readback, duplicate C06 choice and rejoin")
+local salvage=modules.Atlas.byId.beltOuter.pos
+assert(again.system=="nacre")
+locked=true
+Storage.port(player,again,"find",2,"space",salvage)
+assert(again.credits==267 and not again.survey.found.beltOuter)
+locked=false lost=true
+Storage.port(player,again,"find",2,"space",salvage)
+lost=false
+assert(again.credits==287 and again.survey.found.beltOuter)
+assert(Storage.save(player,again,true))
+again=Storage.load(player)
+Storage.port(player,again,"find",2,"space",salvage)
+assert(again.credits==287 and again.survey.found.beltOuter)
+print("PASS salvage save rejection, lost reply and replay after rejoin")
 record.owner="different session"
 assert(not Storage.save(player,again,false))
 print("PASS simulated UpdateAsync replay, failed writes, stale revision, session, readback and rejoin")

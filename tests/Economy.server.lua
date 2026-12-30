@@ -23,7 +23,7 @@ local function run()
     old.job,old.progress,old.completed=2,3,nil
     p=Profile.read(old)
     assert(p.jobId=="ore" and p.progress==3 and A.stats(p).hold==50 and p.silk==50)
-    port("sellGoods",3) assert(A.stats(p).hold==32)
+    port("sellGoods",3) assert(A.stats(p).hold==40)
     print("[Economy] PASS 21 loops, migration, capacity and discount")
     p=Profile.new()
     p.ore=6 p.crossed=true
@@ -40,6 +40,8 @@ local function run()
     enter("rune") port("mail")
     assert(p.credits==cash+45 and not p.mail)
     local ship={p=p,stats={hp=150,armor=80},hp=50,armor=30,mode="space"}
+    assert(p.ship==1 and Profile.repair(ship)==0,"free starter repairs")
+    p.ship=2
     for _,pair in ipairs({{0,0},{40,10},{200,43}}) do
         p.credits=pair[1]
         assert(Profile.repair(ship)==pair[2])

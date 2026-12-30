@@ -1,25 +1,54 @@
--- Identical rock positions on the flight server and in every client sector.
+-- Generate the same sparse pockets once per VM, outside the travel lanes.
 local A=require(script.Parent.Atlas)
-local C,R,V=CFrame.new,CFrame.Angles,Vector3.new
-local rng=Random.new(2707)
-local function rand(a,b) return rng:NextNumber(a,b) end
+local V=Vector3.new
+-- Integer products remain below 2^53 on both the Luau VM and the QA VM.
+local seed=2707
+local function rand(a,b)
+    seed=seed*48271%2147483647
+    return a+(b-a)*seed/2147483647
+end
 local field={nacre={},rune={},thalas={}}
-local function add(id,pos,size)
-    table.insert(field[id],{pos=pos,size=size})
+local function pocket(id,center,count,span,kind)
+    local system=A.systems[id]
+    local row={}
+    for _,site in ipairs(system.sites) do table.insert(row,site) end
+    if id=="nacre" then
+        table.insert(row,A.byId.beltOuter)
+        table.insert(row,A.byId.gasOuter)
+    end
+    local function clear(p,size)
+        for i,site in ipairs(row) do
+            if (p-site.pos).Magnitude<site.stop+80+size then return false end
+            for j=1,i-1 do
+                local axis=site.pos-row[j].pos
+                local d=p-row[j].pos
+                local t=math.clamp(d:Dot(axis)/axis:Dot(axis),0,1)
+                if (d-axis*t).Magnitude<390+size then return false end
+            end
+        end
+        for _,rock in ipairs(field[id]) do
+            if (rock.pos-p).Magnitude<rock.size+size+14 then return false end
+        end
+        return true
+    end
+    local made=0
+    for _=1,120 do
+        local x=rand(-1,1)
+        local pos=center+V(x*span,rand(-115,115)+x*90,rand(-160,160)+x*x*135)
+        local size=rand(16,54)
+        if clear(pos,size) then
+            table.insert(field[id],{pos=pos,size=size,kind=kind})
+            made+=1
+            if made==count then break end
+        end
+    end
 end
-local b=A.byId.belt.pos
-for _=1,55 do
-    local x=rand(-970,970)
-    local p=b+V(x,rand(-160,160)+x*.19,rand(-220,220)+.0007*x*x)
-    if (p-b).Magnitude>180 then add("nacre",p,rand(12,54)) end
-end
-add("nacre",b,51)
-local tilt=C(A.byId.gas.pos)*R(.23,0,-.34)
-for i=1,28 do
-    add("nacre",(tilt*R(0,i*1.85,0)*C(0,rand(-43,43),rand(1280,1760))).Position,rand(12,46))
-end
-local archive=C(A.systems.rune.byId.echo.pos)
-for i=1,16 do
-    add("rune",(archive*R(i*.15,i*2.4,.15)*C(0,0,rand(190,340))).Position,rand(8,28))
-end
+local belt=A.byId.belt.pos
+pocket("nacre",belt+V(-1060,640,50),11,285)
+pocket("nacre",belt+V(0,-590,260),12,245)
+pocket("nacre",belt+V(1080,710,-60),10,260,"scrap")
+for i=-1,1,2 do pocket("nacre",A.byId.gas.pos+V(160*i,630*i,1470*i),10,640) end
+pocket("nacre",A.byId.wreck.pos+V(210,580,-240),9,310,"scrap")
+pocket("rune",A.systems.rune.byId.echo.pos+V(110,-580,380),11,350,"scrap")
+pocket("thalas",A.systems.thalas.byId.garden.pos+V(480,615,80),9,260)
 return field

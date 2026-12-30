@@ -49,6 +49,13 @@ local function commit(lease,p,release,claim)
             if not old.data.chapter2.done.C10 or claim~="D"..(step+1) or after.step~=step+1 then return nil end
         elseif after.step~=step then return nil end
         if claim and (old.data.completed[claim] or (claim=="lights" and old.data.sail)) then return nil end
+        if claim and string.sub(claim,1,5)=="find:" then
+            local key=string.sub(claim,6)
+            local current=nextProfile.survey
+            local previousSurvey=old.data.survey
+            if current.window~=A.window(os.time()) or not current.found[key] then return nil end
+            if previousSurvey and previousSurvey.window==current.window and previousSurvey.found[key] then return nil end
+        end
         local previous=old.data.chapter2
         if previous then
             if previous.rev>nextProfile.chapter2.rev then return nil end
@@ -85,12 +92,17 @@ function Storage.save(player,p,release)
 end
 function Storage.port(player,p,cmd,index,mode,pos)
     local function apply(profile)
+        if cmd=="find" then return Profile.find(profile,index,mode,pos,os.time()) end
         if cmd=="postal" then return Chapter.deliver(profile,mode,pos,index) end
         if cmd=="ward" then return Chapter.perform(profile,mode,pos,index) end
         return Profile.port(profile,cmd,index)
     end
     local claim
-    if cmd=="postal" then
+    if cmd=="find" then
+        local row=A.signals[index]
+        if mode~="space" or not row then return end
+        claim="find:"..row.id
+    elseif cmd=="postal" then
         local row=Chapter.delivery(p)
         if not row or math.floor(index/10)~=p.postal.step+1 then return end
         claim=row.id
@@ -110,11 +122,20 @@ function Storage.port(player,p,cmd,index,mode,pos)
     if not lease or lease.busy then return "Идёт сохранение. Повторите сдачу через секунду." end
     local candidate=Profile.read(p)
     local message=apply(candidate)
-    if candidate.credits<=p.credits and candidate.chapter2.rev==p.chapter2.rev and candidate.postal.step==p.postal.step then return message end
+    if cmd=="find" then
+        if not message or not candidate.survey.found[A.signals[index].id] or
+            (p.survey.window==candidate.survey.window and p.survey.found[A.signals[index].id]) then return message end
+    elseif candidate.credits<=p.credits and candidate.chapter2.rev==p.chapter2.rev and candidate.postal.step==p.postal.step then return message end
     lease.busy=true
     local ok,saved=pcall(commit,lease,candidate,false,claim)
     if ok and saved then
-        if cmd=="postal" then
+        if cmd=="find" then
+            local row=A.signals[index]
+            local prior=p.survey.window==candidate.survey.window and p.survey.paid or 0
+            p.credits+=candidate.survey.paid-prior
+            p.rev,p.survey,p.relic=candidate.rev,candidate.survey,candidate.relic
+            p.seen[row.id]=true
+        elseif cmd=="postal" then
             p.rev,p.postal=candidate.rev,candidate.postal
             p.credits=mode=="dock" and candidate.credits or p.credits+Chapter.post[p.postal.step].reward
         elseif cmd=="ward" and mode=="space" then

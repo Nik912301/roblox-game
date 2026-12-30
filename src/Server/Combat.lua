@@ -10,7 +10,7 @@ end
 function Combat.spawn(id,t)
     local spec=A.enemies[id]
     return {id=id,spec=spec,pos=spec.home,dir=Vector3.zAxis,vel=Vector3.zero,
-        shield=spec.shield,hp=spec.hp,armor=spec.armor,fire=t+2,hit=t-5,attackers={},state="Патруль"}
+        ready=t+A.warningTime,shield=spec.shield,hp=spec.hp,armor=spec.armor,fire=t+2,hit=t-5,attackers={},state="Патруль"}
 end
 
 local function hurt(o,amount,t)
@@ -29,17 +29,30 @@ local function damage(w,s,e,amount)
     e.attackers[s]=w.time
     if e.hp>0 then return end
     e.respawn=w.time+32
+    e.cleared,e.defeatedAt=true,w.time
     w:effect("boom",e.pos,e.pos)
+    local contributors={}
     for pilot,t in pairs(e.attackers) do
+        if w.time-t<=12 and w.players[pilot.id]==pilot then table.insert(contributors,pilot) end
+    end
+    table.sort(contributors,function(a,b) return a.id<b.id end)
+    for rank,pilot in ipairs(contributors) do
+        local t=e.attackers[pilot]
         if w.time-t<=12 and w.players[pilot.id]==pilot then
             local p=pilot.p
-            local reward=if pilot==s then e.spec.reward else math.floor(e.spec.reward*.5)
+            local key=tostring(e.id)
+            local now=os.time()
+            local reward=0
+            if (p.bounties[key] or 0)<=now then
+                reward=math.floor(e.spec.reward/#contributors)+(rank==1 and e.spec.reward%#contributors or 0)
+                p.bounties[key]=now+(e.spec.cooldown or A.payCooldown)
+                Profile.rep(p,"Дозор",1)
+                Profile.rep(p,"Пепел",-2)
+            end
             p.credits+=reward
             p.kills+=1
-            Profile.rep(p,"Дозор",1)
-            Profile.rep(p,"Пепел",-2)
-            if e.id~=3 then Profile.progress(p,"hunt",1) end
-            w:note(pilot,e.spec.name.." уничтожен  /  +"..reward.." кр.")
+            if e.id<=2 then Profile.progress(p,"hunt",1,e.id) end
+            w:note(pilot,e.spec.name.."  /  "..(reward>0 and "+"..reward.." кр." or "награда уже получена"))
         end
     end
     for _,pilot in pairs(w.players) do
@@ -62,9 +75,10 @@ function Combat.select(w,s)
 end
 
 function Combat.fire(w,s)
-    if not s.input.fire or w.time-s.input.time>.55 or w.time<s.fire or s.energy<4 then return end
+    local cost=A.power[s.power or 1].cost
+    if not s.input.fire or w.time-s.input.time>.55 or w.time<s.fire or s.energy<cost then return end
     s.fire=w.time+.19
-    s.energy-=4
+    s.energy-=cost
     local origin=s.pos+s.dir*7
     local best,dist=nil,A.range
     for _,e in ipairs(w.enemies) do
@@ -81,7 +95,12 @@ end
 
 function Combat.missile(w,s)
     local e=w.enemies[s.target]
-    if s.ammo==0 then w:note(s,"Ракеты закончились  /  пополнение в порту") return end
+    if A.ships[s.p.ship].rockets==0 then
+        s.ammo=0
+        w:note(s,"На этом корпусе нет ракетных слотов")
+        return
+    end
+    if s.ammo<=0 then w:note(s,"Ракеты закончились  /  пополнение в порту") return end
     if w.time<s.rocket then return end
     if not e or e.hp<=0 or s.lock<1 or (e.pos-s.pos).Magnitude>A.rocketRange then
         w:note(s,"Нужен полный захват цели  /  TAB  •  до 1000 м")
@@ -115,37 +134,49 @@ end
 
 function Combat.patrol(w,e,dt)
     local t=w.time
-    if e.hp<=0 then
-        if t>=e.respawn then w.enemies[e.id]=Combat.spawn(e.id,t) end
-        return
-    end
+    if e.hp<=0 then return end
     local spec=e.spec
-    local target,dist=nil,920
+    local zone=A.patrols[spec.zone]
+    local target,dist=nil,spec.detect or 920
     for _,s in pairs(w.players) do
         local range=(s.pos-e.pos).Magnitude
-        if s.mode=="space" and s.pos.Magnitude>A.system.safe and range<dist and (s.pos-spec.home).Magnitude<1160 then
+        if s.mode=="space" and not A.protected(w.system,s.pos) and range<dist and (s.pos-zone.pos).Magnitude<=zone.r and t>=e.ready and t>=(s.grace or 0) then
             target,dist=s,range
         end
     end
     local phase=t*.42+e.id*1.95
     local dest=spec.home+V(math.cos(phase)*100,math.sin(phase*1.6)*33,math.sin(phase)*80)
     e.state="Патруль"
+    if e.inbound and (e.pos-spec.home).Magnitude>360 then
+        target=nil
+        dest=spec.home
+        e.state="Подход"
+    else
+        e.inbound=false
+    end
     if target then
         local away=unit(e.pos-target.pos)
         local side=unit(away:Cross(Vector3.yAxis))
         local dodge=side*(math.sin(phase*2)*145)+V(0,math.cos(phase*3)*50,0)
-        if e.hp<spec.hp*.3 and dist<400 then
+        local orbit=spec.orbit or 260
+        if spec.role=="warden" and (target.pos-spec.home).Magnitude>540 then
+            e.state="Охрана"
+            dest=spec.home
+        elseif e.hp<spec.hp*.3 and dist<400 then
             e.state="Отход"
             dest=e.pos+away*300+dodge
-        elseif dist>380 then
+        elseif spec.role=="ambusher" and dist>orbit+150 then
+            e.state="Обход"
+            dest=target.pos+away*orbit+side*(math.sin(phase)>0 and 280 or -280)
+        elseif dist>orbit+120 then
             e.state="Погоня"
-            dest=target.pos+away*210+dodge*.4
+            dest=target.pos+away*(orbit*.8)+dodge*.4
         else
-            e.state="Манёвр"
-            dest=target.pos+away*260+dodge
+            e.state=spec.role=="raider" and "Дальний огонь" or "Манёвр"
+            dest=target.pos+away*orbit+dodge*(spec.role=="interceptor" and 1.35 or 1)
         end
-        if dist<540 and t>=e.fire then
-            e.fire=t+1.12+e.id*.06
+        if dist<(spec.reach or 540) and t>=e.fire then
+            e.fire=t+(spec.rate or 1.12+e.id*.06)
             local lateral=(target.vel-away*target.vel:Dot(away)).Magnitude
             local miss=math.sin(t*7.7+e.id)>math.clamp(.84-lateral*.009,-.55,.84)
             local point=target.pos+(miss and side*32 or Vector3.zero)
@@ -162,10 +193,16 @@ function Combat.patrol(w,e,dt)
             end
         end
     end
+    if zone.optional and not e.inbound then
+        local d=dest-zone.pos
+        if d.Magnitude>zone.r-45 then dest=zone.pos+unit(d)*(zone.r-45) end
+        if A.safeLane(w.system,dest) then dest=spec.home end
+    end
     local delta=dest-e.pos
-    e.vel=e.vel:Lerp(unit(delta)*math.min(spec.speed,delta.Magnitude*1.6),dt*3)
+    e.vel=e.vel:Lerp(unit(delta)*math.min(e.inbound and 490 or spec.speed,delta.Magnitude*1.6),dt*3)
     e.pos+=e.vel*dt
-    if e.pos.Magnitude<A.system.safe+25 then e.pos=unit(e.pos)*(A.system.safe+25) end
+    local safe=zone.optional and A.portSafe(w.system) or w.system.safe
+    if e.pos.Magnitude<safe+25 then e.pos=unit(e.pos)*(safe+25) end
     e.dir=unit(target and (target.pos-e.pos) or e.vel)
     if t-e.hit>7 then e.shield=math.min(spec.shield,e.shield+dt*6) end
 end

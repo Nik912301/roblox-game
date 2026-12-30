@@ -12,10 +12,13 @@ local Civil=require(script.Parent:WaitForChild("Civil"))
 local Scene=require(script.Parent:WaitForChild("Scene"))
 local UI=require(script.Parent:WaitForChild("UI"))
 local player=Players.LocalPlayer
+local Fx=require(script.Parent:WaitForChild("Fx"))
+local levelKey
 local key=Enum.KeyCode
 local C,R,V=CFrame.new,CFrame.Angles,Vector3.new
 local snap,ship,shipId,mode,pose,systemId
 local contacts,others={},{}
+local queued,cut
 local drag,firing=false,false
 local helm,unfocused=false,false
 local receivedAt=0
@@ -63,7 +66,7 @@ if chatBar then
     chatBar:GetPropertyChangedSignal("IsFocused"):Connect(function() if chatBar.IsFocused then release() end end)
 end
 Input.InputBegan:Connect(function(input,used)
-    if not snap or blocked() then return end
+    if queued or not snap or blocked() then return end
     local k=input.KeyCode
     if used and k~=key.Tab then return end
     if k==key.K then release() UI.ward() return end
@@ -79,11 +82,12 @@ Input.InputBegan:Connect(function(input,used)
     if k==key.C then toggleSteering()
     elseif k==key.N then release() UI.pickObject()
     elseif k==key.G then release() UI.go()
+    elseif k==key.V and snap.mode=="space" then send("power")
     elseif k==key.H then release() send("home")
     elseif k==key.F then send("use")
     elseif k==key.Tab or k==key.Z then send("target")
     elseif k==key.T then send("track")
-    elseif k==key.R then send("rocket")
+    elseif k==key.R and (snap.ammo or 0)>0 then send("rocket")
     elseif input.UserInputType==Enum.UserInputType.MouseButton2 and not helm then
         drag=true
         Input.MouseBehavior=Enum.MouseBehavior.LockCurrentPosition
@@ -104,8 +108,17 @@ Input.InputChanged:Connect(function(input)
     end
 end)
 local function held(k) return Input:IsKeyDown(k) and 1 or 0 end
-local function vessel(id,hostile,courier,caravan)
-    local model=courier and Civil.place(caravan and "Caravan" or "Courier",workspace,CFrame.identity,caravan and 1.1 or 1.35) or M.ship(workspace,id,hostile)
+local function fittings(key,id)
+    local n=key or 0
+    local l={hold=n%10,hp=math.floor(n/10)%10,speed=math.floor(n/100)%10,
+        shield=math.floor(n/1000)%10,gun=math.floor(n/10000)%10}
+    if n>=100000 then
+        if id==3 then l.scanner=1 elseif id==4 then l.hold=4 elseif id==5 then l.hp=4 end
+    end
+    return l
+end
+local function vessel(id,hostile,courier,caravan,variant,fit)
+    local model=courier and Civil.place(caravan and "Caravan" or "Courier",workspace,CFrame.identity,caravan and 1.1 or 1.35) or M.ship(workspace,id,hostile,fittings(fit,id),variant)
     local obj={model=model,id=id,parts={},lights={},trails={},fade=0}
     for _,v in ipairs(model:GetDescendants()) do
         if v:IsA("BasePart") then
@@ -150,10 +163,13 @@ local function sync(list)
     for _,e in ipairs(list) do
         if e.id=="p"..player.UserId or (e.mode or "space")~=mode or (e.pos-snap.pos).Magnitude>3200 then continue end
         local obj=others[e.id]
-        local id=e.ship or (e.id==3 and 5 or 2)
-        if not obj or obj.id~=id then
+        local id=e.ship or e.hull or 2
+        -- Variant is separate from network id, which belongs to a patrol slot.
+        local variant=not e.ship and (e.variant or ((e.id==1 or e.id==2) and 1 or e.id==3 and 2 or e.id==4 and 3 or 4)) or nil
+        if not obj or obj.id~=id or obj.fit~=e.fit or obj.variant~=variant then
             if obj then obj.model:Destroy() end
-            obj=vessel(id,not e.ship,e.courier,e.id=="cargo2")
+            obj=vessel(id,not e.ship,e.courier,e.id=="cargo2",variant,e.fit)
+            obj.fit,obj.variant=e.fit,variant
         end
         obj.goal=CFrame.lookAt(e.pos,e.pos+e.dir)
         obj.pose=obj.pose or obj.goal
@@ -163,13 +179,17 @@ local function sync(list)
     others=current
 end
 
-remote.OnClientEvent:Connect(function(state,list,effects)
+local function apply(state,list,effects)
     snap,contacts=state,list
     receivedAt=os.clock()
-    if shipId~=snap.p.ship then
+    Fx.state(state,list)
+    local stamp=snap.fit or 0
+    if shipId~=snap.p.ship or levelKey~=stamp then
+        levelKey=stamp
         if ship then ship:Destroy() end
         shipId=snap.p.ship
-        ship=M.ship(workspace,shipId,false)
+        ship=M.ship(workspace,shipId,false,fittings(stamp,shipId))
+        if snap.mode=="down" then ship.Parent=nil end
     end
     if mode~=snap.mode or systemId~=snap.p.system then
         sync({})
@@ -183,18 +203,36 @@ remote.OnClientEvent:Connect(function(state,list,effects)
     end
     if mode=="surface" and systemId=="rune" then Scene.signals(snap.p.beacons,snap.scan) end
     sync(mode=="dock" and {} or contacts)
-    Scene.ward(snap.p,mode)
+    Scene.ward(snap.p,mode,snap.now)
     Scene.effects(effects,snap.pos)
     UI.update(snap)
+end
+remote.OnClientEvent:Connect(function(state,list,effects)
+    if systemId and state.p.system~=systemId then
+        if not queued then
+            release()
+            Fx.jump()
+            cut=os.clock()+.85
+        end
+        queued={state,list,effects}
+        return
+    end
+    queued=nil
+    apply(state,list,effects)
 end)
 
 local elapsed,helmBlend=0,0
 Run:BindToRenderStep("PerigeeCamera",Enum.RenderPriority.Camera.Value+5,function(dt)
     local cam=workspace.CurrentCamera
     if not cam then return end
+    if queued and os.clock()>=cut then
+        local packet=queued
+        queued=nil
+        apply(table.unpack(packet))
+    end
     cam.CameraType=Enum.CameraType.Scriptable
     if not snap or not ship then UI.render(cam,contacts) return end
-    local active=(mode=="space" or mode=="surface") and not UI.isMap() and not blocked()
+    local active=not queued and (mode=="space" or mode=="surface") and not UI.isMap() and not blocked()
     if not active and (drag or helm or firing) then release() end
     if helm then
         Input.MouseBehavior=Enum.MouseBehavior.LockCenter
@@ -221,6 +259,7 @@ Run:BindToRenderStep("PerigeeCamera",Enum.RenderPriority.Camera.Value+5,function
         obj.model:PivotTo(obj.pose)
         visibility(obj,dt)
     end
+    local warp=Fx.frame(cam,snap,dt,active and held(key.W)>0,held(key.LeftShift)>0)
     if mode=="dock" then
         local t=os.clock()
         pose=C(0,math.sin(t*1.1)*.27,0)*R(0,math.sin(t*.25)*.21,0)
@@ -235,10 +274,12 @@ Run:BindToRenderStep("PerigeeCamera",Enum.RenderPriority.Camera.Value+5,function
         local pos=axes:PointToWorldSpace(V(0,7-2*helmBlend,24-3*helmBlend))
         cam.CFrame=CFrame.lookAt(pos,axes:PointToWorldSpace(V(0,0,-165)))
         local travel=snap.mode=="space" and math.clamp((snap.speed-340)/600,0,1) or 0
-        local fov=64+math.min(10,snap.speed*.03)+travel*5
+        local fov=64+warp*24+math.min(10,snap.speed*.03)+travel*5
         cam.FieldOfView+=(fov-cam.FieldOfView)*blend
     end
+    cam.CFrame*=CFrame.new(0,0,3*warp)*CFrame.Angles(0,0,.027*warp)
     ship:PivotTo(pose)
+    Fx.scan(ship,snap.research or snap.scan)
     cam.Focus=pose
     UI.render(cam,contacts)
 end)

@@ -60,12 +60,14 @@ local Chapter=(function()
             end)()
             game.ReplicatedStorage.Perigee.Chapter=Chapter
             local function require(x) return x or A end
+local script={Parent={WaitForChild=function() return {click=function() end} end}}
 local UI=(function()
 --UI--
 end)()
 local profile={system="SYSTEM_ID",cells=3,silk=2,completed={},seen={lab=true,jade=true},beacons=1,level={gun=0,hp=0,shield=0,speed=0,hold=0},ship=1,owned={["1"]=true},credits=100,job=1,progress=0,ore=0,kills=0,
 rep={["Артель"]=0,["Дозор"]=0,["Пепел"]=0,["Спектр"]=0}}
-Chapter.restore(profile) local s={p=profile,mode="dock",seq=0,pos=Vector3.zero,storage="session",hp=110,shield=90,armor=55,energy=100,speed=0,ammo=6,mine=0,reload=0}
+profile.survey={window=4,paid=0,samples=0,pass=0,found={}}
+Chapter.restore(profile) local s={now=3600,power=1,p=profile,mode="dock",seq=0,pos=Vector3.zero,storage="session",hp=110,shield=90,armor=55,energy=100,speed=0,ammo=6,mine=0,reload=0}
 local function none() error("Unexpected game action") end
 local issued,index,turned=nil,nil,0 UI.build(function(cmd,n) issued,index=cmd,n end,function() turned+=1 end)
 local root=gui.children[1].children[1]
@@ -197,6 +199,14 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
                 UI.update(s) assert(not tasks.Visible,"completed jobs retained")
                 profile.progress=0 profile.seen.echo=false profile.sail=false profile.ending=nil Chapter.restore(profile)
                 UI.update(s) assert(tasks.Visible)
+                if profile.system=="nacre" then
+                    UI.toggleMap()
+                    verify()["Сигналы  1–4"]()
+                    verify()["К карте"]()
+                    UI.toggleMap()
+                    verify()["V  Баланс"]()
+                    assert(issued=="power")
+                end
                 b["C  Штурвал"]() assert(turned==cases)
                 UI.steering(true) assert(verify()["C  Курсор"]) UI.steering(false)
                 issued=nil

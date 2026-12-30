@@ -10,15 +10,30 @@ const here=dirname(fileURLToPath(import.meta.url))
 const root=dirname(here)
 // Separate WASM heaps for server, UI and input tests. Run sequentially.
 if(process.argv[2]!=='--suite'){
-    const suites=process.argv.includes('--offline-flight')?['server','transit','routes']:['server','layout','controls']
+    const suites=process.argv.includes('--offline-flight')?['server','frontier','storage','transit','routes']:['server','frontier','storage','layout','controls']
     if(process.argv.includes('--extended')&&!suites.includes('routes')) suites.push('transit','routes')
-    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Final.rbxlx'))
+    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Frontier-Pirates.rbxlx'))
+    const failures=[]
     for(const name of suites){
-        execFileSync(process.execPath,[process.argv[1],'--suite',name,file],{stdio:'inherit',windowsHide:true})
+        try {
+            execFileSync(process.execPath,[process.argv[1],'--suite',name,file],{stdio:'inherit',windowsHide:true})
+        } catch { failures.push(name) }
     }
-    process.exit(0)
+    if(failures.length) console.error('Failed suites:',failures.join(', '))
+    process.exit(failures.length ? 1 : 0)
 }
 const suite=process.argv[3]
+const serverCases=['Survey','Commerce','Expedition','Economy','Ward','Postal','PostalTrade']
+// One process per scenario: the Luau WASM heap can retain allocated memory across tests.
+if(suite==='server'){
+    const failures=[]
+    for(const name of ['compile',...serverCases.map(name=>'server:'+name)]){
+        try{execFileSync(process.execPath,[process.argv[1],'--suite',name,process.argv[4]],{stdio:'inherit',windowsHide:true})}
+        catch{failures.push(name)}
+    }
+    if(failures.length) console.error('Failed server scenarios:',failures.join(', '))
+    process.exit(failures.length?1:0)
+}
 const require=createRequire(import.meta.url)
 const luau=require.resolve('luau-web',{paths:[here,join(root,'.local/qa')]})
 const {LuauState}=await import(pathToFileURL(luau))
@@ -91,9 +106,11 @@ async function check(){
         await server('FlightQA',read('tests/FlightQA.server.lua'))
         return server('All routes',fixture('routes.lua'))
     }
-    assert.equal(suite,'server')
-    compile()
-    for(const name of ['Survey','Commerce','Expedition','Economy','Ward','Postal','PostalTrade']){
+    if(suite==='frontier') return server('Frontier',read('tests/Frontier.server.lua'))
+    if(suite==='storage') return server('Storage',insert(fixture('storage.lua'),'--STORAGE--',read('src/Server/Storage.lua')))
+    if(suite==='compile'){compile();return}
+    assert(suite.startsWith('server:')&&serverCases.includes(suite.slice(7)),'Unknown suite: '+suite)
+    for(const name of [suite.slice(7)]){
         let test=read('tests/'+name+'.server.lua')
         if(name==='Ward'){
             const after='print("[Ward] PASS route via 3 systems, full hold, 435 -> 510 -> 540 -> 565")'
@@ -102,7 +119,6 @@ async function check(){
         if(name==='Postal') test=insert(test,'--MOCK-STORAGE--',read('src/Server/Storage.lua'))
         await server(name,test)
     }
-    await server('Storage',insert(fixture('storage.lua'),'--STORAGE--',read('src/Server/Storage.lua')))
 }
 try{
     await check()

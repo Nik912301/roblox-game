@@ -71,13 +71,13 @@ id_ed25519*
 # The only playable release. Keep Studio and test copies local.
 *.rbxl
 *.rbxlx
-!/Perigee-Final.rbxlx
+!/Perigee-Frontier-Pirates.rbxlx
 *.rbxm
 *.rbxlx.*
 *.rbxl.*
 *.rbxmx.lock
 
-# Archives, raw render sources and preview copies. The build reads five WAVs.
+# Archives, raw render sources and preview copies. The build reads nine WAVs.
 *.zip
 *.7z
 *.tar
@@ -96,3 +96,7 @@ id_ed25519*
 !/assets/audio/Dock.wav
 !/assets/audio/UI.wav
 !/assets/audio/Bump.wav
+!/assets/audio/Pressure.wav
+!/assets/audio/Cabin.wav
+!/assets/audio/Warp.wav
+!/assets/audio/Boost.wav

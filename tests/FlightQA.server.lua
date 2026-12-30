@@ -35,13 +35,14 @@ local function run()
     assert(s.dir.X>.3 and s.pos.Y==0)
     local function hit(pos,vel)
         s.pos,s.vel,s.input,s.impactAt=pos,vel,{},nil
-        s.shield=s.stats.shield
+        s.shield,s.armor,s.hp=s.stats.shield,s.stats.armor,s.stats.hp
         step()
-        return s.stats.shield-s.shield
+        return s.stats.shield-s.shield+s.stats.armor-s.armor+s.stats.hp-s.hp
     end
     local wall=hit(V(45,0,-66),V(0,0,100))
     assert(wall>0 and s.vel.Z<0,("station rim %g / %g / %g"):format(wall,s.pos.Z,s.vel.Z))
-    local rock=hit(A.byId.belt.pos+V(0,0,43),V(0,0,-100))
+    local stone=require(game.ReplicatedStorage.Perigee.DebrisField).nacre[1]
+    local rock=hit(stone.pos+V(0,0,stone.size*.7+7),V(0,0,-100))
     assert(rock>wall and s.vel.Z>0,"rock severity")
     local gate=A.byId.gate
     local dir=gate.pos.Unit

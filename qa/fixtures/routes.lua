@@ -70,3 +70,29 @@ assert(covered>=220 and errors[math.ceil(#errors*.9)]<2,"ETA coverage or accurac
 for route,worst in pairs(outliers) do print(("ETA deviation: %s %.1f"):format(route,worst)) end
 print(("PASS ETA on %d routes, %d samples: median %.2f s, p90 %.2f s, worst %.2f s"):format(covered,#errors,errors[math.ceil(#errors*.5)],errors[math.ceil(#errors*.9)],errors[#errors]))
 print(("PASS %d routes, no damaging impacts, longest %.1f s"):format(count,longest))
+
+-- Include the slow hauler, max hold penalty, heavy armour and solar sail.
+local safeTrips=0
+for hull=1,5 do
+    for _,sail in ipairs({true,false}) do
+        local p=Profile.new()
+        p.ship,p.sail=hull,sail
+        if A.special[hull] then p.special[tostring(hull)]=true end
+        local w=World.new()
+        local s=w:add(30,"protected",p,"test")
+        for _,id in ipairs({"lab","gate","belt","ice","gas"}) do
+            w:command(s,"launch")
+            for _,site in ipairs({A.byId[id],A.byId.port}) do
+                w:command(s,"nav",site.index)
+                for _=1,2500 do
+                    w:step(1/30)
+                    assert(s.mode~="down" and not s.impactAt and s.shield==s.stats.shield,"unsafe "..id)
+                    if not s.nav then break end
+                end
+                assert(not s.nav and A.near(s.pos)==site,"stalled "..hull.."/"..id)
+                safeTrips+=1
+            end
+        end
+    end
+end
+print(("PASS %d round-trip legs: all hulls, with and without sail, no forced encounters"):format(safeTrips))

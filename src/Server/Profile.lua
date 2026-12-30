@@ -7,6 +7,9 @@ function Profile.new()
         ship=1,owned={["1"]=true},credits=100,ore=0,cells=0,silk=0,system=A.active,beacons=0,sail=false,level={gun=0,shield=0,speed=0,hp=0,hold=0},
         rep={["Дозор"]=0,["Спектр"]=0,["Артель"]=0,["Пепел"]=0},seen={},completed={},kills=0,relic=false,job=1,progress=0}
     p.visits={}
+    p.bounties={}
+    p.special={}
+    p.survey={window=0,paid=0,found={},samples=0,pass=0}
     Chapter.restore(p)
     return p
 end
@@ -20,10 +23,32 @@ function Profile.read(data)
     if data==nil then return p end
     assert(type(data)=="table" and (data.version==1 or data.version==2),"Unknown profile")
     p.rev=uint(data.rev,1e12)
+    for id in pairs(A.special) do
+        local k=tostring(id)
+        if type(data.special)=="table" and data.special[k]==true and data.owned[k] then p.special[k]=true end
+    end
+    local q=data.survey
+    if type(q)=="table" then
+        local r=p.survey
+        r.window=uint(q.window,A.window(os.time()))
+        r.paid=uint(q.paid,60)
+        r.samples=uint(q.samples,2)
+        r.pass=uint(q.pass,os.time()+300)
+        r.coupon=q.coupon==true
+        for _,row in ipairs(A.signals) do
+            if type(q.found)=="table" and q.found[row.id]==true then r.found[row.id]=true end
+        end
+    end
     p.mail,p.crossed=data.mail==true,data.crossed==true
     p.mailAt,p.collectAt=uint(data.mailAt,1e11),uint(data.collectAt,1e11)
     p.credits=uint(data.credits,1e9)
     p.kills=uint(data.kills,1e9)
+    for i=1,#A.enemies do
+        local k=tostring(i)
+        if type(data.bounties)=="table" then
+            p.bounties[k]=math.min(os.time()+(A.enemies[i].cooldown or A.payCooldown),uint(data.bounties[k],1e11))
+        end
+    end
     for i in ipairs(A.ships) do
         if data.owned[tostring(i)]==true then p.owned[tostring(i)]=true end
     end
@@ -50,8 +75,11 @@ function Profile.read(data)
     Chapter.restorePost(p,data.postal)
     p.relic=data.relic==true
     local oldHold=({12,8,22,50,18})[p.ship]+p.level.hold*6
+    -- V2 saves may predate smaller per-hull caps. Grandfather only
+    -- cargo actually on board, never grant new space for purchases.
+    local previous=({12,8,18,32,18})[p.ship]+math.min(4,p.level.hold)*2
     local base=A.stats(p).hold
-    local cap=math.max(base,data.version==1 and oldHold or uint(data.legacyHold,74))
+    local cap=math.max(base,data.version==1 and oldHold or math.max(previous,uint(data.legacyHold,74)))
     cap-=A.reserved(p)
     for _,good in ipairs(A.goods) do
         p[good.key]=uint(data[good.key],cap)
@@ -112,11 +140,35 @@ function Profile.loadCargo(p,k,n,cost)
 end
 
 function Profile.repair(s)
-    if s.mode=="down" or s.mode=="dock" then return 0 end
+    if s.mode=="down" or s.mode=="dock" or s.p.ship==1 then return 0 end
     local bill=math.ceil(.35*(s.stats.hp-s.hp)+.15*(s.stats.armor-s.armor))
     local paid=math.clamp(bill,0,math.min(60,math.max(0,s.p.credits-30)))
     s.p.credits-=paid
     return paid
+end
+
+-- The scan timer lives on the server pilot. Only a completed scan can
+-- reach this transaction. Save the window and its rewards together.
+function Profile.find(p,index,mode,pos,now)
+    local row=A.signals[index]
+    if not row or mode~="space" or p.system~="nacre" or A.surveyAt(A.system,pos)~=row or not A.available(row,now) then return end
+    local q=p.survey
+    local window=A.window(now)
+    if q.window>window then return end
+    if q.window~=window then q.window,q.paid,q.found=window,0,{} end
+    if q.found[row.id] then return "Уже изучено" end
+    local paid=math.min(row.credits,60-q.paid)
+    p.credits+=paid
+    q.paid+=paid
+    q.found[row.id]=true
+    p.seen[row.id]=true
+    if index==1 then q.pass=now+300 end
+    if index==3 then p.relic=true end
+    if index>=3 and not q.coupon then
+        q.samples+=index-2
+        if q.samples>=3 then q.samples=0 q.coupon=true end
+    end
+    return row.log.."  /  +"..paid.." кр."..(q.coupon and "  •  скидка 60" or "")
 end
 
 function Profile.port(p,action,index)
@@ -145,12 +197,21 @@ function Profile.port(p,action,index)
         p.credits+=A.expeditionReward
         Profile.rep(p,"Спектр",5)
         return "Гелиопарус установлен  /  +"..A.expeditionReward.." кр.  •  Спектр +5"
+    elseif action=="special" then
+        local spec=A.special[p.ship]
+        if not spec or index~=p.ship or A.specialized(p,p.ship) then return "Нет свободного профильного слота" end
+        local price=spec.price-(p.survey.coupon and 60 or 0)
+        if p.credits<price then return "Не хватает кредитов" end
+        p.credits-=price
+        p.special[tostring(p.ship)]=true
+        p.survey.coupon=false
+        return spec.name.."  /  "..spec.info
     elseif action=="upgrade" then
         local m=A.modules[index]
-        if not m then return end
+        if not m or A.maxLevel(m,p.ship)==0 then return "Нет совместимого слота" end
         local n=p.level[m.key]
         local price=A.cost(m,n)
-        if n>=A.maxLevel(m) then return "Максимальный уровень" end
+        if n>=A.maxLevel(m,p.ship) then return "Максимальный уровень" end
         if p.credits<price then return "Не хватает кредитов" end
         p.credits-=price
         p.level[m.key]+=1
@@ -158,7 +219,7 @@ function Profile.port(p,action,index)
     elseif action=="ship" then
         local ship=A.ships[index]
         if not ship then return end
-        if ship.hold+p.level.hold*2<A.cargo(p) then return "Сначала разгрузите трюм" end
+        if A.capacity(p,index)<A.cargo(p) then return "Сначала разгрузите трюм" end
         local key=tostring(index)
         if not p.owned[key] then
             if p.credits<ship.price then return "Не хватает кредитов" end

@@ -6,7 +6,7 @@ local Atlas = {active="nacre", galaxies={
 }}
 Atlas.systems = {
     nacre = {
-        galaxy="veil", name="Нейра", edge=6600, safe=530,
+        galaxy="veil", name="Нейра", edge=6600, safe=700,
         sites={
             {id="port", name="Гавань", tag="СТАНЦИЯ", pos=Vector3.zero, radius=175, stop=130, desc="Свободный порт  •  ремонт и перевооружение"},
             {id="rift", name="Разлом", tag="ПАТРУЛЬ", pos=V(0,20,-1330), radius=440, stop=290, desc="Синдикат Пепла  •  два перехватчика"},
@@ -104,9 +104,12 @@ end
 Atlas.system=Atlas.systems[Atlas.active]
 Atlas.byId=Atlas.system.byId
 function Atlas.near(pos,system)
-    for _,s in ipairs((system or Atlas.system).sites) do
+    local sys=system or Atlas.system
+    for _,s in ipairs(sys.sites) do
         if (pos-s.pos).Magnitude<=s.radius then return s end
     end
+    local row=Atlas.surveyAt(sys,pos)
+    return row and row.site
 end
 
 -- One arrival threshold for the autopilot and the distance shown to the pilot.
@@ -116,12 +119,23 @@ function Atlas.arrivalRadius(site)
 end
 
 -- Speed envelope shared by the actual flight controller and the local ETA projection.
+function Atlas.cruise(speed,sail)
+    return speed*(sail and 1.525 or 1.22)
+end
+-- Same response for scalar ETA simulation and vector flight. Four seconds
+-- from rest to full open-space cruise. Navigation keeps its braking authority.
+function Atlas.response(current,desired,base,boost,dt)
+    local blend=1-math.exp(-dt*5)
+    if desired<=current then return blend end
+    local rate=base*2.35/4*(boost and 1.22 or 1)
+    return math.min(blend,rate*dt/(desired-current))
+end
 function Atlas.driveLimit(base,clear,limit,boost)
     local f=math.clamp((clear-75)/655,0,1)
     local ramp=f*f*(3-2*f)
-    local top=math.min(base*(1+1.85*ramp),1250)
+    local top=math.min(base*(1+1.35*ramp),950)
     if ramp>.55 and top<limit then
-        if boost then return math.min(top*(1+.34*ramp),1500),"boost" end
+        if boost then return math.min(top*(1+.24*ramp),1130),"boost" end
         return top,"cruise"
     end
     return top,nil
@@ -147,14 +161,14 @@ function Atlas.transit(s,stats)
     local closing=s.vel:Dot(delta.Unit)
     if closing<1 or closing<s.speed*.85 then return left,phase end
     local gap=delta.Magnitude-dest.stop
-    local base=stats.speed*(s.p.sail and 1.6875 or 1.35)
+    local base=Atlas.cruise(stats.speed,s.p.sail)
     local charge=s.drive=="boost" and s.energy or 0
     local step=.1
-    local response=1-math.exp(-5*step)
-    for i=1,450 do
+    for i=1,750 do
         local top,drive=Atlas.driveLimit(base,gap,math.huge,charge>1)
         if drive=="boost" then charge-=28*step end
-        closing+=(math.min(top,gap*2.5)-closing)*response
+        local desired=math.min(top,gap*2.5)
+        closing+=(desired-closing)*Atlas.response(closing,desired,base,drive=="boost",step)
         gap-=closing*step
         if gap<=stop-dest.stop then
             return left,phase,math.max(1,math.round(i*step))
@@ -164,25 +178,36 @@ function Atlas.transit(s,stats)
 end
 
 Atlas.ships={
-    {name="Стриж",kind="Истребитель",price=0,speed=180,turn=2.1,hp=110,armor=55,shield=90,gun=18,hold=12},
-    {name="Шило",kind="Перехватчик",price=1350,speed=264,turn=2.95,hp=85,armor=36,shield=85,gun=23,hold=8},
-    {name="Лоцман",kind="Разведчик",price=2200,speed=225,turn=2.3,hp=135,armor=60,shield=148,gun=18,hold=18},
-    {name="Баржа",kind="Транспорт",price=4200,speed=146,turn=1.45,hp=168,armor=132,shield=120,gun=20,hold=32},
-    {name="Оплот",kind="Тяжёлый",price=4900,speed=138,turn=1.34,hp=234,armor=178,shield=162,gun=34,hold=18},
+    {name="Стриж",kind="Истребитель",price=0,speed=164,turn=2.7,hp=78,armor=0,shield=28,gun=10,hold=12,rockets=0,caps={gun=1,shield=1,speed=1,hp=1,hold=1}},
+    {name="Шило",kind="Перехватчик",price=1350,speed=248,turn=3.2,hp=90,armor=0,shield=70,gun=20,hold=8,rockets=4,caps={gun=4,shield=2,speed=3,hp=2,hold=0}},
+    {name="Лоцман",kind="Разведчик",price=2200,speed=208,turn=2.35,hp=125,armor=0,shield=115,gun=16,hold=18,rockets=2,caps={gun=2,shield=3,speed=2,hp=2,hold=2}},
+    {name="Баржа",kind="Транспорт",price=4200,speed=78,turn=0.95,hp=185,armor=120,shield=105,gun=11,hold=40,rockets=0,caps={gun=1,shield=2,speed=1,hp=3,hold=3}},
+    {name="Оплот",kind="Тяжёлый",price=4900,speed=128,turn=1.4,hp=228,armor=175,shield=155,gun=30,hold=14,rockets=6,caps={gun=4,shield=3,speed=1,hp=3,hold=1}},
 }
 Atlas.modules={
     {key="gun",name="Лазеры",base=240,step=5,unit="урон"},
     {key="shield",name="Генератор щита",base=240,step=18,unit="щит"},
     {key="speed",name="Двигатели",base=260,step=18,unit="скорость"},
-    {key="hp",name="Обшивка",base=220,step=24,unit="корпус"},
+    {key="hp",name="Обшивка",base=220,step=24,armor=16,unit="корпус"},
     {key="hold",name="Трюм",base=380,step=2,unit="мест"},
 }
 function Atlas.cost(m,level) return m.base*(level+1) end
 function Atlas.stats(p)
     local stats=table.clone(Atlas.ships[p.ship])
-    for _,m in ipairs(Atlas.modules) do stats[m.key]+=p.level[m.key]*m.step end
+    for _,m in ipairs(Atlas.modules) do
+        local level=math.min(p.level[m.key],stats.caps[m.key])
+        stats[m.key]+=level*m.step
+        -- Plating is a distinct damage pool, not part of structural HP.
+        -- It is unlocked by the paid hull upgrade on lightweight ships.
+        stats.armor+=level*(m.armor or 0)
+    end
     stats.hold=Atlas.hold(p,p.ship)
     if p.relic then stats.gun+=3 end
+    if Atlas.specialized(p,p.ship) then
+        local mod=Atlas.special[p.ship]
+        stats.speed-=mod.penalty or 0
+        stats.armor+=mod.armor or 0
+    end
     return stats
 end
 Atlas.jobs={
@@ -190,14 +215,199 @@ Atlas.jobs={
     {id="ore",name="Сырьё для верфи",faction="Артель",goal=6,reward=55,site="belt",desc="Для анализа обломков добудьте 6 т руды"},
     {id="scan",name="Полярное сияние",faction="Спектр",goal=1,reward=65,site="ice",desc="Инея хранит голос. Возьмите образец"},
 }
-Atlas.enemies={
-    {name="Оса 01",home=Atlas.byId.rift.pos+V(-46,-8,140),speed=102,hp=72,shield=38,armor=16,dmg=8,reward=280},
-    {name="Оса 02",home=Atlas.byId.rift.pos+V(155,42,-160),speed=115,hp=90,shield=44,armor=18,dmg=9,reward=300},
-    {name="Корсар",home=Atlas.byId.wreck.pos+V(-10,50,-110),speed=124,hp=185,shield=95,armor=40,dmg=15,reward=490},
+-- Five story slots retain their IDs and encounter rules. Optional pirate
+-- sectors are isolated from the protected trade lanes in all three systems.
+Atlas.payCooldown=180
+Atlas.warningTime=4
+Atlas.patrols={
+    {id="rift",name="Разлом",pos=Atlas.byId.rift.pos,r=440},
+    {id="wreck",name="Остов",pos=Atlas.byId.wreck.pos,r=360},
+    {id="beltOuter",name="Отвал",pos=V(2150,380,-940)*Atlas.spacing,r=240},
+    {id="gasOuter",name="Бастион",pos=V(4100,-520,-3200)*Atlas.spacing,r=420},
+    {id="ashPass",name="Тропа Пепла",system="nacre",pos=V(1400,0,550)*Atlas.spacing,r=1050,risk=2,optional=true},
+    {id="ashPort",name="Тайная гавань",system="nacre",pos=V(-2200,0,1500)*Atlas.spacing,r=1250,risk=3,optional=true,base=true},
+    {id="ashCitadel",name="Форт Пепла",system="nacre",pos=V(2600,0,1900)*Atlas.spacing,r=1450,risk=4,optional=true,base=true},
+    {id="thalasRaid",name="Тихий рейд",system="thalas",pos=V(2250,0,1250)*Atlas.spacing,r=1000,risk=2,optional=true},
+    {id="thalasCache",name="Тайник стаи",system="thalas",pos=V(-1800,0,1550)*Atlas.spacing,r=1300,risk=3,optional=true,base=true},
+    {id="runeWatch",name="Дальний дозор",system="rune",pos=V(2700,0,-800)*Atlas.spacing,r=1250,risk=3,optional=true},
+    {id="runeDen",name="Логово мародёров",system="rune",pos=V(-1700,0,-1600)*Atlas.spacing,r=1450,risk=4,optional=true,base=true},
 }
+for _,zone in ipairs(Atlas.patrols) do zone.system=zone.system or "nacre" end
+Atlas.enemies={
+    {name="Оса 01",zone=1,hull=2,offset=V(-46,-8,140),speed=102,hp=54,shield=16,armor=10,dmg=5,reward=30},
+    {name="Оса 02",zone=1,hull=2,offset=V(155,42,-160),speed=115,hp=70,shield=25,armor=15,dmg=7,reward=40},
+    {name="Корсар",zone=2,hull=5,offset=V(-10,50,-110),speed=124,hp=160,shield=80,armor=50,dmg=13,reward=95},
+    {name="Сборщик",zone=3,hull=4,offset=V(0,0,0),speed=84,hp=98,shield=38,armor=24,dmg=9,reward=55},
+    {name="Хранитель",zone=4,hull=3,offset=V(0,0,0),speed=98,hp=220,shield=110,armor=90,dmg=17,reward=125},
+}
+-- Distinct profiles are not scaled copies: interceptors close fast and orbit,
+-- raiders maintain firing distance, wardens defend their anchor, scouts flank.
+local roles={
+    interceptor={variant=1,hull=2,speed=132,hp=56,shield=18,armor=5,dmg=5,rate=1.5,reach=465,orbit=155,detect=1050,reward=22},
+    raider={variant=2,hull=5,speed=104,hp=96,shield=32,armor=22,dmg=9,rate=1.9,reach=600,orbit=380,detect=900,reward=32},
+    warden={variant=3,hull=3,speed=82,hp=156,shield=56,armor=48,dmg=13,rate=2.5,reach=640,orbit=420,detect=760,reward=46},
+    ambusher={variant=4,hull=2,speed=118,hp=78,shield=25,armor=12,dmg=7,rate=1.65,reach=500,orbit=230,detect=1100,reward=27},
+}
+local crews={
+    {zone=5,name="Пепел",roles={"interceptor","ambusher"}},
+    {zone=6,name="Контрабандист",roles={"raider","interceptor","warden"}},
+    {zone=7,name="Форт",roles={"warden","raider","ambusher"}},
+    {zone=8,name="Налётчик",roles={"ambusher","interceptor"}},
+    {zone=9,name="Стая",roles={"raider","interceptor","warden"}},
+    {zone=10,name="Дозорный",roles={"warden","ambusher"}},
+    {zone=11,name="Мародёр",roles={"raider","warden","interceptor"}},
+}
+for _,crew in ipairs(crews) do
+    local leader=#Atlas.enemies+1
+    for n,role in ipairs(crew.roles) do
+        local spec=table.clone(roles[role])
+        local phase=n*math.pi*2/#crew.roles
+        spec.name=crew.name.." "..({"I","II","III"})[n]
+        spec.zone,spec.role,spec.leader,spec.delay,spec.cooldown=crew.zone,role,leader,(n-1)*5,900
+        spec.offset=V(math.cos(phase)*390,(n-2)*65,math.sin(phase)*390)
+        table.insert(Atlas.enemies,spec)
+    end
+end
+for i,spec in ipairs(Atlas.enemies) do
+    spec.home=Atlas.patrols[spec.zone].pos+spec.offset
+    spec.variant=spec.variant or ({1,1,2,3,3})[i]
+end
+Atlas.optionalEncounterCap=6
+Atlas.special={
+    [3]={name="Сканер",price=320,info="Быстрее исследует сигналы"},
+    [4]={name="Контейнеры",price=760,penalty=6,info="+4 т, −6 м/с"},
+    [5]={name="Бронеплиты",price=620,penalty=6,armor=55,info="+55 брони, −6 м/с"},
+}
+function Atlas.specialized(p,id)
+    return p.special and p.special[tostring(id)]==true
+end
+Atlas.power={
+    {name="Баланс",split="34/33/33",regen=1,accel=1,cost=4},
+    {name="Щит",split="50/25/25",regen=1.25,accel=.9,cost=5},
+    {name="Тяга",split="25/50/25",regen=.8,accel=1.2,cost=5},
+    {name="Огонь",split="25/25/50",regen=.8,accel=.9,cost=3},
+}
+-- Survey targets reuse the two charted encounters. Other signals have
+-- navigation indices outside the original 1..8 table of saved routes.
+Atlas.signals={
+    {id="rift",zone=1,label="Неизвестный сигнал",duration=3,credits=10,log="Открыт проход к Гавани"},
+    {id="beltOuter",zone=3,label="Обломки каравана",duration=4,credits=20,log="Найдены ремонтные пластины"},
+    {id="wreck",zone=2,label="Покинутая станция",duration=5,credits=30,log="Журнал экипажа • рейс 07"},
+    {id="gasOuter",zone=4,label="Редкая аномалия",duration=6,credits=40,log="Спектр • световое эхо"},
+}
+Atlas.signalById={}
+for _,sys in pairs(Atlas.systems) do
+    sys.courses=table.clone(sys.sites)
+end
+for n,row in ipairs(Atlas.signals) do
+    local zone=Atlas.patrols[row.zone]
+    zone.risk=n
+    row.risk=n
+    row.pos=zone.pos
+    row.site=Atlas.byId[row.id] or {id=row.id,index=100+n,pos=row.pos,radius=190,stop=126,tag="СИГНАЛ",name=zone.name}
+    Atlas.system.courses[row.site.index]=row.site
+    Atlas.byId[row.id]=row.site
+    Atlas.signalById[row.id]=row
+end
+-- Optional sites get stable course indices without becoming survey rewards or
+-- commercial destinations. This avoids changing old saved quest indices.
+for i,zone in ipairs(Atlas.patrols) do
+    if zone.optional then
+        local site={id=zone.id,index=110+i,pos=zone.pos,radius=zone.r,stop=zone.base and 400 or 290,tag="ПИРАТЫ",name=zone.name,pirate=true}
+        local sys=Atlas.systems[zone.system]
+        zone.site=site
+        sys.courses[site.index]=site
+        sys.byId[site.id]=site
+    end
+end
+function Atlas.pirateAt(sys,pos)
+    for _,zone in ipairs(Atlas.patrols) do
+        if zone.optional and zone.system==sys.id and (pos-zone.pos).Magnitude<=zone.r then return zone end
+    end
+end
+function Atlas.window(now) return math.floor(now/900) end
+function Atlas.available(row,now)
+    return row.risk~=4 or Atlas.window(now)%4==0
+end
+function Atlas.duration(p,row)
+    return p.ship==3 and Atlas.specialized(p,3) and math.max(2,math.ceil(row.duration*.65)) or row.duration
+end
+function Atlas.surveyAt(sys,pos)
+    if sys.id~="nacre" then return end
+    for _,row in ipairs(Atlas.signals) do
+        if (row.pos-pos).Magnitude<=row.site.radius then return row end
+    end
+end
+function Atlas.clearLane(pos,x,y)
+    local axis=y-x
+    local d=pos-x
+    local t=math.clamp(d:Dot(axis)/axis:Dot(axis),0,1)
+    return (pos-(x+axis*t)).Magnitude<220
+end
+function Atlas.portSafe(sys) return sys.peaceful and 700 or sys.safe end
+function Atlas.safeLane(sys,pos)
+    if pos.Magnitude<=Atlas.portSafe(sys) then return true end
+    local h=sys.byId
+    if sys.peaceful then
+        -- All charted trade and story routes remain safe, even near a pirate
+        -- pocket. The sector markers are intentionally not in sys.sites.
+        for i,site in ipairs(sys.sites) do
+            if (pos-site.pos).Magnitude<=700 then return true end
+            for j=1,i-1 do
+                if Atlas.clearLane(pos,site.pos,sys.sites[j].pos) then return true end
+            end
+        end
+    else
+        if Atlas.clearLane(pos,h.lab.pos,h.gate.pos) then return true end
+        for _,site in ipairs(sys.sites) do
+            if (site==h.lab or site==h.gate or site==h.ice or site==h.belt) and Atlas.clearLane(pos,h.port.pos,site.pos) then return true end
+            if (site.to or site.id=="lab") and (pos-site.pos).Magnitude<=700 then return true end
+        end
+    end
+    return false
+end
+function Atlas.protected(sys,pos)
+    if Atlas.safeLane(sys,pos) then return true end
+    if not sys.peaceful then return false end
+    -- Regions described as peaceful still have optional, well-marked pockets.
+    for _,zone in ipairs(Atlas.patrols) do
+        if zone.optional and zone.system==sys.id and (pos-zone.pos).Magnitude<=zone.r+1700 then return false end
+    end
+    return true
+end
+
+-- Predict the closest point on the current velocity segment. Do not
+-- warn pilots flying parallel to, or away from, the danger area.
+function Atlas.warning(p,pos,velocity,now)
+    local sys=Atlas.systems[p.system]
+    if not sys or Atlas.safeLane(sys,pos) then return end
+    local factor=p.ship==3 and 1.5 or 1
+    local closest,when,risk,seconds
+    for _,z in ipairs(Atlas.patrols) do
+        if z.system~=sys.id or (not z.optional and not Atlas.available(Atlas.signals[z.risk],now)) then continue end
+        local d=z.pos-pos
+        if d.Magnitude<=z.r then return z.name,true,z.risk end
+        local t=math.clamp(d:Dot(velocity)/math.max(1,velocity:Dot(velocity)),0,Atlas.warningTime*factor)
+        if ((d-velocity*t).Magnitude<=z.r+90 or d.Magnitude<=z.r+320*factor) and (not when or t<when) then
+            closest,when,risk=z.name,t,z.risk
+            local speed=velocity.Magnitude
+            local along=speed>0 and d:Dot(velocity)/speed or 0
+            local gap=z.r*z.r-d:Dot(d)+along*along
+            seconds=along>0 and gap>=0 and math.ceil((along-math.sqrt(gap))/speed) or nil
+        end
+    end
+    return closest,false,risk,seconds
+end
 Atlas.range=770
 Atlas.rocketRange=1000
-Atlas.rockets=6
+-- A five-digit appearance key contains active levels only, in module order.
+function Atlas.loadout(p)
+    local key=0
+    for _,m in ipairs(Atlas.modules) do
+        key=key*10+math.min(p.level[m.key],Atlas.maxLevel(m,p.ship))
+    end
+    return key+(Atlas.specialized(p,p.ship) and 100000 or 0)
+end
 Atlas.goods={{key="ore",name="Кобальт"},{key="cells",name="Батареи"},{key="silk",name="Биошёлк"}}
 function Atlas.reserved(p)
     local q=p.postal
@@ -222,15 +432,21 @@ Atlas.beacons={
 }
 Atlas.scanSeconds=3
 Atlas.expeditionReward=180
-Atlas.discoveries={lab=30,jade=45,gas=40,wreck=85}
+Atlas.discoveries={lab=30,jade=45,gas=40}
 Atlas.jobIndex={}
 for i,job in ipairs(Atlas.jobs) do
     assert(not Atlas.jobIndex[job.id],"duplicate job")
     Atlas.jobIndex[job.id]=i
 end
-function Atlas.maxLevel(m) return m.key=="gun" and 4 or 3 end
+function Atlas.maxLevel(m,ship)
+    return Atlas.ships[ship].caps[m.key] or 0
+end
+function Atlas.capacity(p,ship)
+    local spec=Atlas.ships[ship]
+    return spec.hold+math.min(spec.caps.hold,p.level.hold)*2+(ship==4 and Atlas.specialized(p,ship) and 4 or 0)
+end
 function Atlas.hold(p,ship)
-    return math.max(Atlas.ships[ship].hold+p.level.hold*2,p.legacyHold or 0)
+    return math.max(Atlas.capacity(p,ship),p.legacyHold or 0)
 end
 
 -- A pilot can leave the expedition and resume from any system.

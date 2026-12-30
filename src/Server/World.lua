@@ -12,10 +12,11 @@ function World.new(id,network)
     local system=A.systems[id or A.active]
     local w=setmetatable({time=0,system=system,network=network,enemies={},players={},missiles={},effects={}},World)
     w.zones,w.haulers=Obstacles.forSystem(system),{}
-    if system.peaceful then
-        Collisions.traffic(w)
-    else
-        for i in ipairs(A.enemies) do w.enemies[i]=Combat.spawn(i,0) end
+    if system.peaceful then Collisions.traffic(w) end
+    -- Dense stable IDs simplify contacts, rewards and saved bounty timers.
+    -- Only slots belonging to this system may ever become active.
+    for i,spec in ipairs(A.enemies) do
+        w.enemies[i]={id=i,spec=spec,hp=0,pos=spec.home,respawn=0}
     end
     return w
 end
@@ -71,6 +72,8 @@ local function jump(w,s,gate)
     w.players[s.id]=nil
     dest.players[s.id]=s
     s.world,s.p.system=dest,gate.to
+    s.target,s.track,s.lock,s.drive=nil,false,0,nil
+    s.research=nil
     s.p.crossed=true
     s.nextJump=dest.time+3
     s.vel,s.dir=Vector3.zero,-arrival.pos.Unit
@@ -98,6 +101,47 @@ local function scanBeacon(w,s)
     end
 end
 
+local function account(s,cmd,arg)
+    if not s.port then
+        if cmd=="find" then return Profile.find(s.p,arg,s.mode,s.pos,os.time()) end
+        if cmd=="postal" then return Chapter.deliver(s.p,s.mode,s.pos,arg) end
+        if cmd=="ward" then return Chapter.perform(s.p,s.mode,s.pos,arg) end
+        return Profile.port(s.p,cmd,arg)
+    end
+    s.saving=true
+    local ok,result=pcall(s.port,cmd,arg)
+    s.saving=nil
+    return if ok then result else "Не удалось обработать заявку"
+end
+
+local function scanning(w,s,row)
+    return row and s.mode=="space" and not s.nav and s.vel.Magnitude<=A.surveySpeed
+        and A.available(row,os.time()) and A.surveyAt(w.system,s.pos)==row
+end
+
+local function research(w,s,row)
+    local p=s.p
+    local now=os.time()
+    if not A.available(row,now) then w:note(s,"Аномалия откроется через "..math.ceil((3600-now%3600)/60).." мин") return end
+    if row.risk==3 and not w.enemies[3].cleared then w:note(s,"Остов охраняет Корсар") return end
+    if p.survey.window==A.window(now) and p.survey.found[row.id] then w:note(s,"Уже изучено  /  "..row.log) return end
+    if not scanning(w,s,row) then w:note(s,"X  /  остановитесь у сигнала") return end
+    if s.research~=row then
+        s.research,s.started=row,w.time
+        if row.risk==4 then w.guardUntil=w.time+30 end
+        w:note(s,"Сканирование  /  удерживайте позицию")
+        return
+    end
+    if w.time-s.started<A.duration(p,row) then return end
+    s.research=nil
+    local msg=account(s,"find",row.risk)
+    if p.survey.window==A.window(now) and p.survey.found[row.id] then
+        if row.risk==2 and s.mode=="space" then s.armor=math.min(s.stats.armor,s.armor+12) end
+        s.stats=A.stats(p)
+    end
+    if msg then w:note(s,msg) end
+end
+
 function World:interact(s)
     local p=s.p
     if s.mode=="surface" then
@@ -112,8 +156,14 @@ function World:interact(s)
         self:note(s,"Во льду записан голос наставницы  /  H на орбиту")
         return
     end
+    local row=A.surveyAt(self.system,s.pos)
+    if row then research(self,s,row) return end
     local site=A.near(s.pos,self.system)
-    if not site then self:note(s,"Нет объектов рядом  /  M откроет карту") return end
+    if not site then
+        local pirate=A.pirateAt(self.system,s.pos)
+        self:note(s,pirate and "Пиратская зона  /  Z захват цели  •  H уход" or "Нет объектов рядом  /  M откроет карту")
+        return
+    end
     local id=site.id
     if id=="port" then self:dock(s)
     elseif site.to then jump(self,s,site)
@@ -143,10 +193,7 @@ function World:interact(s)
         Profile.progress(p,"ore",count)
         self:effect("laser",s.pos,site.pos)
         self:note(s,"Кобальт  +"..count.."  /  повтор через 12 с")
-    elseif id=="rift" then
-        self:note(s,"TAB захват  /  ЛКМ огонь  /  R ракета")
     elseif p.seen[id] then self:note(s,"Объект уже изучен")
-    elseif id=="wreck" and self.enemies[3].hp>0 then self:note(s,"Уничтожьте Корсара, чтобы вскрыть трюм")
     else
         local reward=A.discoveries[id]
         if not reward then return end
@@ -157,29 +204,22 @@ function World:interact(s)
             self:note(s,"Голос наставницы  /  ключ и +30 кр.  •  J к Вратам")
         elseif id=="jade" then
             self:note(s,"Координаты Кромки  /  +45 кр.  •  J к Арке → F")
-        elseif id=="wreck" then
-            p.relic=true
-            s.stats=A.stats(p)
-            self:note(s,"Установлена призма  /  +3 урона  •  +85 кр.")
         else self:note(s,"Спектр записан  /  +"..reward.." кр.") end
     end
-end
-
-local function account(s,cmd,arg)
-    if not s.port then
-        if cmd=="postal" then return Chapter.deliver(s.p,s.mode,s.pos,arg) end
-        if cmd=="ward" then return Chapter.perform(s.p,s.mode,s.pos,arg) end
-        return Profile.port(s.p,cmd,arg)
-    end
-    s.saving=true
-    local ok,result=pcall(s.port,cmd,arg)
-    s.saving=nil
-    return if ok then result else "Не удалось обработать заявку"
 end
 
 function World:command(s,cmd,arg)
     if type(cmd)~="string" or s.mode=="down" or s.saving then return end
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg<1 or arg>128 then arg=0 end
+    if cmd=="find" then return end -- internal claim, never accept a remote index
+    if cmd=="power" then
+        if s.mode~="space" or self.time<(s.switchAt or 0) then return end
+        s.power=(s.power or 1)%#A.power+1
+        s.switchAt=self.time+8
+        local power=A.power[s.power]
+        self:note(s,power.name.."  /  щит • тяга • огонь  "..power.split)
+        return
+    end
     if cmd=="ward" or cmd=="postal" then
         local msg=account(s,cmd,arg)
         if msg then self:note(s,msg) end
@@ -242,8 +282,10 @@ function World:command(s,cmd,arg)
             self:note(s,s.p.system=="rune" and "На орбите  /  J экспедиция  •  H в Ковчег" or "На орбите  /  H вернуться в Гавань")
         end
     elseif cmd=="home" or cmd=="nav" then
-        local site=cmd=="home" and self.system.byId.port or self.system.sites[arg]
+        local site=cmd=="home" and self.system.byId.port or self.system.courses[arg]
         if site then
+            local signal=A.signalById[site.id]
+            if signal and not A.available(signal,os.time()) then self:note(s,"Аномалия пока закрыта") return end
             s.nav,s.track=site.id,false
             s.input={}
             self:note(s,"Автопилот  /  "..site.name.."  •  X отмена")
@@ -253,6 +295,84 @@ function World:command(s,cmd,arg)
         if s.target then s.track=not s.track s.nav=nil else Combat.select(self,s) end
     elseif cmd=="rocket" then Combat.missile(self,s)
     end
+end
+
+-- One bounded wave per visit. Empty slots are not contacts or colliders.
+-- A kill clears a slot until every player leaves and its cooldown expires.
+local function patrolSlot(w,i,e,dt)
+    local zone=A.patrols[e.spec.zone]
+    if zone.system~=w.system.id then return end
+    local trigger,seen=false,false
+    for _,s in pairs(w.players) do
+        if s.mode~="space" then continue end
+        local d=(s.pos-zone.pos).Magnitude
+        local range=zone.optional and zone.r+1400 or i<=3 and zone.r+1950 or zone.r
+        if d<=range and not A.protected(w.system,s.pos) then trigger=true end
+        if d<zone.r+2450 or (e.hp>0 and (s.pos-e.pos).Magnitude<3200) then seen=true end
+    end
+    if i==2 then
+        local first=w.enemies[1]
+        trigger=trigger and first.cleared and w.time>=(first.defeatedAt or 0)+8
+    elseif i==5 then
+        trigger=trigger and A.available(A.signals[4],os.time()) and w.time<(w.guardUntil or 0)
+    elseif zone.optional then
+        local leader=w.enemies[e.spec.leader]
+        -- Reinforcements follow the leader's approach, not the player's kill.
+        if e.spec.delay>0 then trigger=trigger and leader.startedAt~=nil and w.time>=leader.startedAt+e.spec.delay end
+        if e.hp<=0 and trigger then
+            local active=0
+            for _,other in ipairs(w.enemies) do
+                if other.hp>0 and A.patrols[other.spec.zone].optional then active+=1 end
+            end
+            trigger=active<A.optionalEncounterCap
+        end
+    end
+    if e.crashed then
+        if not zone.optional then e.engaged=false end
+        e.crashed=nil
+    end
+    if not seen then
+        e.emptySince=e.emptySince or w.time
+        if w.time-e.emptySince>=12 and (e.hp>0 or e.engaged) then
+            w.enemies[i]={id=i,spec=e.spec,hp=0,pos=e.spec.home,respawn=e.respawn or 0}
+        end
+        return
+    end
+    e.emptySince=nil
+    if e.hp<=0 then
+        if not trigger or e.engaged or w.time<(e.respawn or 0) then return end
+        local nextShip=Combat.spawn(i,w.time)
+        if Collisions.inbound(w,nextShip) then
+            nextShip.engaged=true
+            nextShip.startedAt=e.startedAt or w.time
+            w.enemies[i]=nextShip
+        else
+            e.respawn=w.time+1
+        end
+        return
+    end
+    if (i==4 and w.time>=e.ready+21) or (i==5 and not A.available(A.signals[4],os.time())) then
+        e.leaving=true
+    end
+    if e.leaving then
+        local from=e.pos
+        e.state="Отход"
+        e.dir=Vector3.yAxis
+        e.vel=e.vel:Lerp(e.dir*320,1-math.exp(-dt*2))
+        e.pos+=e.vel*dt
+        Collisions.move(w,e,from)
+        if (e.pos-zone.pos).Magnitude>3500 then
+            local visible=false
+            for _,s in pairs(w.players) do
+                if s.mode=="space" and (s.pos-e.pos).Magnitude<3100 then visible=true end
+            end
+            if not visible then e.hp=0 end
+        end
+        return
+    end
+    local from=e.pos
+    Combat.patrol(w,e,dt)
+    Collisions.move(w,e,from)
 end
 
 function World:step(dt)
@@ -265,6 +385,10 @@ function World:step(dt)
             local from=s.pos
             local result=Flight.step(s,dt,self.time,self.enemies)
             result=Collisions.move(self,s,from) or result
+            if s.research and not scanning(self,s,s.research) then
+                s.research=nil
+                if s.mode=="space" then self:note(s,"Исследование прервано") end
+            end
             if s.mode=="down" then continue end
             if s.scan and s.mode=="surface" then scanBeacon(self,s) end
             if result=="dock" then self:dock(s)
@@ -272,7 +396,10 @@ function World:step(dt)
                 local site=A.near(s.pos,self.system)
                 if site==A.byId.rift then
                     Combat.select(self,s)
-                    self:note(s,s.target and "Цель захвачена  /  держите ЛКМ или B для огня" or "Патруль уничтожен  /  H домой")
+                    self:note(s,s.target and "Цель захвачена  /  держите ЛКМ или B для огня" or
+                        (self.enemies[1].cleared and self.enemies[2].cleared) and "Патруль уничтожен  /  H домой" or "Патруль на подходе  /  Z при сближении")
+                elseif A.pirateAt(self.system,s.pos) then
+                    self:note(s,"Пиратский сектор  /  Z захват цели  •  H уход")
                 else
                     self:note(s,"На месте  /  F взаимодействие")
                 end
@@ -281,22 +408,7 @@ function World:step(dt)
         end
     end
     Combat.ordnance(self,dt)
-    for i,e in ipairs(self.enemies) do
-        local from=e.pos
-        Combat.patrol(self,e,dt)
-        if e~=self.enemies[i] then Collisions.inbound(self,self.enemies[i])
-        elseif e.hp>0 then Collisions.move(self,e,from) end
-        if e.hp<=0 and not e.accounted then
-            e.accounted=true
-            if not e.crashed and i<=2 then
-                for pilot,last in pairs(e.attackers) do
-                    if self.players[pilot.id]==pilot and self.time-last<=12 then
-                        Profile.progress(pilot.p,"hunt",1,i)
-                    end
-                end
-            end
-        end
-    end
+    for i,e in ipairs(self.enemies) do patrolSlot(self,i,e,dt) end
     if self.system.peaceful then Collisions.traffic(self) end
     Collisions.ships(self)
     for _,s in pairs(self.players) do
@@ -320,12 +432,12 @@ function World:contacts()
     end
     for i,e in ipairs(self.enemies) do
         if e.hp>0 then
-            table.insert(list,{id=i,pos=e.pos,dir=e.dir,hp=e.hp,armor=e.armor,shield=e.shield,state=e.state})
+            table.insert(list,{id=i,name=e.spec.name,hull=e.spec.hull,variant=e.spec.variant,pos=e.pos,dir=e.dir,hp=e.hp,armor=e.armor,shield=e.shield,state=e.state})
         end
     end
     for id,s in pairs(self.players) do
         if s.mode=="space" or s.mode=="surface" then
-            table.insert(list,{id="p"..id,name=s.name,pos=s.pos,dir=s.dir,ship=s.p.ship,mode=s.mode})
+            table.insert(list,{id="p"..id,name=s.name,pos=s.pos,dir=s.dir,ship=s.p.ship,fit=A.loadout(s.p),mode=s.mode})
         end
     end
     return list
@@ -335,6 +447,15 @@ function World:snapshot(s)
     local snap={}
     for _,k in ipairs({"pos","dir","bank","mode","hp","armor","shield","energy","ammo","target","track","lock",
         "nav","sample","message","seq","storage"}) do snap[k]=s[k] end
+    if s.mode=="space" then
+        snap.zone,snap.danger,snap.risk,snap.etaRisk=A.warning(s.p,s.pos,s.vel,os.time())
+        snap.safe=A.protected(self.system,s.pos)
+    end
+    snap.fit=A.loadout(s.p)
+    snap.now=os.time()
+    snap.power=s.power or 1
+    snap.switchIn=math.max(0,math.ceil((s.switchAt or 0)-self.time))
+    if s.research then snap.research=math.clamp((self.time-s.started)/A.duration(s.p,s.research),0,1) end
     snap.vel=s.vel
     snap.speed=s.vel.Magnitude
     if s.nav and s.mode=="space" then

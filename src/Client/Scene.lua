@@ -12,21 +12,31 @@ local cyan,red,gold=rgb(82,230,255),rgb(255,60,78),rgb(255,169,72)
 local steel,dark=rgb(102,127,162),rgb(33,43,66)
 local rng=Random.new(2707)
 local function rand(a,b) return rng:NextNumber(a,b) end
+local Fx=require(script.Parent:WaitForChild("Fx"))
+local Detail=require(script.Parent:WaitForChild("Detail"))
 local Scene={}
 local skybox=Instance.new("Folder")
 skybox.Name="Stars"
 local space=skybox
 local sectors={}
+local anomaly
 local ground=Instance.new("Folder")
 ground.Name="Frost"
 local part,ball,ring=M.part,M.ball,M.ring
-local function stone(p,r,index)
+local function stone(p,r,index,kind)
     local cf=C(p)*R(rand(0,5),rand(0,5),rand(0,5))
+    if kind=="scrap" then
+        part(space,cf,V(r*1.14,r*.35,r*.61),dark,Enum.Material.CorrodedMetal)
+        part(space,cf*R(.25,.34,.15),V(.4*r,.52*r,1.08*r),steel,Enum.Material.DiamondPlate)
+        part(space,cf*C(0,-r*.19,0),V(.87*r,.04*r,.16*r),gold,neon)
+        return
+    end
     if index%11==1 or index%13==2 then
         Civil.place(index%11==1 and "Basalt" or "Glacier",space,cf,r*.13)
         return
     end
-    local color=rgb(111,101,110):Lerp(steel,rand(0,.9))
+    Detail.rock(space,cf,r,index)
+    local color=({rgb(149,91,77),rgb(83,116,150),rgb(81,73,109)})[index%3+1]:Lerp(steel,rand(0,.65))
     part(space,cf,V(r*1.3,r,r*1.15),color,Enum.Material.Slate)
     part(space,cf*R(.7,.5,.4),V(r,r*1.14,r*1.22),color,Enum.Material.Rock)
 end
@@ -90,7 +100,6 @@ end
 
 local function outposts()
     local b=A.byId.belt.pos
-    for i,rock in ipairs(rocks.nacre) do stone(rock.pos,rock.size,i) end
     for i=1,9 do
         local cf=C(b)*R(0,2.4*i,.45)*C(26,rand(0,29),0)
         part(space,cf,V(8,rand(26,51),9),cyan,neon,"wedge")
@@ -110,6 +119,25 @@ local function outposts()
         part(space,base*C(0,36,48),V(1,1,77),cyan,neon)
     end
     local wreck=C(A.byId.wreck.pos)*R(.34,1.8,.72)
+    Detail.discovery(space,"wreck",wreck)
+    Detail.discovery(space,"rift",C(A.byId.rift.pos))
+    local salvage=C(A.byId.beltOuter.pos)*R(-.26,.5,.1)
+    for i=-1,1 do
+        local frame=salvage*C(i*29,0,0)*R(.18*i,0,-.7*i)
+        part(space,frame,V(25,21,34),steel,Enum.Material.CorrodedMetal)
+        part(space,frame*C(0,0,-18),V(24,18,3),dark,Enum.Material.DiamondPlate)
+        part(space,frame*C(0,6,-20),V(16,2,2),gold,neon)
+    end
+    anomaly=Instance.new("Folder")
+    anomaly.Name="LightEcho"
+    local centre=A.byId.gasOuter.pos
+    local heart=ball(anomaly,centre,22,rgb(202,167,255),neon)
+    M.glow(heart,362,rgb(155,99,255),.17)
+    for i=1,48 do
+        local a=i*math.pi/12
+        local pos=C(centre)*R(0,i>.5*48 and 1.18 or -.41,a)*C(0,56+math.sin(3*a)*11,0)
+        part(anomaly,pos,V(9,1.5,2),i%4==0 and cyan or rgb(169,135,255),neon).Transparency=.18
+    end
     for i=-2,2 do
         local cf=wreck*C(rand(-15,15),rand(-15,15),i*36)*R(0,rand(-.4,.4),0)
         part(space,cf,V(39,27,29),dark,Enum.Material.CorrodedMetal)
@@ -153,6 +181,9 @@ local function gateway(site)
     ring(space,axis,65,1,1,24,glow,neon,.54)
     for i=0,5 do
         local arm=axis*R(0,i*math.pi/3,0)*C(0,0,98)
+        for j=-1,1 do
+            part(space,arm*C(j*6,22,0),V(3,3,26-math.abs(j)*8),glow,neon)
+        end
         part(space,arm,V(22,42,37),dark)
         part(space,arm*C(0,0,11),V(23,43,5),gold,neon)
         part(space,arm*C(0,0,-13),V(23,44,2),glow,neon)
@@ -192,13 +223,13 @@ local function rimSector(sys)
     local amber=sys.byId.amber
     Civil.place("Ochre",space,C(amber.pos)*R(0,0,math.pi/2),amber.solid/16)
     local archive=C(sys.byId.echo.pos)
+    Detail.discovery(space,"signal",archive)
     for i=0,2 do
         local band=archive*R(0,i*math.pi/3,.88)
         ring(space,band,66+i*7,4,8,16,steel)
         ring(space,band,62+i*7,1,4,16,violet,neon)
     end
     M.glow(ball(space,archive.Position,32,violet,neon),155,violet,.2)
-    for i,rock in ipairs(rocks.rune) do stone(rock.pos,rock.size,i) end
     local twin=ball(space,sys.sun+V(1240,390,500),630,violet,neon)
     M.glow(twin,2200,violet,.16)
     for i=1,8 do
@@ -272,6 +303,12 @@ local function sector(sys)
     local folder=Instance.new("Folder")
     folder.Name=sys.id
     space=folder
+    for i,rock in ipairs(rocks[sys.id]) do stone(rock.pos,rock.size,i,rock.kind) end
+    for _,zone in ipairs(A.patrols or {}) do
+        if zone.base and zone.system==sys.id then
+            Detail.pirateBase(space,C(zone.pos)*R(.18,.5,0),zone.name)
+        end
+    end
     Civil.place("Exchange",space,C(75,35,-8),4)
     if sys.id=="thalas" then Civil.place("Lantern",space,C(54,44.4,-17),3) end
     Civil.place("Harbor",space,C(0,0,122)*R(math.pi/2,0,0),3.5)
@@ -323,7 +360,8 @@ end
 local personal=Instance.new("Folder")
 personal.Name="Ward7"
 local lastPattern,folder
-function Scene.ward(p,mode)
+function Scene.ward(p,mode,now)
+    if anomaly then anomaly.Parent=A.available(A.signals[4],now) and sectors.nacre or nil end
     local c=p.chapter2
     local q=p.postal
     if q.step==6 and q.branch=="relay" and sectors.rune and not folder then
@@ -380,7 +418,9 @@ function Scene.effects(effects,eye)
             local d=kind=="boom" and 66 or 27
             M.glow(obj,d*2,gold,.24)
             Tween:Create(obj,TweenInfo.new(.48),{Size=V(d,d,d),Transparency=1}):Play()
-            sound(workspace,"impact_explosion_03.mp3",.32,kind=="boom" and .85 or 1.5)
+            if kind=="impact" then
+                if (a-eye).Magnitude<900 then Fx.hit((a-eye).Magnitude) end
+            else sound(workspace,"impact_explosion_03.mp3",.18,.85) end
         else
             local width=kind=="rocket" and 2 or .65
             local color=kind=="enemy" and red or kind=="rocket" and gold or cyan

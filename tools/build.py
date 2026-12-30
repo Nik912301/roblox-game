@@ -10,8 +10,8 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'assets'
-PLACE = ROOT / 'Perigee-Final.rbxlx'
-RELEASE_SHA256 = '1dbe1630e9d7267947bd7a7f5ffad7731abc4ec09e5a4978c6b7ae1282a217b1'
+PLACE = ROOT / 'Perigee-Frontier-Pirates.rbxlx'
+RELEASE_SHA256 = 'c677b27ebdee451c7410e62b0e1a4e8c95a010b4a44d61232902267c27a5a3b8'
 
 
 def require(valid, message):
@@ -32,18 +32,24 @@ def check_audio():
     folder = ASSETS / 'audio'
     events = json.loads((folder / 'mix.json').read_text('utf-8'))['events']
     table = read_csv(folder / 'events.csv')
-    require(len(events) == len(table) == 8 and {r['event'] for r in table} == set(events), 'Audio events')
-    clips = {'Orbit', 'Engine', 'Dock', 'Bump', 'UI'}
+    require(len(events) == len(table) == 12 and {r['event'] for r in table} == set(events), 'Audio events')
+    clips = {'Orbit', 'Engine', 'Dock', 'Bump', 'UI', 'Boost', 'Cabin', 'Pressure', 'Warp'}
     require({r['clip'] for r in table} == clips, 'Clip list')
     for row in table:
         clip = events[row['event']]['clip']
         require(clip == row['clip'] and row['file'] == clip + '.wav', row['event'])
         require(row['SoundId'] == '', 'Local-only audio must not carry published IDs')
+    manifest = json.loads((folder / 'manifest.json').read_text('utf-8'))
+    ids = json.loads((folder / 'ids.json').read_text('utf-8'))
+    require(set(ids) == set(manifest) == clips, 'Clip manifest')
     for clip in clips:
+        require(isinstance(ids[clip], str) and re.fullmatch(r'(?:[1-9][0-9]*)?', ids[clip]), 'Invalid audio ID')
+        require(hashlib.sha256((folder / (clip + '.wav')).read_bytes()).hexdigest() == manifest[clip]['sha256'], clip)
         with wave.open(str(folder / (clip + '.wav'))) as wav:
             require(wav.getnframes() > 0 and wav.getnchannels() == 2, clip)
             wav.setpos(wav.getnframes() - 1)
             require(len(wav.readframes(1)) == wav.getsampwidth() * 2, 'Truncated WAV ' + clip)
+    return '{' + ','.join(k+'="'+v+'"' for k,v in sorted(ids.items()) if v) + '}'
 
 
 def check_chapters(code):
@@ -95,7 +101,9 @@ def assemble():
     scripts = {name(item): item for item in doc.iter('Item')
                if item.get('class') in ('Script', 'ModuleScript', 'LocalScript')}
     files = list((ROOT / 'src').rglob('*.lua'))
-    require(len(scripts) == len(files) == 16, 'Expected 16 script slots')
+    require(len(scripts) == len(files) == 18, 'Expected 18 script slots')
+    parent, = [p for p in doc.iter('Item') if scripts['Pilot'] in list(p)]
+    require(all(scripts[key] in list(parent) for key in ['Fx', 'Detail']), 'Client dependencies')
     remaining = set(scripts)
     for path in files:
         key = path.name.split('.')[0]
@@ -104,28 +112,30 @@ def assemble():
         require(source.strip(), f'Empty source {key}')
         slot = scripts[key].find("Properties/ProtectedString[@name='Source']")
         require(slot is not None and not slot.text, f'Missing or filled slot {key}')
+        if key == 'Fx':
+            require(source.count('{} -- CONFIG_IDS') == 1, 'Expected one audio ID table')
+            source = source.replace('{} -- CONFIG_IDS', check_audio())
         slot.text = source
         if key == 'Chapter':
             check_chapters(source)
     parts = attach_models(doc)
-    check_audio()
     ids = [item.get('referent') for item in doc.iter('Item')]
     require(None not in ids and len(ids) == len(set(ids)), 'Invalid XML referents')
     require(doc.findtext(".//Item[@class='Workspace']/Properties/bool[@name='StreamingEnabled']") == 'false',
             'Unexpected streaming settings')
-    print(f'PASS 16 scripts, C01-C10 + D1-D6, 18 models ({parts} parts), 5 local WAVs')
+    print(f'PASS 18 scripts, C01-C10 + D1-D6, 18 models ({parts} parts), 9 local WAVs')
     return ET.tostring(doc, encoding='utf-8', short_empty_elements=False)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, help='Write only to a new .rbxlx file')
-    parser.add_argument('--release', action='store_true', help='Require the Deep Space SHA-256')
+    parser.add_argument('--release', action='store_true', help='Require the Frontier SHA-256')
     args = parser.parse_args()
     data = assemble()
     digest = hashlib.sha256(data).hexdigest()
     if args.release:
-        require(digest == RELEASE_SHA256, 'Deep Space release hash mismatch')
+        require(digest == RELEASE_SHA256, 'Frontier release hash mismatch')
     path = args.output.resolve() if args.output else PLACE
     require(path.suffix == '.rbxlx', 'Output must be an .rbxlx file')
     if path.exists():

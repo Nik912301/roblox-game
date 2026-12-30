@@ -40,5 +40,5 @@ folder=root/'build'
 folder.mkdir(exist_ok=True)
 path=folder/('Mail-F5-'+sys.argv[1]+'.rbxlx')
 with path.open('xb') as f:f.write(out)
-print('PASS 16 original scripts and map unchanged; added 4 Studio-only test scripts',path)
+print('PASS 18 original scripts and map unchanged; added 4 Studio-only test scripts',path)
 print('SHA256',hashlib.sha256(out).hexdigest())
