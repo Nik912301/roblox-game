@@ -1,7 +1,7 @@
 // Real Main, World and Storage with deterministic coroutine/DataStore mocks; never an online store.
 import {createRequire} from 'node:module'
 import {fileURLToPath,pathToFileURL} from 'node:url'
-import {readFileSync,readdirSync} from 'node:fs'
+import {readFileSync,readdirSync,existsSync} from 'node:fs'
 import {join,dirname,resolve,isAbsolute} from 'node:path'
 import {execFileSync} from 'node:child_process'
 import {strict as assert} from 'node:assert'
@@ -73,8 +73,10 @@ function task.defer(fn,...)
     return thread
 end
 `
-for(const n of ['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','Atlas','Chapter','DebrisField','Profile','Obstacles','Collisions','Flight','StationProduction','Raid','Combat','World']){
-    const d=['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','Atlas','Chapter','DebrisField'].includes(n)?'Shared':'Server'
+const shared=['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','Atlas','Chapter','DebrisField']
+if(existsSync(join(base,'src/Shared/PortHubGeometry.lua'))) shared.push('PortHubGeometry')
+for(const n of [...shared,'Profile','Obstacles','Collisions','Flight','StationProduction','Raid','Combat','World']){
+    const d=shared.includes(n)?'Shared':'Server'
     mods+='modules.'+n+'=(function()\n'+read('src/'+d+'/'+n+'.lua')+'\nend)()\n'
 }
 const body=String.raw`

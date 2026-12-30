@@ -55,6 +55,8 @@ local Tween,Debris,Fx={},{},{}
 
 const source=read(visual+'/src/Client/Scene.lua'),pilot=read(visual+'/src/Client/Pilot.client.lua');
 const model=read(visual+'/src/Client/RaidDetail.lua'),chart=read(chartRoot+'/src/Shared/Atlas.lua'),detail=read(base+'/src/Client/Detail.lua');
+const hub=source.includes('local PortHubGeometry=require')
+ ?read(visual+'/src/Shared/PortHubGeometry.lua'):'return {enabled=false}';
 const piece=(s,a,b)=>{const start=s.indexOf(a),end=s.indexOf(b,start);if(start<0||end<0)throw Error(a+' missing');return s.slice(start,end)};
 if(!pilot.includes('Scene.raid(snap.p,mode,snap.raid)'))throw Error('Pilot entry missing');
 const setup=String.raw`
@@ -127,7 +129,7 @@ const vm=await LuauState.createAsync();for(const [n,v] of [['Scene',source],['Pi
 for(const enabled of [false,true]){
  const pattern=/enabled=(true|false),id="cinderReach"/;if(!pattern.test(chart))throw Error('missing raid flag');const atlas=chart.replace(pattern,'enabled='+enabled+',id="cinderReach"').replace(/enabled=(true|false),id="outlands"/,'enabled=true,id="outlands"');
  const rocks=read(chartRoot+'/src/Shared/DebrisField.lua').replace(/^local A=require[^\n]+\n/m,'');
- const code=shim+'\nlocal RaidDetail=(function()\n'+model+'\nend)()\nlocal Detail=(function()\n'+detail+'\nend)()\nlocal A=(function()\n'+atlas+'\nend)()\nlocal rocks=(function()\n'+rocks+'\nend)()\n'+setup+piece(source,'local function sector(sys)','function Scene.build()')+piece(source,'local raidCargo={}','local personal=')+piece(pilot,'local bossVisual=','local function apply(')+tests;
+ const code=shim+'\nlocal RaidDetail=(function()\n'+model+'\nend)()\nlocal Detail=(function()\n'+detail+'\nend)()\nlocal A=(function()\n'+atlas+'\nend)()\nlocal rocks=(function()\n'+rocks+'\nend)()\nlocal PortHubGeometry=(function()\n'+hub+'\nend)()\n'+setup+piece(source,'local function sector(sys)','function Scene.build()')+piece(source,'local raidCargo={}','local personal=')+piece(pilot,'local bossVisual=','local function apply(')+tests;
  console.log((await vm.loadstring(code,enabled?'raid-on':'raid-off',true)()).join('\n'));
 }
 vm.destroy();

@@ -5,7 +5,14 @@ const read=n=>readFileSync(existsSync(join(draft,n))?join(draft,n):join(base,n),
 const station=execFileSync('python',['-B',join(base,'qa/fixtures/station.py'),join(base,'source/fixtures/world.xml')],{encoding:'utf8',windowsHide:true});
 const shim=read('qa/fixtures/flight-shim.lua').replace('--STATION--',()=>station);
 let modules=`local wall=10000;local deferred={};local os={time=function()return wall end,clock=function()return wall end};local task={wait=function()end,spawn=function(fn)fn()end,defer=function(fn)table.insert(deferred,fn)end};local function flush()local jobs=deferred;deferred={};for _,fn in ipairs(jobs) do fn() end end;local function warn()end\n`;
-for(const name of ['SettlementRules','PilotRaidRules','RaidRepeatPolicy','Atlas','Chapter','DebrisField','Profile','Obstacles','Collisions','Flight','Raid','Combat','World']){const dir=['SettlementRules','PilotRaidRules','RaidRepeatPolicy','Atlas','Chapter','DebrisField'].includes(name)?'Shared':'Server';let s=read('src/'+dir+'/'+name+'.lua');if(name==='Atlas')s=s.replace('repeatable=false','repeatable=true');modules+='modules.'+name+'=(function()\n'+s+'\nend)()\n'}
+const shared=['SettlementRules','PilotRaidRules','RaidRepeatPolicy']
+if([draft,base].some(x=>existsSync(join(x,'src/Shared/StationPilotRules.lua')))) shared.push('StationPilotRules')
+shared.push('Atlas','Chapter','DebrisField')
+if([draft,base].some(x=>existsSync(join(x,'src/Shared/PortHubGeometry.lua')))) shared.push('PortHubGeometry')
+const server=['Profile','Obstacles','Collisions','Flight']
+if([draft,base].some(x=>existsSync(join(x,'src/Server/StationProduction.lua')))) server.push('StationProduction')
+server.push('Raid','Combat','World')
+for(const name of [...shared,...server]){const dir=shared.includes(name)?'Shared':'Server';let s=read('src/'+dir+'/'+name+'.lua');if(name==='Atlas')s=s.replace('repeatable=false','repeatable=true');modules+='modules.'+name+'=(function()\n'+s+'\nend)()\n'}
 const body=String.raw`
 local A,Profile,World,Combat,Raid,Rules,Policy=modules.Atlas,modules.Profile,modules.World,modules.Combat,modules.Raid,modules.PilotRaidRules,modules.RaidRepeatPolicy
 local cfg=A.raid;assert(cfg.repeatable and cfg.enabled and cfg.arena.enabled)

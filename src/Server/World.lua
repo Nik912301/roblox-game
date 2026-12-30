@@ -309,6 +309,111 @@ local function research(w,s,row)
     if msg then w:note(s,msg) end
 end
 
+-- Occasional reinforcement of a known optional pirate sector. Reuse an
+-- existing reserve slot and its shared bounty key; never add a payout or a
+-- new enemy ID. This is additive only when the normal party budget allows.
+local extraRules={warning=5,rollEvery=60,cooldown=180,chance=.20,wait=35,minDefense=180}
+local function extraEligible(w,s)
+    if w.players[s.id]~=s or s.world~=w or s.mode~="space" or s.hp<=0 or s.p.ship==1
+        or not s.p.sail or A.protected(w.system,s.pos) then return false end
+    local stats=s.stats
+    return stats and stats.hp+stats.armor+stats.shield>=extraRules.minDefense
+end
+
+local function safeExtraSector(w,zone)
+    local eligible=false
+    for _,s in pairs(w.players) do
+        if s.mode~="space" or s.hp<=0 then continue end
+        local distance=(s.pos-zone.pos).Magnitude
+        if distance<=zone.r+500 and not A.protected(w.system,s.pos) then
+            -- Do not add a scripted/random reinforcement on top of a weak
+            -- pilot's ordinary sector experience. Normal waves are unchanged.
+            if not extraEligible(w,s) then return false end
+            if distance<=zone.r then eligible=true end
+        end
+    end
+    return eligible
+end
+
+local function extraCandidate(w)
+    local scripted,random
+    for zoneId,zone in ipairs(A.patrols) do
+        if not zone.optional or zone.system~=w.system.id or not safeExtraSector(w,zone) then continue end
+        for _,s in pairs(w.players) do
+            if not extraEligible(w,s) or (s.pos-zone.pos).Magnitude>zone.r then continue end
+            local encounter=s.rare
+            local row=encounter and A.rareEvents[encounter.index]
+            if row and row.zone==zoneId and encounter.stage=="scan" and (row.id=="rareCourier" or row.id=="rareBeacon")
+                and A.rareOpen(s.p,w:rareNow())==row then
+                local window=math.floor((w:rareNow()-row.offset)/900)
+                if (w.extraMissionWindow or {})[row.id]~=window then
+                    scripted={zone=zoneId,kind="mission",mission=row.id,window=window}
+                end
+            elseif zone.risk>=3 and s.vel.Magnitude>=50 and not random then
+                random={zone=zoneId,kind="random"}
+            end
+        end
+        if scripted then return scripted,random end
+    end
+    return scripted,random
+end
+
+local function extraNote(w,zone,message)
+    for _,s in pairs(w.players) do
+        if extraEligible(w,s) and (s.pos-zone.pos).Magnitude<=zone.r then w:note(s,message) end
+    end
+end
+
+local function extraUpdate(w)
+    local event=w.extraEncounter
+    if event then
+        local zone=A.patrols[event.zone]
+        local slot=event.slot and w.enemies[event.slot]
+        -- An escape, weak arrival, destroyed extra hull, or lack of a free
+        -- inbound slot ends only the extra wave. Existing mission progress
+        -- and ordinary enemies are untouched.
+        if not safeExtraSector(w,zone) or event.spawned and (not slot or slot.hp<=0)
+            or not event.spawned and w.time>=event.readyAt+extraRules.wait then
+            if slot and event.spawned and slot.hp>0 then slot.leaving=true end
+            w.extraEncounter=nil
+            return
+        end
+        return
+    end
+    if w.time<(w.extraCooldownUntil or 0) or w.time<(w.extraSampleAt or 0) then return end
+    w.extraSampleAt=w.time+1
+    local scripted,random=extraCandidate(w)
+    if not scripted then
+        if not random or w.time<(w.extraNextRoll or 0) then return end
+        w.extraNextRoll=w.time+extraRules.rollEvery
+        -- World-local pseudo-random sequence, not a per-frame roll or a
+        -- client clock. Does not reseed any existing game RNG.
+        local seed=w.extraSeed
+        if not seed then
+            seed=math.max(1,w:rareNow()%2147483647)
+            for i=1,#w.system.id do seed=(seed*31+string.byte(w.system.id,i))%2147483647 end
+            seed=math.max(1,seed)
+        end
+        seed=(seed*48271)%2147483647;w.extraSeed=seed
+        if seed/2147483647>=extraRules.chance then return end
+    end
+    event=scripted or random
+    event.readyAt=w.time+extraRules.warning
+    w.extraCooldownUntil=w.time+extraRules.cooldown
+    w.extraEncounter=event
+    if scripted then w.extraMissionWindow=w.extraMissionWindow or {};w.extraMissionWindow[event.mission]=event.window end
+    extraNote(w,A.patrols[event.zone],"РАДИО: возможное подкрепление пиратов через 5 сек. / покиньте опасный сектор")
+end
+
+local function extraInboundSafe(w,e)
+    for _,site in ipairs(w.system.sites) do
+        if site.id=="port" or site.to then
+            if (e.pos-site.pos).Magnitude<math.max(3000,site.radius+2500) then return false end
+        end
+    end
+    return true
+end
+
 -- Count each live pilot once for the global budget and once per nearby
 -- optional sector. Protected and docked players create no reserve demand.
 local function encounterDemand(w)
@@ -339,7 +444,21 @@ local function encounterDemand(w)
             end
         end
     end
-    return quota,cap
+    -- Normal crews/reserves and boss keep priority. An announced extra
+    -- selects one not-already-demanded reserve; it never creates another
+    -- slot if later normal party demand includes this one.
+    local event=w.extraEncounter
+    local extraId
+    if event and not w.bossOwner and w.time>=event.readyAt and budget>0 then
+        if not event.slot then
+            for i,e in ipairs(w.enemies) do
+                if e.spec.zone==event.zone and e.spec.reserve and e.spec.reserve>(quota[event.zone] or 0)
+                    and e.hp<=0 and not e.engaged and w.time>=(e.respawn or 0) then event.slot=i;break end
+            end
+        end
+        extraId=event.slot
+    end
+    return quota,cap,extraId
 end
 
 local function eliteInteract(w,s)
@@ -820,7 +939,7 @@ end
 
 -- One bounded wave per visit. Empty slots are not contacts or colliders.
 -- A kill clears a slot until every player leaves and its cooldown expires.
-local function patrolSlot(w,i,e,dt,counts,cap)
+local function patrolSlot(w,i,e,dt,counts,cap,extraId)
     local zone=A.patrols[e.spec.zone]
     if zone.system~=w.system.id then return end
     local challenger
@@ -863,7 +982,7 @@ local function patrolSlot(w,i,e,dt,counts,cap)
         trigger=trigger and A.available(A.signals[4],os.time()) and w.time<(w.guardUntil or 0)
     elseif zone.optional then
         if e.spec.reserve then
-            local wanted=e.spec.reserve<=(counts[e.spec.zone] or 0)
+            local wanted=e.spec.reserve<=(counts[e.spec.zone] or 0) or i==extraId
             trigger=trigger and wanted
             -- A reserve retires visibly when the crowd shrinks; it cannot be
             -- farmed by toggling demand while the encounter is still seen.
@@ -895,10 +1014,14 @@ local function patrolSlot(w,i,e,dt,counts,cap)
     if e.hp<=0 then
         if not trigger or e.engaged or w.time<(e.respawn or 0) then return end
         local nextShip=Combat.spawn(i,w.time)
-        if Collisions.inbound(w,nextShip) then
+        if Collisions.inbound(w,nextShip) and (i~=extraId or extraInboundSafe(w,nextShip)) then
             nextShip.engaged=true
             nextShip.startedAt=e.startedAt or w.time
             w.enemies[i]=nextShip
+            if i==extraId and w.extraEncounter then
+                w.extraEncounter.spawned=true
+                extraNote(w,zone,"РАДИО: подкрепление вошло в сектор / выход по прежнему свободен")
+            end
         else
             e.respawn=w.time+1
         end
@@ -1056,8 +1179,9 @@ function World:step(dt)
         end
     end
     Combat.ordnance(self,dt)
-    local counts,cap=encounterDemand(self)
-    for i,e in ipairs(self.enemies) do if not e.spec.raid then patrolSlot(self,i,e,dt,counts,cap) end end
+    extraUpdate(self)
+    local counts,cap,extraId=encounterDemand(self)
+    for i,e in ipairs(self.enemies) do if not e.spec.raid then patrolSlot(self,i,e,dt,counts,cap,extraId) end end
     if Raid and Raid.isWorld(self) then Raid.step(self,dt); Combat.raidDefense(self) end
     if self.system.peaceful then Collisions.traffic(self) end
     Collisions.ships(self)
@@ -1116,6 +1240,11 @@ function World:snapshot(s)
         "nav","sample","message","seq","storage"}) do snap[k]=s[k] end
     if s.mode=="space" then
         snap.zone,snap.danger,snap.risk,snap.etaRisk=A.warning(s.p,s.pos,s.vel,os.time())
+        local event=self.extraEncounter
+        if event and extraEligible(self,s) and (s.pos-A.patrols[event.zone].pos).Magnitude<=A.patrols[event.zone].r then
+            snap.extraEncounter={kind=event.kind,zone=A.patrols[event.zone].id,active=event.spawned==true,
+                warning=math.max(0,math.ceil(event.readyAt-self.time))}
+        end
         snap.safe=A.protected(self.system,s.pos)
         local civic=civilContact(self,s)
         if civic then snap.civilRelay=civic.name end

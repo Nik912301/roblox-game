@@ -14,6 +14,7 @@ local rng=Random.new(2707)
 local function rand(a,b) return rng:NextNumber(a,b) end
 local Fx=require(script.Parent:WaitForChild("Fx"))
 local Detail=require(script.Parent:WaitForChild("Detail"))
+local PortHubGeometry=require(game.ReplicatedStorage.Perigee:WaitForChild("PortHubGeometry"))
 local RaidDetail=require(script.Parent:WaitForChild("RaidDetail"))
 local StationProductionDetail=require(script.Parent:WaitForChild("StationProductionDetail"))
 local NebulaDetail=require(script.Parent:WaitForChild("NebulaDetail"))
@@ -548,6 +549,11 @@ local function sector(sys)
     Civil.place("Exchange",space,C(75,35,-8),4,portLivery,"Поручения")
     if sys.id=="thalas" then Civil.place("Lantern",space,C(54,44.4,-17),3,"artel") end
     Civil.place("Harbor",space,C(0,0,122)*R(math.pi/2,0,0),3.5,portLivery)
+    -- Optional enlargement is activated only with the matched authoritative
+    -- obstacle zones. The existing dock core, camera and Haven stay untouched.
+    if PortHubGeometry.enabled and PortHubGeometry[sys.id] then
+        Detail.portHub(space,sys.id,PortHubGeometry[sys.id])
+    end
     local sun=ball(space,sys.sun,1020,sys.id=="thalas" and mint or rgb(255,220,145),neon)
     M.glow(sun,6300,sys.id=="thalas" and mint or gold,.06)
     M.glow(sun,3400,rgb(255,243,216),.1)

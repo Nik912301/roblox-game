@@ -13,8 +13,10 @@ try {
  const station=execFileSync('python',['-B',join(b,'qa/fixtures/station.py'),join(b,'source/fixtures/world.xml')],{encoding:'utf8',windowsHide:true})
  const shim=code(join(b,'qa/fixtures/flight-shim.lua')).replace('--STATION--',()=>station).replace('--MODULES--','local oldTypeof=typeof; local function typeof(x) if getmetatable(x)==mt then return "Vector3" end return oldTypeof(x) end\n--MODULES--')
  let modules=''
- for(const name of ['SettlementRules','StationPilotRules','PilotRaidRules','RaidRepeatPolicy','Atlas','Chapter','DebrisField','Profile','Obstacles','Collisions','Flight','StationProduction','Raid','Combat','World']){
-   const dir=['SettlementRules','StationPilotRules','PilotRaidRules','RaidRepeatPolicy','Atlas','Chapter','DebrisField'].includes(name)?'Shared':'Server'
+ const shared=['SettlementRules','StationPilotRules','PilotRaidRules','RaidRepeatPolicy','Atlas','Chapter','DebrisField']
+ if([d,b].some(x=>existsSync(join(x,'src/Shared/PortHubGeometry.lua')))) shared.push('PortHubGeometry')
+ for(const name of [...shared,'Profile','Obstacles','Collisions','Flight','StationProduction','Raid','Combat','World']){
+   const dir=shared.includes(name)?'Shared':'Server'
    modules+='modules.'+name+'=(function()\n'+(name==='StationPilotRules'?code(rulesPath):source('src/'+dir+'/'+name+'.lua'))+'\nend)()\n'
  }
  const body=String.raw`

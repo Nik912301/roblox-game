@@ -354,6 +354,39 @@ function D.neutralObservation(parent,cf,key)
     m.WorldPivot=cf;m.Parent=parent
     return m
 end
+-- Exterior hub annexes share their exact opaque boxes with the server.
+-- These are regional public architecture, never private plots or dock IDs.
+local hubColors={
+    nacre={body=rgb(86,109,137),frame=rgb(47,64,86),plate=rgb(147,170,191),accent=rgb(131,207,219)},
+    thalas={body=rgb(101,123,112),frame=rgb(49,77,73),plate=rgb(153,139,112),accent=rgb(205,179,128)},
+    rune={body=rgb(99,95,124),frame=rgb(58,54,78),plate=rgb(146,143,169),accent=rgb(177,160,214)},
+}
+function D.portHub(parent,system,rows)
+    local look=hubColors[system]
+    if not look or type(rows)~="table" then return nil end
+    local m=Instance.new("Model");m.Name="PortExterior_"..system
+    for _,row in ipairs(rows) do
+        local role=row.role
+        local frame=role=="truss" or role=="tie" or role=="neck" or role=="spine"
+        local color=frame and look.frame or (role=="deck" or role=="dock") and look.plate or look.body
+        local material=frame and Enum.Material.DiamondPlate or Enum.Material.Metal
+        local cf=C(row.center)
+        local shell=panel(m,cf,row.size,color,material)
+        shell.Name=row.id
+        -- Painted structural bands lie along the major annex faces. There
+        -- are no giant glows, billboards, emitters, invisible extra masses or
+        -- fictitious traffic. Detail extends at most .08m from a matched box.
+        if role=="dock" or role=="pod" or role=="sensor" or role=="deck" then
+            for _,side in ipairs({-1,1}) do
+                local y=role=="pod" and row.size.Y*.20 or 0
+                local strip=panel(m,cf*C(0,y,side*(row.size.Z*.5+.04)),V(row.size.X*.78,math.min(3.2,row.size.Y*.18),.08),look.accent,Enum.Material.Metal)
+                strip.Name="HubPaint"
+            end
+        end
+    end
+    m.WorldPivot=C(0,0,0);m.Parent=parent
+    return m
+end
 -- A pirate base is a compact, unmistakable silhouette, sized to its
 -- server sphere (server movement, not these local parts, handles collisions).
 function D.pirateBase(parent,cf,name,risk)

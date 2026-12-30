@@ -10,8 +10,8 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'assets'
-PLACE = ROOT / 'Perigee-Tech-Atlas.rbxlx'
-RELEASE_SHA256 = 'f8443cd6fc96650597bd23ad74be5da2ebe3d7a63f3b6224c2ce0c2141120f21'
+PLACE = ROOT / 'Perigee-Grand-Frontier.rbxlx'
+RELEASE_SHA256 = 'd9326f819ed60e5d460b4a9f15ba4ad65f8c6b5680eceaad7496938c09ca509c'
 
 
 def require(valid, message):
@@ -101,9 +101,9 @@ def assemble():
     scripts = {name(item): item for item in doc.iter('Item')
                if item.get('class') in ('Script', 'ModuleScript', 'LocalScript')}
     files = list((ROOT / 'src').rglob('*.lua'))
-    require(len(scripts) == len(files) == 30, 'Expected 30 script slots')
+    require(len(scripts) == len(files) == 31, 'Expected 31 script slots')
     shared, = [p for p in doc.iter('Item') if scripts['Atlas'] in list(p)]
-    require(all(scripts[key] in list(shared) for key in ['SettlementRules', 'PilotRaidRules', 'RaidRepeatPolicy', 'StationPilotRules', 'NebulaField', 'UpgradeTree']), 'Shared rules must be replicated with Atlas')
+    require(all(scripts[key] in list(shared) for key in ['SettlementRules', 'PilotRaidRules', 'RaidRepeatPolicy', 'StationPilotRules', 'NebulaField', 'UpgradeTree', 'PortHubGeometry']), 'Shared rules must be replicated with Atlas')
     server, = [p for p in doc.iter('Item') if scripts['Combat'] in list(p)]
     require(all(scripts[key] in list(server) for key in ['Raid', 'StationProduction']), 'Raid/Production must be server-only with Combat')
     parent, = [p for p in doc.iter('Item') if scripts['Pilot'] in list(p)]
@@ -127,7 +127,7 @@ def assemble():
     require(None not in ids and len(ids) == len(set(ids)), 'Invalid XML referents')
     require(doc.findtext(".//Item[@class='Workspace']/Properties/bool[@name='StreamingEnabled']") == 'false',
             'Unexpected streaming settings')
-    print(f'PASS 30 scripts, C01-C10 + D1-D6, 18 models ({parts} parts), 9 local WAVs')
+    print(f'PASS 31 scripts, C01-C10 + D1-D6, 18 models ({parts} parts), 9 local WAVs')
     return ET.tostring(doc, encoding='utf-8', short_empty_elements=False)
 
 

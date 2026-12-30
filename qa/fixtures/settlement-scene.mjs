@@ -53,6 +53,8 @@ local Tween,Debris,Fx={},{},{}
 const source=read(base+'/src/Client/Scene.lua');
 const pilot=read(base+'/src/Client/Pilot.client.lua');
 const chart=read(base+'/src/Shared/Atlas.lua');
+const hub=source.includes('local PortHubGeometry=require')
+ ?read(base+'/src/Shared/PortHubGeometry.lua'):'return {enabled=false}';
 const detail=read(base+'/src/Client/Detail.lua');
 const piece=(s,a,b)=>s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a)));
 if(!pilot.includes('Scene.ward(snap.p,mode,snap.now,snap.pos,snap.station)'))throw Error('Pilot entry missing');
@@ -154,7 +156,7 @@ const constructor=(enabled,scene,tests,helper=true)=>{
  const wrapper=helper?piece(scene,'local stationProjection,stationProjectionKey','local personal='):String.raw`local stationProjection
 local function updateStationProjection()end
 `;
- return shim+'\nlocal Detail=(function()\n'+detail+'\nend)()\nlocal A=(function()\n'+atlas+'\nend)()\nlocal rocks=(function()\n'+read(base+'/src/Shared/DebrisField.lua').replace(/^local A=require[^\n]+\n/m,'')+'\nend)()\n'+setup+piece(scene,'local function sector(sys)','function Scene.build()')+wrapper+tests;
+ return shim+'\nlocal Detail=(function()\n'+detail+'\nend)()\nlocal A=(function()\n'+atlas+'\nend)()\nlocal rocks=(function()\n'+read(base+'/src/Shared/DebrisField.lua').replace(/^local A=require[^\n]+\n/m,'')+'\nend)()\nlocal PortHubGeometry=(function()\n'+hub+'\nend)()\nPortHubGeometry.enabled=false -- isolate the original settlement dispatch fixture\n'+setup+piece(scene,'local function sector(sys)','function Scene.build()')+wrapper+tests;
 };
 const vm=await LuauState.createAsync();for(const n of ['Scene.lua','Pilot.client.lua'])vm.loadstring(read(base+'/src/Client/'+n),n,true);
 const offExpected='Civil:7,gateway:4,glow:6,outposts:1,planet:2,rim:1,stone:96,trade:1; allocated 148';

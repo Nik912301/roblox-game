@@ -1,5 +1,6 @@
 local A=require(game.ReplicatedStorage.Perigee.Atlas)
 local rocks=require(game.ReplicatedStorage.Perigee.DebrisField)
+local PortHubGeometry=require(game.ReplicatedStorage.Perigee.PortHubGeometry)
 local C,R,V=CFrame.new,CFrame.Angles,Vector3.new
 local Obstacles={}
 local cache={}
@@ -38,6 +39,14 @@ function Obstacles.forSystem(sys)
         ring(C(0,0,56)*R(math.pi/2,0,0),190,5,4,24)
         for i=1,8 do
             box(C(0,0,56)*R(0,0,i*math.pi/4)*C(0,213,0),V(16,142,28))
+        end
+    end
+    -- Every opaque exterior box is shared by the client and the server.
+    -- Never use port's ID: collision there is an intentional dock shortcut.
+    if PortHubGeometry.enabled==true then
+        for _,row in ipairs(PortHubGeometry[sys.id] or {}) do
+            add(row.center,row.size.Magnitude*.5,"station",row.id)
+            box(C(row.center),row.size)
         end
     end
     for _,site in ipairs(sys.sites) do
