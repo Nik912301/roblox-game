@@ -1,37 +1,8 @@
-Frontier Design final targeted QA; no Studio/live DataStore.
-12 remodeled assets, total 460 static parts unchanged, refs, flags, names and per-model bounds checked. Prior Frontier Elite full QA passed including 248 routes; six affected suites passed this release.
+Frontier Design II — targeted client QA, without Roblox Studio. All 18 remodeled assets verified (6 newly in this release), unchanged total 460 static parts and name/ref/flag invariants, AABB from per-model structural reports; five hull visual variants verified by agent's 185-combination mathematical fixture in each of two rounds, constant count/bounds and gear. No server, market, quest, controls or collision changes. Previous Design targeted and Elite full QA passed. Nine audio IDs unchanged; live appearance and FPS untested.
 PASS Luau compilation 38 files
-nacre PASS UI layout 45 scenarios 3993 views 43121 button bounds
-thalas PASS UI layout 45 scenarios 3813 views 38351 button bounds
-rune PASS UI layout 45 scenarios 3863 views 37302 button bounds
 [Perigee] Client online
 [Perigee] Client mode	space	nacre
 [Perigee] Client mode	dock	nacre
 Controls PASS input, toggle, mouse axes, no lift, map, object, chat, menu, focus, dock, NPC fade and outline
-Economy [Economy] PASS 21 starter loops, migration and capacity
-[Economy] PASS all hulls/markets: rates, no local arbitrage, freighter module and saved cargo
-[Economy] PASS six regional market phases, cross-phase spreads, stale quotes, saves and fixed invoices
-[Economy] PASS stale cross-port buy/fill/sell, live quote through dock command gate
-[Economy] PASS provenance, mail, repairs
-[Economy] PASS distinct events, saved cooldown, one-time jobs, two endings
-Storage PASS packed market quote C05, stale quote, rejection, readback, duplicate C06 choice and rejoin
-PASS salvage save rejection, lost reply and replay after rejoin
-PASS 4 faction commissions, reputation gates, cargo provenance, wrong port, conflict, failed write, rejoin and replay
-PASS 3 advanced contracts: actual freight lot basis, distant atlas, verified boss, zero-credit trophy, retry and stale replay
-PASS linked 3-system archive trail, protected sites, scan interruption, forged claim, old save, failed write and replay
-PASS simulated UpdateAsync replay, failed writes, stale revision, session, readback and rejoin
-Frontier PASS 5 hulls, slot caps, forged actions, 3 special modules, saved cargo
-PASS 3 rare modules: contracts, reputation, dock, price, replay, effects, old saves, fitting and hull switch
-PASS distinct armor progression: zero light hulls, paid plating, caps, save
-PASS power: acceleration, regeneration, cost, cooldown and hull reset
-PASS safe lanes, 4/6 s warnings, two observers, inbound distance and cleanup
-PASS staggered waves, shared budget, cooldown after reload, distinct hunt and one payout
-PASS timed survey, abort, salvage, 60 cap, anomaly windows, logs, voucher and replay
-PASS 77 rocks and wreck fragments, protected lanes in 3 systems
-PASS seven optional pirate sectors, 18 slots, four roles, safe lanes, staggered groups, cap and cleanup
-PASS 3 rotating radio events, distinct safe returns, expired courses, interrupted scans, death and one-time rewards
-PASS pirate tiers: stationary starter P3 3.9s P4 3.4s; heavy P3 survived 20s; special alert, escape and damage
-PASS elite P4: explicit clearance, starter gate, capped inbound, shield/telegraph/weak, observer immunity, skilled synthetic victory, abort and no combat payout
 
-Nine audio IDs unchanged; visual and playback in Studio untested.
-Release SHA-256 ab95ae32636760798eb8a68592347b93c51368904e584c384c4c5051368fcdd5
+Release SHA-256 48d3ba0ffc0502ae7019aa2c9b50692bb9c9c7227cc698e3e4de1e5ee005de9b

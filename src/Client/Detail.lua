@@ -194,7 +194,7 @@ function D.factionMark(parent,cf,key,size,role)
 end
 local natural={Tide=Enum.Material.Ice,Ochre=Enum.Material.Sand,Basalt=Enum.Material.Slate,Glacier=Enum.Material.Glacier,FrostFan=Enum.Material.Ice}
 local warm={Exchange=true,Caravan=true,Courier=true,Folio=true,Harbor=true,Lantern=true,Waymark=true}
-local authoredLivery={Courier=true,Relay=true,Garden=true,Harbor=true,Prism=true,Parallax=true,Lantern=true,Waymark=true,Basalt=true,Glacier=true,FrostFan=true,Strata=true}
+local authoredLivery={Courier=true,Relay=true,Garden=true,Harbor=true,Prism=true,Parallax=true,Lantern=true,Waymark=true,Basalt=true,Glacier=true,FrostFan=true,Strata=true,Caravan=true,Arbor=true,Exchange=true,Folio=true,Tide=true,Ochre=true}
 function D.civil(m,name,scale,faction,role)
     local best,area=nil,0
     local style=factionStyle[faction]

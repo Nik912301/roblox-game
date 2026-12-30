@@ -66,25 +66,31 @@ function M.ship(parent,id,enemy,levels,variant)
     local trim=enemy and (hostileTrim[variant] or hostileTrim[1]) or (id==2 and frost or amber)
     local span=({6.4,5.6,7.7,6,7.1})[id]
     local length=id==2 and 2 or 0
+    -- Civil player silhouettes only; hostile variants retain their original meshes.
+    local starter=not enemy and id==1
+    local survey=not enemy and id==3
+    local cargo=not enemy and id==4
+    local racer=not enemy and id==2
+    local heavy=not enemy and id==5
     local function hull(cf,size,color,shape,mat)
         return part(model,cf,size,color,mat,shape)
     end
     hull(C(0,0,.8),V(3.2,1.8,9),black)
-    hull(C(0,.35,-3-length/2),V(3,1.85,9+length),body,"wedge")
-    hull(C(0,-.39,-3-length/2)*R(0,0,math.pi),V(2.85,.56,9+length),steel,"wedge")
-    hull(C(0,1.14,-1.05)*R(-.12,0,0),V(2.15,1.65,5.2),rgb(23,67,92),"ball",Enum.Material.Glass)
-    hull(C(0,1.26,.98),V(2.25,1.1,1.3),black)
+    hull(C(0,.35,-3-length/2),V(racer and 2.35 or 3,1.85,9+length),body,"wedge",heavy and Enum.Material.DiamondPlate or nil)
+    hull(C(0,-.39,-3-length/2)*R(0,0,math.pi),V(racer and 2.25 or 2.85,.56,9+length),steel,"wedge")
+    hull(C(0,1.14,-1.05)*R(-.12,0,0),V(racer and 1.55 or 2.15,starter and 1.10 or (racer and 1.20 or 1.65),5.2),cargo and rgb(45,76,80) or (survey and rgb(41,104,121) or (heavy and rgb(32,56,71) or rgb(23,67,92))),(cargo or heavy) and "block" or "ball",Enum.Material.Glass)
+    hull(C(0,1.26,.98),V((starter or racer) and 1.55 or 2.25,(starter or racer) and .65 or 1.1,1.3),starter and body or black,(starter or racer) and "wedge" or nil)
     hull(C(0,1.3,2.7)*R(0,math.pi,0),V(2.5,1.12,3.8),body,"wedge")
     hull(C(0,1.93,.74),V(.9,.08,.23),light,nil,neon)
     for _,side in ipairs({-1,1}) do
         local function at(x,y,z) return C(side*x,y,z) end
         local a=side*(enemy and -.68 or .55)
-        hull(at(span*.68,-.07,1.4)*R(0,-a,side*.075),V(span, .61,3.35),body)
-        hull(at(span*.67,.255,1.52)*R(0,-a,side*.075),V(span-.2,.09,.67),trim)
+        hull(at(span*.68,-.07,1.4)*R(0,-a,side*.075),V(span, .61,3.35),cargo and rgb(97,100,95) or (heavy and rgb(63,77,93) or body),nil,(cargo or heavy) and Enum.Material.DiamondPlate or nil)
+        hull(at(span*.67,.255,1.52)*R(0,-a,side*.075),V(span-.2,.09,racer and .39 or .67),survey and rgb(161,208,220) or (heavy and rgb(142,167,182) or trim),survey and "wedge" or nil,survey and Enum.Material.Glass or nil)
         hull(at(span*1.05,.26,enemy and -.9 or 3.2),V(.73,.91,4),steel,"wedge")
         hull(at(span*1.05,.14,enemy and -1 or 3.35),V(.35,.25,3.6),light,nil,neon)
         hull(at(2.35,.04,.55),V(1.48,1.85,9.3),steel)
-        hull(at(2.35,.72,-1.05),V(1.63,1.34,8.35),body,"wedge")
+        hull(at(2.35,.72,-1.05),V(racer and 1.25 or 1.63,(starter or racer) and .9 or 1.34,8.35),body,(cargo or heavy) and "block" or "wedge",(cargo or heavy) and Enum.Material.Metal or nil)
         hull(at(2.35,-.18,-4.58),V(.54,.56,4.3),black)
         hull(at(2.35,-.18,-6.66),V(.46,.45,.28),light,nil,neon)
         hull(at(2.35,1.4,3.26)*R(0,0,-side*.41),V(.33,2.7,3.45),body,"wedge")
@@ -105,12 +111,13 @@ function M.ship(parent,id,enemy,levels,variant)
         trail.Transparency=NumberSequence.new(.2,1)
         trail.Parent=thruster
         if id==4 or id==5 then
-            hull(at(4.5,.4,1),V(2.3,2.95,7.4),body)
-            for k=-1,1 do hull(at(4.5,.4,1+k*2.6),V(2.52,3.13,.37),black) end
+            hull(at(4.5,.4,1),V(2.3,2.95,7.4),cargo and rgb(126,106,77) or (heavy and rgb(44,59,76) or body),nil,cargo and Enum.Material.CorrodedMetal or (heavy and Enum.Material.DiamondPlate or nil))
+            for k=-1,1 do hull(at(4.5,.4,1+k*2.6),V(2.52,3.13,.37),cargo and rgb(189,174,143) or (heavy and rgb(116,139,160) or black),nil,(cargo or heavy) and Enum.Material.DiamondPlate or nil) end
             if id==5 then hull(at(4.5,.4,-3.65),V(.85,.85,5),steel) end
         elseif id==3 then
-            hull(at(5.2,1,1.8)*R(0,0,side*.18),V(.55,3.8,3.8),body,"cylinder")
-            hull(at(5.2,1,1.8),V(1.4,1.4,1.4),light,"ball",neon)
+            local dish=hull(at(5.2,1,1.8)*R(0,0,side*.18),V(.55,3.8,3.8),survey and rgb(116,188,198) or body,"cylinder",survey and Enum.Material.Glass or nil)
+            if survey then dish.Transparency=.22; dish.Reflectance=.10 end
+            hull(at(5.2,1,1.8),V(1.4,1.4,1.4),survey and rgb(135,183,224) or light,"ball",neon)
         end
     end
     Detail.ship(model,id,levels,variant)
