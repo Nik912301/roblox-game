@@ -253,7 +253,7 @@ local function market(body,p,stats)
         period..=(" · до %02d:%02d UTC"):format(math.floor(nextAt/3600)%24,math.floor(nextAt/60)%60)
     end
     lastMarketQuote=A.marketQuote(p,1,now)
-    label(body,0,27,408,19,"За 1 т · "..period..(p.ship==4 and (" · Баржа −"..A.freightDiscount(p).."%") or ""),13,steel)
+    label(body,0,27,408,19,"За 1 т · "..period..(p.ship==4 and (" · Опт с "..A.freightThreshold.."т −"..A.freightDiscount(p).."%") or ""),13,steel)
     for i,good in ipairs(A.goods) do
         local y=58+(i-1)*65
         local buy,sell,abroad=A.prices(p,good.key,other.id,now)
@@ -262,7 +262,8 @@ local function market(body,p,stats)
         label(body,0,y,151,22,good.name.."  ×"..stock,15,white,bold)
         if buy>0 then
             button(body,151,y,80,31,"+1   "..buy,function() send("buy",quote) end,false,ice)
-            button(body,235,y,65,31,"Макс.",function() send("fill",quote) end,false,ice)
+            local fillUnit=A.purchase(p,good.key,true,now)
+            button(body,235,y,65,31,"Все "..fillUnit,function() send("fill",quote) end,false,ice)
         else
             label(body,151,y,149,31,"Добыча в Россыпи",13,steel)
         end

@@ -708,10 +708,24 @@ end
 function Atlas.prices(p,key,destination,now)
     local system=Atlas.systems[p.system]
     local phase=Atlas.marketPhase(p,now)
-    local buy,sell=marketPrices(system,key,phase,Atlas.freightDiscount(p))
+    local buy,sell=marketPrices(system,key,phase,p.ship==nil and Atlas.freightDiscount(p) or 0)
     local remote=Atlas.systems[destination or system.byId.gate.to]
     local _,abroad=marketPrices(remote,key,phase,0)
     return buy,sell,abroad
+end
+-- Only a whole discounted batch that exceeds every other hull's legal
+-- capacity qualifies. Individual purchases never borrow a freight tariff.
+function Atlas.purchase(p,key,fill,now)
+    local buy=Atlas.prices(p,key,nil,now)
+    local free=math.max(0,Atlas.hold(p,p.ship)-Atlas.cargo(p))
+    if buy<=0 then return buy,0,0 end
+    local discount=fill and Atlas.freightDiscount(p) or 0
+    if discount>0 then
+        local bulk=marketPrices(Atlas.systems[p.system],key,Atlas.marketPhase(p,now),discount)
+        local n=math.min(free,math.floor(p.credits/bulk))
+        if n>=Atlas.freightThreshold then return bulk,n,discount end
+    end
+    return buy,math.min(fill and free or math.min(free,1),math.floor(p.credits/buy)),0
 end
 -- Pack displayed phase and freight class into the existing bounded numeric
 -- command argument. A returned phase has identical prices after an hour.
@@ -719,7 +733,8 @@ end
 local marketRegion={nacre=0,thalas=1,rune=2}
 Atlas.marketArgumentMax=384
 function Atlas.marketQuote(p,index,now)
-    local freight=Atlas.freightDiscount(p)/5
+    local _,_,discount=Atlas.purchase(p,Atlas.goods[index].key,true,now)
+    local freight=discount/5
     -- Regions occupy disjoint 128-number blocks. The old Nacre codes stay
     -- stable, and the same phase/discount in another port is never a quote
     -- for a different local market.
@@ -759,6 +774,10 @@ function Atlas.capacity(p,ship)
         if tier==2 then extra+=Atlas.special[4].rare.hold end
     end
     return spec.hold+math.min(spec.caps.hold,p.level.hold)*2+extra
+end
+Atlas.freightThreshold=1
+for id in ipairs(Atlas.ships) do
+    if id~=4 then Atlas.freightThreshold=math.max(Atlas.freightThreshold,Atlas.capacity({level={hold=math.huge}},id)+1) end
 end
 function Atlas.hold(p,ship)
     return math.max(Atlas.capacity(p,ship),p.legacyHold or 0)

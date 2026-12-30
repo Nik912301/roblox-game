@@ -345,6 +345,25 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             assert(nextQuote~=quote and verify()["+1   "..nextPrice])()
             assert(issued=="buy" and index==nextQuote,"UI stale market after phase boundary")
             issued,index=nil,nil
+            -- Exactly the same quote and tariff appear on the existing
+            -- bulk button; without sufficient funds it shows the retail price.
+            local oldShip,oldCredits=profile.ship,profile.credits
+            profile.ship,profile.credits=4,5000
+            s.seq+=1 UI.update(s)
+            local unit,count,discount=A.purchase(profile,"cells",true,s.now)
+            local retail=A.prices(profile,"cells",nil,s.now)
+            assert(discount>0 and count>=A.freightThreshold and unit<retail)
+            local discountedQuote=A.marketQuote(profile,2,s.now)
+            assert(verify()["+1   "..retail] and verify()["Все "..unit])()
+            assert(issued=="fill" and index==discountedQuote)
+            issued,index=nil,nil
+            profile.credits=unit*(A.freightThreshold-1)
+            s.seq+=1 UI.update(s)
+            assert(A.marketQuote(profile,2,s.now)~=discountedQuote)
+            assert(verify()["Все "..retail])()
+            assert(issued=="fill" and index==A.marketQuote(profile,2,s.now))
+            issued,index=nil,nil
+            profile.ship,profile.credits=oldShip,oldCredits
             profile.rep["Артель"],s.now=priorRep,priorNow
             s.seq+=1 UI.update(s)
         end

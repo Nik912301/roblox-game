@@ -12,7 +12,7 @@ const root=dirname(here)
 if(process.argv[2]!=='--suite'){
     const suites=process.argv.includes('--offline-flight')?['server','frontier','storage','transit','routes']:['server','frontier','storage','layout','controls']
     if(process.argv.includes('--extended')&&!suites.includes('routes')) suites.push('transit','routes')
-    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Frontier-Atlas.rbxlx'))
+    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Frontier-Depth.rbxlx'))
     const failures=[]
     for(const name of suites){
         try {
@@ -23,7 +23,7 @@ if(process.argv[2]!=='--suite'){
     process.exit(failures.length ? 1 : 0)
 }
 const suite=process.argv[3]
-const serverCases=['Survey','Commerce','Expedition','Economy','Ward','Postal','PostalTrade','MultiplayerNPC','ManualBoost']
+const serverCases=['EconomyPace','Survey','Commerce','Expedition','Economy','Ward','Postal','PostalTrade','MultiplayerNPC','ManualBoost']
 // One process per scenario: the Luau WASM heap can retain allocated memory across tests.
 if(suite==='server'){
     const failures=[]
@@ -96,7 +96,10 @@ async function check(){
         modules+='modules.'+name+'=(function()\n'+read('src/'+dir+'/'+name+'.lua')+'\nend)()\n'
     }
     async function server(name,body){
-        await run(name,insert(shim,'--MODULES--',modules+'do\n'+body+'\nend'))
+        // Reproducible phase zero for the pace scenario; all production
+        // code still uses the same server-side os.time() entry point.
+        const clock=name==='EconomyPace'?"local os=table.clone(os)\nos.time=function() return 3600 end\n":""
+        await run(name,insert(shim,'--MODULES--',clock+modules+'do\n'+body+'\nend'))
     }
     if(suite==='transit'){
         await server('Transit',read('tests/Transit.server.lua'))

@@ -103,15 +103,50 @@ local function backdrop()
         cloud.Transparency=1
         local weight=(math.cos(3*a)+1)*.5
         local color=nebulaPalettes.nacre[1]:Lerp(nebulaPalettes.nacre[2],weight)
-        local image=M.glow(cloud,rand(9600,17800),color,rand(.38,.72),"rbxasset://textures/particles/smoke_main.dds")
+        local size,opacity=rand(9600,17800),rand(.38,.72)
+        local image=M.glow(cloud,size,color,opacity,"rbxasset://textures/particles/smoke_main.dds")
         image.Rotation=rand(-165,165)
-        nebulaClouds[i]={image=image,weight=weight}
+        nebulaClouds[i]={part=cloud,image=image,weight=weight,position=pos,current=pos,angle=a,opacity=opacity}
     end
     for i=1,225 do
-        local v=V(rand(-1,1),rand(-1,1),rand(-1,1)).Unit*rand(21800,31500)
+        local direction=V(rand(-1,1),rand(-1,1),rand(-1,1)).Unit
+        local radius=rand(21800,31500)
         local col=i%7==0 and rgb(255,212,182) or rgb(181,212,255)
-        local star=ball(space,v,rand(13,42),col,neon)
+        local diameter=rand(13,42)
+        -- Reuse 23 of the existing tiny, unadorned stars as a nearer depth
+        -- layer. Still more than 4 km outside Nacre's 16.5 km flight edge.
+        if i%10==1 then radius=20500+(radius-21800)/9700*2000; diameter*=.52 end
+        local star=ball(space,direction*radius,diameter,col,neon)
         if i%6==0 then M.glow(star,260,col,.15,"rbxasset://textures/sparkle.png") end
+    end
+end
+
+-- Regional composition, not just colour. Rotate/recurve the already cached
+-- clouds while preserving every original radius; only at the system cut.
+local function retintNebula(id)
+    local palette=nebulaPalettes[id] or nebulaPalettes.nacre
+    local tilt=id=="thalas" and R(.12,.58,.46) or id=="rune" and R(-.48,1.30,-.24) or nil
+    for _,cloud in ipairs(nebulaClouds) do
+        local pos=cloud.position
+        local location,weight,opacity=pos,cloud.weight,cloud.opacity
+        if tilt then
+            local a=cloud.angle
+            local wave=id=="thalas" and (.14*math.sin(2*a)) or (.31*math.sin(2*a+.55))
+            local latitude=pos.Y*(id=="thalas" and .42 or .70)+26000*wave
+            local direction=V(pos.X,latitude,pos.Z).Unit
+            location=tilt:VectorToWorldSpace(direction*pos.Magnitude)
+            if id=="thalas" then
+                weight=(math.sin(2*a+.6)+1)*.5
+                opacity=math.min(.83,opacity+.045)
+            else
+                local gap=(math.cos(3*a+.8)+1)*.5
+                weight=(math.sin(a*2-.5)+1)*.5
+                opacity=math.min(.91,opacity+gap*.20)
+            end
+        end
+        if cloud.current~=location then cloud.part.CFrame=C(location); cloud.current=location end
+        cloud.image.ImageColor3=palette[1]:Lerp(palette[2],weight)
+        cloud.image.ImageTransparency=opacity
     end
 end
 
@@ -530,13 +565,8 @@ function Scene.setLocation(id,active)
     local sys=A.systems[id]
     space.Parent=nil
     space=sectors[id] or sector(sys)
-    -- Retint the 52 cached billboards only when the sector really changes.
-    if id~=sceneId then
-        local palette=nebulaPalettes[id] or nebulaPalettes.nacre
-        for _,cloud in ipairs(nebulaClouds) do
-            cloud.image.ImageColor3=palette[1]:Lerp(palette[2],cloud.weight)
-        end
-    end
+    -- Recompose the same 52 cached billboards only on an actual system cut.
+    if id~=sceneId then retintNebula(id) end
     if active then
         skybox.Parent=nil
         space.Parent=nil

@@ -401,10 +401,10 @@ function Profile.port(p,action,index,now)
         local free=A.stats(p).hold-A.cargo(p)
         if free<=0 then return "Трюм заполнен" end
         if p.credits<buy then return "Не хватает кредитов" end
-        local quantity=action=="fill" and math.min(free,math.floor(p.credits/buy)) or 1
-        p.credits-=quantity*buy
-        Profile.loadCargo(p,k,quantity,buy)
-        return good.name.."  +"..quantity.." т  /  −"..quantity*buy.." кр."
+        local unit,quantity=A.purchase(p,k,action=="fill",pricedAt)
+        p.credits-=quantity*unit
+        Profile.loadCargo(p,k,quantity,unit)
+        return good.name.."  +"..quantity.." т  /  −"..quantity*unit.." кр."
     elseif action=="job" then
         local job=A.jobs[index]
         if not job then return end

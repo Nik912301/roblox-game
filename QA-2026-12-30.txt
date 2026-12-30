@@ -161,3 +161,11 @@ Frontier 15 blocks PASS including complete voluntary field atlas route (precondi
 Storage fixture updated for eighth contract; durable field atlas claim PASS rejected write, lost acknowledgement, stale replay and rejoin. All previous storage scenarios PASS.
 Layout 135 scenarios, 11819 views, 123130 bounds PASS. Four outposts, 25 inert parts each, exact centers/orientation/names/WorldPivot and faction signs; P3 5 faceted parts; P4 4 faceted braces and 2 thicker mast housings. Agent additionally compared mesh extents and reviewed rendered comparison. No extended collision or new part.
 Previous Coop and FlightWear reports are baseline results, not repeated. Actual multiplayer Studio and visual appearance unverified. No new audio IDs or production experience publication.
+
+FRONTIER DEPTH — 30.12.2026
+Build --release MATCH SHA256 f06c8cb5a70d705859c40d969885c218e428f63157ba17e33b388be1f0759c37; 41 Luau files compile PASS.
+EconomyPace PASS phase-zero late profile; 23t genuine bulk threshold, stale quote, sale, reload, no hybrid discount. Starter 100->210 in 57.7s unchanged (30 one-time). Hybrid 440->330/29s, equal to ordinary Lotsman; Barja 1280/71s unchanged, zero repair on safe route; all 5 ship prices unchanged. Simulated movement only (no menu/loading time).
+Economy PASS 21 starter loops, migration, market rates, all phases, quotes, invoices, provenance, repairs, cooldown and endings. Storage PASS all legacy and field atlas durable receipts, stale replay.
+Layout 135 scenarios, 11828 views, 123286 bounds PASS; actual bulk price and affordance fixture.
+Backdrop PASS 277 existing parts, 89 existing images, 1333 RNG calls/state exact and lighting unchanged, three different cloud arrangements with equal original radii, 23 low-glow-free stars at 20.5–22.5km beyond 16.5km edge, no same-region/per-frame updates. No new parts/assets. Actual visual appearance/FPS/live multiplayer not verified.
+No repeat of unrelated route or full test suite; previous releases' QA preserved as baseline.
