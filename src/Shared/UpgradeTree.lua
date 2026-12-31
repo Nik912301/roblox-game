@@ -12,7 +12,7 @@ local function build(A,R,s)
     local p=s.p
     if type(p)~="table" or not whole(p.ship,#A.ships) or not A.ships[p.ship] or type(p.owned)~="table" or p.owned[tostring(p.ship)]~=true then return invalid() end
     if not whole(p.credits,1e9) or type(p.level)~="table" or type(p.completed)~="table" or type(p.seen)~="table" or type(p.chapter2)~="table" or type(p.chapter2.done)~="table" then return invalid() end
-    if type(p.rep)~="table" or type(p.survey)~="table" or not A.systems[p.system] or (s.mode~="dock" and s.mode~="space" and s.mode~="surface" and s.mode~="down") then return invalid() end
+    if type(p.rep)~="table" or type(p.survey)~="table" or not A.systems[p.system] or (s.mode~="dock" and s.mode~="space" and s.mode~="surface" and s.mode~="down" and s.mode~="walk") then return invalid() end
     if not whole(p.ore,1e9) or not whole(p.cells,1e9) or not whole(p.silk,1e9) then return invalid() end
     for _,m in ipairs(A.modules) do
         local max=0; for id in ipairs(A.ships) do max=math.max(max,A.maxLevel(m,id)) end
@@ -138,6 +138,16 @@ local function build(A,R,s)
                 (not stationValid and reasonText.invalid_progress or reasonText[whyProject] or "Недоступно") or nil,
                 actionReady=can and p.system==A.settlement.system and s.mode=="space" and not s.stationPending})
         end
+    end
+    if A.settlement.tycoonBulk then
+        local allowed=stationValid and n>=1 and stationAccess and district and district.id=="logistics"
+        local built=allowed and s.station and s.station.tycoon and s.station.tycoon.active
+        local factory=branch("workshop","Производство")
+        node(factory,{id="workshop:logistics",title="Грузовой причал",kind="site",state=available(allowed,false),
+            requires={"settlement:level:1"},detail="Внешние Верфи • нужен собственный участок в районе «Грузовой причал»."})
+        node(factory,{id="workshop:line",title="Цех I",kind="factory",state=available(built,allowed and p.credits>=25),
+            requires={"workshop:logistics"},price=25,detail="Подойдите к станку на Грузовом причале. Первые 25 кр. оплачивают монтаж с выпуском партии. Склад на 2 партии.",
+            reason=not allowed and "Требуется Грузовой причал, уровень 1" or not built and p.credits<25 and "Не хватает кредитов" or nil})
     end
     return tree
 end

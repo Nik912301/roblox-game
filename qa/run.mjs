@@ -13,7 +13,7 @@ if(process.argv[2]!=='--suite'){
     const suites=process.argv.includes('--offline-flight')?['server','frontier','storage','transit','routes']:['server','frontier','storage','layout','controls']
     if(process.argv.includes('--extended')&&!suites.includes('routes')) suites.push('transit','routes')
     if(suites.includes('routes')) suites.push('ash-routes')
-    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Freight-Works.rbxlx'))
+    const file=resolve(process.argv.slice(2).find(arg=>!arg.startsWith('--'))||join(root,'Perigee-Workshop-Studio.rbxlx'))
     const failures=[]
     for(const name of suites){
         try {
@@ -94,7 +94,7 @@ async function check(){
         return run('Controls',math+insert(fixture('controls.lua'),'--PILOT--',read('src/Client/Pilot.client.lua')))
     }
     let modules=''
-    for(const name of ['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','TycoonDeliveryRules','Atlas','Chapter','DebrisField','Profile','PortHubGeometry','Obstacles','Collisions','Flight','StationProduction','TycoonManual','Raid','Combat','World']){
+    for(const name of ['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','TycoonDeliveryRules','Atlas','Chapter','DebrisField','Profile','PortHubGeometry','Obstacles','Collisions','Flight','StationProduction','TycoonManual','FreightRoute','FreightEscort','Raid','Combat','World']){
         const dir=['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','TycoonDeliveryRules','Atlas','Chapter','DebrisField','PortHubGeometry'].includes(name)?'Shared':'Server'
         modules+='modules.'+name+'=(function()\n'+read('src/'+dir+'/'+name+'.lua')+'\nend)()\n'
     }

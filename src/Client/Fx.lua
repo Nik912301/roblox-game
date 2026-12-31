@@ -136,10 +136,22 @@ local function blend(s,target,dt,tau)
     if target==0 and s.Volume<.001 and s.IsPlaying then s:Stop() end
 end
 local alarm,dockAt,boost,prevMode=0,-10,false,nil
+local boostBlocked=false -- awaiting the actual post-jump state packet
+local function cancelBoost()
+    boost=false
+    backup.Boost:Stop()
+    if custom.Boost then custom.Boost:Stop() end
+end
 local previousVitals
 local nearLatched,attackLatched,rocketLatched=false,false,false
 local nearAt,shotAt,lastRadio,lastDamage=-math.huge,-math.huge,-math.huge,-math.huge
 local radioEpoch=0
+local function cancelRadio()
+    radioEpoch+=1
+    backup.Radio:Stop();backup.RadioTail:Stop()
+    if custom.Radio then custom.Radio:Stop() end
+    if custom.RadioTail then custom.RadioTail:Stop() end
+end
 local function hostile(e)
     return type(e.id)=="number" and type(e.hull)=="number" and type(e.hp)=="number" and e.hp>0 and not e.ship and not e.courier and e.pos~=nil
 end
@@ -148,7 +160,7 @@ end
 local lastAttack=-math.huge
 local function radio(attack,t)
     if attack then
-        if t-lastAttack<2.5 then return end
+        if t-lastAttack<2.5 then return false end
         lastAttack=t
         -- Replace an advisory still in flight, including its delayed tail.
         if t-lastRadio<2.5 then
@@ -156,7 +168,7 @@ local function radio(attack,t)
             backup.RadioTail:Stop()
             if custom.RadioTail then custom.RadioTail:Stop() end
         end
-    elseif t-lastRadio<5 then return end
+    elseif t-lastRadio<5 then return false end
     lastRadio=t
     local epoch=radioEpoch
     -- Deliberate two-beep radio rhythm, not a loud siren. The second tone
@@ -167,7 +179,9 @@ local function radio(attack,t)
                 cue("RadioTail",attack and .32 or .25,attack and 1.12 or .88,0,.62)
             end
         end)
+        return true
     end
+    return false
 end
 local function damageCue(s,t,system,ship)
     local p=previousVitals
@@ -364,11 +378,13 @@ function Fx.state(s,list,effects)
         cue("Dock",.38,1,2)
     end
     local changed=not previousVitals or previousVitals.system~=system or prevMode~=s.mode
+    if changed and prevMode=="space" then cancelBoost() end
+    boostBlocked=false -- this snapshot, not the queued old one, is authoritative
     if changed then
         -- Drop old-scene holds, but let the render envelope release smoothly.
         -- A fresh damage cue (including a genuine down event) can duck again.
         duckFloor,duckUntil=1,-math.huge
-        radioEpoch+=1
+        cancelRadio()
         nearLatched,attackLatched,rocketLatched=false,false,false
         nearAt,shotAt=-math.huge,-math.huge
     end
@@ -376,7 +392,7 @@ function Fx.state(s,list,effects)
     prevMode=s.mode
     -- Protected lanes never announce a nearby threat: NPCs cannot attack there.
     if s.mode~="space" or s.safe==true then
-        if nearLatched or attackLatched or rocketLatched then radioEpoch+=1 end
+        if nearLatched or attackLatched or rocketLatched then cancelRadio() end
         nearLatched,attackLatched,rocketLatched=false,false,false
         nearAt,shotAt=-math.huge,-math.huge
         return
@@ -397,7 +413,8 @@ function Fx.state(s,list,effects)
     end
     if within then nearAt=t elseif t-nearAt>=3 then nearLatched=false end
     local entered=close and not nearLatched
-    if close then nearLatched=true end
+    -- Do not consume a proximity edge until it can actually issue a cue.
+    -- A new encounter may begin while the five-second radio cooldown holds.
     -- Effects describe shot origin and endpoint, not target ID. Treat only
     -- a verified enemy's shot ending within 65 m as incoming nearby fire.
     local incoming=false
@@ -415,10 +432,17 @@ function Fx.state(s,list,effects)
     local rocket=type(s.rocketAlert)=="number" and s.rocketAlert>0
     attack=attack or (rocket and not rocketLatched)
     rocketLatched=rocket
-    if attack then radio(true,t) elseif entered then radio(false,t) end
+    if attack then
+        radio(true,t)
+        if close then nearLatched=true end -- attack replaces the advisory
+    elseif entered and radio(false,t) then
+        nearLatched=true
+    end
 end
 local started,gui,wash,lines,rings=-10,nil,nil,{},{}
 function Fx.jump()
+    cancelBoost();boostBlocked=true
+    cancelRadio() -- state packet is buffered during the visual transition
     started=os.clock()
     cue("Warp",.38,1.42,2)
     if ready("Warp") then custom.Warp.TimePosition=.55 end
@@ -498,7 +522,9 @@ function Fx.frame(cam,s,dt,thrust,shift)
     end
 
     local flying=s.mode=="space" or s.mode=="surface"
-    local b=s.drive=="boost" or (shift and thrust and s.mode=="space" and s.energy>1 and not s.cooling)
+    -- A held key is not a confirmed boost. The authoritative applied state
+    -- is sampled with the same packet as speed and energy.
+    local b=s.mode=="space" and not boostBlocked and s.boostActive==true
     if b and not boost then cue("Boost",.23,1,1.8) end
     boost=b
     local danger=s.mode=="space" and (t<alarm or s.danger==true or ((s.risk or 0)>=3 and not s.safe))
@@ -510,7 +536,7 @@ function Fx.frame(cam,s,dt,thrust,shift)
         local target=0
         if k==key then target=gain
         elseif k=="Engine" and flying then target=(.035+.15*math.min(1,s.speed/200)+(b and .07 or 0))*(1-power)
-        elseif k=="Cabin" then target=s.mode=="dock" and .21 or .055 end
+        elseif k=="Cabin" and s.mode~="down" then target=s.mode=="dock" and .21 or .055 end
         local ok=ready(k)
         blend(custom[k],ok and target or 0,dt,music and .9 or .32)
         blend(backup[k],ok and 0 or target*.38,dt,.4)

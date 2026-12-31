@@ -1,5 +1,6 @@
 local Players=game:GetService("Players")
 local Run=game:GetService("RunService")
+if not Run:IsStudio() then return end
 Players.CharacterAutoLoads=false
 local root=game.ReplicatedStorage.Perigee
 local remote=root.Link
@@ -7,7 +8,9 @@ local World=require(script.Parent.World)
 local Storage=require(script.Parent.Storage)
 local Profile=require(script.Parent.Profile)
 local worlds=World.network()
-local clockWorld=worlds[require(root.Atlas).active]
+local A=require(root.Atlas)
+local clockWorld=worlds[A.active]
+local walk=A.settlement.walk==true and require(script.Parent.StationWalkController).roblox() or nil
 local pending,clients={},{}
 local closing=false
 local saves=0
@@ -20,7 +23,7 @@ local function join(player)
         pending[player]=nil
         if not ok then warn("[Perigee] Initial load failed") end
         if player.Parent==Players and not closing then
-            player:Kick("РџСЂРѕС„РёР»СЊ Р·Р°РЅСЏС‚ РёР»Рё РЅРµРґРѕСЃС‚СѓРїРµРЅ. РџРѕРІС‚РѕСЂРёС‚Рµ РІС…РѕРґ С‡РµСЂРµР· РЅРµСЃРєРѕР»СЊРєРѕ РјРёРЅСѓС‚.")
+            player:Kick("Профиль занят или недоступен. Повторите вход через несколько минут.")
         end
         return
     end
@@ -35,12 +38,16 @@ local function join(player)
     end
     pending[player]=nil
     local s=worlds[p.system]:add(player.UserId,player.DisplayName,p,storage)
+    -- The Studio test begins at the main dock. Its paid private industrial
+    -- wing is reached directly, without flying to a separate projection.
+    assert(s.mode=="dock" and A.protected(s.world.system,s.pos))
     s.port=function(cmd,index) return Storage.port(player,p,cmd,index,s.mode,s.pos) end
     s.claimPending=function() return Storage.claimPending(player) end
     s.raidPort=function(receipt) return Storage.raidSale(player,p,receipt,s.mode) end
     s.raidTxn=function(op,receipt) return Storage.raidTransition(player,p,op,receipt,s.mode) end
     s.stationCommission=function(ticket) return Storage.stationCommission(player,p,ticket) end
     s.tycoonPort=function(ticket) return Storage.tycoon(player,p,ticket) end
+    s.cabinPort=function(ticket) return Storage.cabin(player,p,ticket) end
     clients[player]={pilot=s,budget=30}
     print("[Perigee] Pilot ready",storage)
 end
@@ -49,6 +56,7 @@ local function leave(player)
     local c=clients[player]
     if not c then return end
     clients[player]=nil
+    if walk then walk:remove(player) end
     -- A late removal must not delete a replacement pilot for the same ID.
     local w=c.pilot.world
     if c.pilot.productionEpoch then c.pilot.productionEpoch+=1;c.pilot.stationProductionTicket=nil end
@@ -76,13 +84,14 @@ end
 remote.OnServerEvent:Connect(function(player,cmd,arg)
     local c=clients[player]
     if not c or closing then return end
-    local cost=cmd=="input" and 1 or 3
+    local cost=(cmd=="input" or cmd=="stationWalkInput") and 1 or 3
     if c.budget<cost then return end
     c.budget-=cost
     local w=c.pilot.world
     -- The injected Player identifies its client, but a stale client can no
     -- longer act if its pilot was replaced by a newer lease in this world.
     if w.players[player.UserId]~=c.pilot then return end
+    if walk and walk:handle(player,c.pilot,cmd,arg) then return end
     local hasClaim=Storage.claimPending(player)
     local evacuating=w.raidPending and w:raidPending(c.pilot)
     if evacuating then
@@ -106,9 +115,9 @@ remote.OnServerEvent:Connect(function(player,cmd,arg)
         if clients[player]~=c or c.pilot.world.players[player.UserId]~=c.pilot then return end
         if restored then
             c.pilot.stats=require(root.Atlas).stats(c.pilot.p)
-            c.pilot.world:note(c.pilot,"РЎРѕС…СЂР°РЅРµРЅРёРµ РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРѕ. РџРѕРІС‚РѕСЂРёС‚Рµ РґРµР№СЃС‚РІРёРµ.")
+            c.pilot.world:note(c.pilot,"Сохранение восстановлено. Повторите действие.")
         else
-            c.pilot.world:note(c.pilot,"РќР°РіСЂР°РґР° РЅРµ РїРѕРґС‚РІРµСЂР¶РґРµРЅР°. РџРѕРІС‚РѕСЂРёС‚Рµ РїРѕР·РґРЅРµРµ РёР»Рё РІРѕР№РґРёС‚Рµ Р·Р°РЅРѕРІРѕ.")
+            c.pilot.world:note(c.pilot,"Награда не подтверждена. Повторите позднее или войдите заново.")
         end
         return
     end
@@ -123,6 +132,7 @@ for _,player in ipairs(Players:GetPlayers()) do task.spawn(join,player) end
 local acc,frame,saveAt=0,0,55
 Run.Heartbeat:Connect(function(dt)
     if closing then return end
+    if walk then for player,c in pairs(clients) do if walk:exists(player) then walk:tick(player,c.pilot,dt) end end end
     acc+=math.min(.2,dt)
     while acc>=1/30 do
         acc-=1/30
@@ -134,7 +144,9 @@ Run.Heartbeat:Connect(function(dt)
                 c.budget=math.min(30,c.budget+3)
                 local w=c.pilot.world
                 contacts[w]=contacts[w] or w:contacts()
-                remote:FireClient(player,w:snapshot(c.pilot),contacts[w],w.effects)
+                local snap=w:snapshot(c.pilot)
+                if walk and snap.station then snap.station.walk=walk:snapshot(player,c.pilot) end
+                remote:FireClient(player,snap,contacts[w],w.effects)
             end
             for _,w in pairs(worlds) do w.effects={} end
         end
@@ -152,11 +164,11 @@ Run.Heartbeat:Connect(function(dt)
                 if clients[player]==c and c.pilot.world.players[player.UserId]==c.pilot then
                     if hadClaim and not Storage.claimPending(player) then
                         c.pilot.stats=require(root.Atlas).stats(c.pilot.p)
-                        c.pilot.world:note(c.pilot,"РЎРѕС…СЂР°РЅРµРЅРёРµ РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРѕ. РџРѕРІС‚РѕСЂРёС‚Рµ РґРµР№СЃС‚РІРёРµ.")
+                        c.pilot.world:note(c.pilot,"Сохранение восстановлено. Повторите действие.")
                     end
                     if not saved then
                         warn("[Perigee] Autosave failed")
-                        c.pilot.world:note(c.pilot,"РЎР±РѕР№ Р°РІС‚РѕСЃРѕС…СЂР°РЅРµРЅРёСЏ  /  РїРѕРІС‚РѕСЂ С‡РµСЂРµР· РјРёРЅСѓС‚Сѓ")
+                        c.pilot.world:note(c.pilot,"Сбой автосохранения  /  повтор через минуту")
                     end
                 end
             end)

@@ -30,6 +30,18 @@ end
 function World.network()
     local network={}
     for id in pairs(A.systems) do network[id]=World.new(id,network) end
+    local cfg=A.settlement
+    if cfg and cfg.enabled and cfg.tycoon and cfg.tycoonRental and cfg.rentalEscortsReady then
+        local out=network[cfg.system]
+        if out then
+            local Manual=require(script.Parent.TycoonManual)
+            out.escortManager=require(script.Parent.FreightEscort).new()
+            out.freightManager=require(script.Parent.FreightRoute).new(function(id)
+                local s=out.players[id]
+                return s and Manual.rentalOwner(out,s,id) and s or nil
+            end)
+        end
+    end
     return network
 end
 
@@ -42,10 +54,10 @@ local function bumpProduction(s)
 end
 local function tycoonEnabled() return A.settlement and A.settlement.enabled and A.settlement.tycoon==true end
 local function tycoonManual() return require(script.Parent.TycoonManual) end
-local tycoonNotes={enable="Фабрика включена",pause="Фабрика остановлена",produce="Партия произведена",load="Партия погружена",unload="Партия возвращена",depart="Доставка началась",arrive="Груз доставлен  /  продайте в порту",sell="Груз продан"}
-local function runTycoon(w,s,op)
+local tycoonNotes={workshop="Партия готова",bulkLoad="Груз на борту",rent="Рейс арендован",rentalCancel="Аренда отменена",rentalDepart="Фрахт вылетел",rentalGate="Фрахт прошёл шлюз",rentalArrive="Фрахт доставлен",rentalSale="Фрахт продан",enable="Фабрика включена",pause="Фабрика остановлена",produce="Партия произведена",load="Партия погружена",unload="Партия возвращена",depart="Доставка началась",arrive="Груз доставлен  /  продайте в порту",sell="Груз продан"}
+local function runTycoon(w,s,op,proof)
     if not tycoonEnabled() or s.world~=w or w.players[s.id]~=s or s.saving or s.tycoonUncertain or s.claimPending and s.claimPending() then return false end
-    local Manual=tycoonManual();local ticket=Manual.prepare(w,s,s.id,op)
+    local Manual=tycoonManual();local ticket=Manual.prepare(w,s,s.id,op,proof)
     if not ticket then w:note(s,"Проверьте этап и доступ к терминалу");return false end
     local before=Profile.read(s.p)
     s.saving=true;s.tycoonOperation=op
@@ -70,14 +82,23 @@ local function runTycoon(w,s,op)
     elseif ok and status=="retry" then
         -- Definitive busy lease: same trusted action may retry; never retry an
         -- ambiguous write, which is held by Storage.claimPending instead.
-        if op=="depart" or op=="arrive" or op=="produce" then s.tycoonQueued={world=w,op=op,retryAt=w.time+2} end
+        if op=="depart" or op=="arrive" or op=="produce" or op=="rentalDepart" or op=="rentalGate" or op=="rentalArrive" or op=="rentalSale" then s.tycoonQueued={world=w,op=op,proof=proof,retryAt=w.time+2} end
         if w.players[s.id]==s then w:note(s,"Ожидаем свободную запись") end
     else
         if op=="produce" then s.tycoonRetryAt=w.time+2 end
+        if string.sub(op,1,6)=="rental" then s.tycoonRentalRetryAt=w.time+2 end
         if w.players[s.id]==s then w:note(s,"Операция не подтверждена") end
     end
     return true
 end
+-- Called only by the active room controller, never a remote receipt.
+function World:workshop(s,kind,token)
+    if not token or s.mode~="walk" or not A.settlement.tycoonBulk then return false end
+    local op=kind=="build" and "workshop" or kind=="load" and "bulkLoad"
+    local before=s.p.rev
+    return op and runTycoon(self,s,op,token) and s.p.rev==before+1 or false
+end
+
 local function pumpTycoon(w,s)
     local q=s.tycoonQueued
     if not q or q.scheduled then return end
@@ -89,12 +110,12 @@ local function pumpTycoon(w,s)
         q.scheduled=nil
         if s.world~=w or w.players[s.id]~=s then s.tycoonQueued=nil;return end
         if s.saving or s.tycoonUncertain or s.claimPending and s.claimPending() then return end
-        s.tycoonQueued=nil;runTycoon(w,s,q.op)
+        s.tycoonQueued=nil;runTycoon(w,s,q.op,q.proof)
     end)
 end
-local function queueTycoon(w,s,op)
+local function queueTycoon(w,s,op,proof)
     if not tycoonEnabled() or s.tycoonQueued or s.tycoonUncertain then return end
-    s.tycoonQueued={world=w,op=op};pumpTycoon(w,s)
+    s.tycoonQueued={world=w,op=op,proof=proof};pumpTycoon(w,s)
 end
 local function tycoonDeparturePending(s)
     return s.tycoonOperation=="depart" or s.tycoonQueued and s.tycoonQueued.op=="depart" or s.tycoonUncertain and s.tycoonUncertain.op=="depart"
@@ -117,6 +138,47 @@ local function tickTycoon(w,s,dt)
     if Manual.canWork(w,s,s.id) and w.time>=(s.tycoonRetryAt or 0) then
         s.tycoonWork=math.min(Manual.workNeeded(),(s.tycoonWork or 0)+math.clamp(dt,0,.2))
         if s.tycoonWork>=Manual.workNeeded() then queueTycoon(w,s,"produce") end
+    end
+end
+local function tickRental(w,s)
+    if not tycoonEnabled() then return end
+    local c=s.p.tycoon and s.p.tycoon.carriers[2]
+    local m=c and c.kind=="rental" and c.manifest
+    if not m then s.tycoonRentalStatus=nil;s.tycoonRentalLaunching=nil;return end
+    local Manual=tycoonManual()
+    if not Manual.rentalEnabled() then s.tycoonRentalStatus="disabled";return end
+    local manager=w.freightManager
+    if not manager or not Manual.rentalOwner(w,s,s.id) then s.tycoonRentalStatus="paused";return end
+    if m.phase=="arrived" then
+        manager.ack(s.id,m.id)
+        s.tycoonRentalStatus=Manual.ready(w,s,s.id,"rentalSale") and "arrived" or "wallet_limit";s.tycoonRentalLaunching=nil
+        if w.time>=(s.tycoonRentalRetryAt or 0) and s.tycoonRentalStatus=="arrived" and not s.saving and not s.tycoonQueued and not s.tycoonUncertain and not (s.claimPending and s.claimPending()) then queueTycoon(w,s,"rentalSale") end
+        return
+    end
+    local view=manager.snapshot(s.id,m.id)
+    if not view then
+        if w.time<(s.tycoonRentalRetryAt or 0) or s.saving or s.tycoonQueued or s.tycoonUncertain or s.claimPending and s.claimPending() then return end
+        local started,why=manager.start(s.id,s,m.id)
+        if not started then s.tycoonRentalStatus=why;s.tycoonRentalRetryAt=w.time+2;return end
+        view=started
+    end
+    s.tycoonRentalStatus=view.status;s.tycoonRentalLaunching=m.phase=="reserved" and view.status~="failed"
+    local proof=manager.pending(s.id,m.id)
+    if not proof then return end
+    if manager.ack(s.id,m.id) then return end
+    local op=proof.stage=="depart" and "rentalDepart" or proof.stage=="gate" and "rentalGate" or proof.stage=="arrival" and "rentalArrive"
+    if op and w.time>=(s.tycoonRentalRetryAt or 0) and not s.saving and not s.tycoonQueued and not s.tycoonUncertain and not (s.claimPending and s.claimPending()) and Manual.ready(w,s,s.id,op,proof) then
+        queueTycoon(w,s,op,proof)
+    end
+end
+function World:departWorkshop(s,t)
+    if not A.settlement.tycoonBulk or s.mode~="space" or t.world~=self or t.pilot~=s or t.profile~=s.p
+        or t.ship~=s.p.ship or t.district~=s.p.settlementDistrict or s.pos~=t.parkedPos then return end
+    local berth=A.settlement.districtById[t.district]
+    if not berth or (s.pos-berth.pos).Magnitude>berth.radius or not A.protected(self.system,s.pos) then return end
+    if tycoonManual().launched(self,s,true) then
+        s.vel=Vector3.zero;s.input={}
+        queueTycoon(self,s,"depart")
     end
 end
 local function launchPilot(s)
@@ -207,6 +269,7 @@ local function jump(w,s,gate)
     dest.players[s.id]=s
     s.world,s.p.system=dest,gate.to
     s.target,s.track,s.lock,s.drive=nil,false,0,nil
+    s.boostActive=false
     s.speedRelay=nil
     s.pvpTarget=nil
     s.research,s.rare,s.radioCheckAt,s.archiveScan,s.neutralScan=nil,nil,nil,nil,nil
@@ -531,6 +594,32 @@ local function encounterDemand(w)
             end
         end
     end
+    -- Idle visible crews must not permanently consume every slot needed by
+    -- a newly occupied sector. Keep the existing cap and visible departure;
+    -- release only obsolete base slots needed by ordinary crews and their
+    -- already-budgeted party reserves (never by optional random extras).
+    local occupied,missing,departing=0,0,0
+    for _,e in ipairs(w.enemies) do
+        local z=A.patrols[e.spec.zone]
+        if z and z.optional and z.system==w.system.id then
+            if e.hp>0 then
+                occupied+=1
+                if e.leaving or e.spec.reserve and not counts[e.spec.zone] then departing+=1 end
+            elseif counts[e.spec.zone] and not e.spec.boss and (not e.spec.reserve or e.spec.reserve<=(quota[e.spec.zone] or 0))
+                and not e.engaged and w.time>=(e.respawn or 0) then missing+=1 end
+        end
+    end
+    local needed=math.max(0,occupied+missing-cap-departing)
+    if needed>0 then
+        for _,e in ipairs(w.enemies) do
+            if needed<=0 then break end
+            local z=A.patrols[e.spec.zone]
+            if z and z.optional and z.system==w.system.id and e.hp>0 and not e.leaving
+                and not e.spec.reserve and not e.spec.boss and not counts[e.spec.zone] then
+                e.leaving=true;e.capacityRetire=true;needed-=1
+            end
+        end
+    end
     -- Normal crews/reserves and boss keep priority. An announced extra
     -- selects one not-already-demanded reserve; it never creates another
     -- slot if later normal party demand includes this one.
@@ -654,9 +743,9 @@ local function stationCommission(w,s,index)
             local candidate=Profile.read(s.p)
             local claim=Production.stage(ticket,candidate)
             if not claim then return "rejected" end
-            candidate.version=4
+            candidate.version=math.max(candidate.version,4)
             if not Production.permits(s.p,candidate,s.id,claim) then return "rejected" end
-            s.p.stationPilot=candidate.stationPilot;s.p.version=4;s.p.rev+=1;return "committed"
+            s.p.stationPilot=candidate.stationPilot;s.p.version=candidate.version;s.p.rev+=1;return "committed"
         end
         return "rejected"
     end)
@@ -809,7 +898,7 @@ local function scrubRaidAttack(s)
     if s.input then s.input.fire=false end
 end
 function World:command(s,cmd,arg)
-    if type(cmd)~="string" or s.mode=="down" then return end
+    if type(cmd)~="string" or s.mode=="down" or s.mode=="walk" then return end
     if tycoonEnabled() and (s.tycoonQueued or s.tycoonUncertain) then return end
     if cmd=="ship" and s.p.tycoonManualHull~=nil then self:note(s,"Сначала завершите доставку груза");return end
     if self:raidPending(s) and cmd~="home" then return end
@@ -820,6 +909,17 @@ function World:command(s,cmd,arg)
     local limit=cmd=="repair" and 10000 or cmd=="sellGoods" and A.saleArgumentMax or (cmd=="buy" or cmd=="fill") and A.marketArgumentMax or 128
     if typeof(arg)~="number" or arg~=arg or arg%1~=0 or arg<1 or arg>limit then arg=0 end
     if cmd=="find" or cmd=="rare" or cmd=="archive" or cmd=="settlementProject" or cmd=="raidSale" then return end -- internal claims, never accept a remote receipt
+    if cmd=="tycoonRent" or cmd=="tycoonRentalCancel" or cmd=="tycoonRentalRetry" then
+        if tycoonEnabled() and tycoonManual().rentalEnabled() and arg==1 then
+            if cmd=="tycoonRent" then runTycoon(self,s,"rent")
+            elseif cmd=="tycoonRentalCancel" then runTycoon(self,s,"rentalCancel")
+            elseif self.freightManager and tycoonManual().rentalOwner(self,s,s.id) then
+                local c=s.p.tycoon.carriers[2]
+                if c.manifest then self.freightManager.retry(s.id,c.manifest.id) end
+            end
+        end
+        return
+    end
     if cmd=="tycoonFactory" or cmd=="tycoonLoad" or cmd=="tycoonUnload" or cmd=="tycoonSell" then
         if tycoonEnabled() then
             local op=cmd=="tycoonFactory" and (arg==1 and "enable" or arg==2 and "pause") or cmd=="tycoonLoad" and arg==1 and "load" or cmd=="tycoonUnload" and arg==1 and "unload" or cmd=="tycoonSell" and arg==1 and "sell"
@@ -1108,6 +1208,10 @@ local function patrolSlot(w,i,e,dt,counts,cap,extraId)
     end
     e.emptySince=nil
     if e.hp<=0 then
+        if e.capacityRetire then
+            e.capacityRetire=nil;e.engaged=false;e.leaving=nil
+            e.respawn=math.max(e.respawn or 0,w.time+12)
+        end
         if not trigger or e.engaged or w.time<(e.respawn or 0) then return end
         local nextShip=Combat.spawn(i,w.time)
         if Collisions.inbound(w,nextShip) and (i~=extraId or extraInboundSafe(w,nextShip)) then
@@ -1156,8 +1260,14 @@ end
 
 function World:step(dt)
     self.time+=dt
+    if self.freightManager then
+        self.freightManager.step(dt)
+        self.escortManager.update({outlands=self.freightManager.contacts("outlands"),nacre=self.freightManager.contacts("nacre")},math.min(dt,.2))
+    end
     for _,s in pairs(self.players) do
+        if s.mode=="walk" then continue end -- parked ship and dock-only factory/rental work paused
         tickTycoon(self,s,dt)
+        tickRental(self,s)
         if s.stationProductionUncertain then
             local state=productionRules().snapshot(s.p,tostring(s.id))
             if state and state.revision>s.stationProductionUncertain.revision or s.stationProductionUncertain.hasClaim and s.claimPending and not s.claimPending() then
@@ -1311,6 +1421,18 @@ function World:raidFlushDeparture(s)
 end
 function World:contacts()
     local list={}
+    local network=rawget(self,"network") -- standalone World.new has no network table
+    local out=network and A.settlement and network[A.settlement.system]
+    if out and out.freightManager then
+        local parents={}
+        for _,contact in ipairs(out.freightManager.contacts(self.system.id)) do
+            parents[contact.id]=true
+            table.insert(list,{id=contact.id,name="Фрахт",ship=contact.hull,hull=contact.hull,pos=contact.pos,dir=contact.dir,vel=contact.vel,mode="space",freight=true,rental=true,visualOnly=true})
+        end
+        for _,contact in ipairs(out.escortManager.contacts(self.system.id)) do
+            if parents[contact.parentId] then table.insert(list,contact) end
+        end
+    end
     for _,b in ipairs(self.haulers) do
         table.insert(list,{id=b.id,name=b.name,pos=b.pos,dir=b.dir,ship=4,courier=true,service=b.service,mode="space"})
     end
@@ -1450,9 +1572,10 @@ function World:snapshot(s)
     if s.research then snap.research=math.clamp((self.time-s.started)/A.duration(s.p,s.research),0,1) end
     snap.vel=s.vel
     snap.speed=s.vel.Magnitude
-    if s.nav and s.mode=="space" then
-        snap.drive=s.drive
-        snap.cooling=s.cooling
+    snap.boostActive=s.mode=="space" and s.boostActive==true
+    if s.mode=="space" then
+        if s.nav then snap.drive=s.drive end
+        snap.cooling=s.cooling==true
     end
     snap.recoverIn=s.recover and math.clamp(math.ceil(s.recover-self.time),0,4) or nil
     snap.scan=s.scan and math.clamp((self.time-s.scan)/A.scanSeconds,0,1) or nil

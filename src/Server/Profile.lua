@@ -5,6 +5,32 @@ local function stationRules() return require(game.ReplicatedStorage.Perigee.Sett
 function Profile.settlementAccess(p)
     return A.settlement and A.settlement.enabled and p.system==A.settlement.system and A.settlementAccess(p) and stationRules().eligible(p)
 end
+-- Local Studio cabin record; not V8 fleet migration or a carrier/assignment.
+Profile.cabinPrice=600 -- same permanent pilot price as TycoonManual's slot policy
+Profile.cabinReceipt="crew:pilot:1"
+local function validCabin(p,record)
+    if type(record)~="table" or record.schema~=1 or record.id~="pilot1" or record.name~="Пилот 01"
+        or record.cabin~="crew1" or record.receipt~=Profile.cabinReceipt or type(record.owner)~="string"
+        or #record.owner>24 or not record.owner:match("^%-?%d+$") or tonumber(record.owner)==0 then return false end
+    for k in pairs(record) do
+        if k~="schema" and k~="id" and k~="name" and k~="cabin" and k~="receipt" and k~="owner" then return false end
+    end
+    return p.completed[Profile.cabinReceipt]==true and (stationRules().level(p) or 0)>=1
+        and stationRules().eligible(p)==true and Profile.settlementDistrict(p.settlementDistrict)~=nil
+end
+function Profile.cabin(p,id)
+    local record=p.stationCrew
+    if validCabin(p,record) and record.owner==tostring(id) then return record end
+end
+function Profile.hireCabin(p,id)
+    if p.stationCrew~=nil or p.completed[Profile.cabinReceipt]~=nil or (stationRules().level(p) or 0)<1
+        or stationRules().eligible(p)~=true or not Profile.settlementDistrict(p.settlementDistrict)
+        or type(id)~="number" or id%1~=0 or id==0 or math.abs(id)>9007199254740991 or p.credits<Profile.cabinPrice then return false end
+    p.stationCrew={schema=1,owner=tostring(id),id="pilot1",name="Пилот 01",cabin="crew1",receipt=Profile.cabinReceipt}
+    p.completed[Profile.cabinReceipt]=true
+    p.credits-=Profile.cabinPrice
+    return true
+end
 function Profile.settlementDistrict(id)
     return A.settlement and type(id)=="string" and A.settlement.districtById[id] or nil
 end
@@ -95,7 +121,7 @@ end
 function Profile.read(data)
     local p=Profile.new()
     if data==nil then return p end
-    assert(type(data)=="table" and (data.version==1 or data.version==2 or data.version==3 or data.version==4 or data.version==6),"Unknown profile")
+    assert(type(data)=="table" and (data.version==1 or data.version==2 or data.version==3 or data.version==4 or data.version==6 or data.version==7),"Unknown profile")
     p.rev=uint(data.rev,1e12)
     for id,spec in pairs(A.special) do
         local k=tostring(id)
@@ -166,7 +192,7 @@ function Profile.read(data)
         p.seen.lab,p.seen.jade,p.seen.echo,p.beacons=true,true,true,#A.beacons
         if data.system~=stationSystem and data.system~=raidSystem and A.systems[data.system] then p.system=data.system end
     end
-    if data.version==3 or (data.version==4 or data.version==6) and data.raidLedger~=nil then
+    if data.version==3 or (data.version==4 or data.version==6 or data.version==7) and data.raidLedger~=nil then
         assert(repeatRules().valid(data.raidLedger),"Invalid repeat raid ledger")
         local first=data.raidLedger.firstReceipt
         assert(not Profile.raidReceipt(first) or type(data.completed)=="table" and data.completed[first]==true,"Missing legacy paid receipt")
@@ -188,7 +214,7 @@ function Profile.read(data)
         p[good.key]=uint(data[good.key],cap)
         cap-=p[good.key]
     end
-    if A.cargo(p)>base then p.legacyHold=A.cargo(p) end
+    if A.ordinaryCargo(p)>base then p.legacyHold=A.ordinaryCargo(p) end
     for k,lots in pairs(p.lots) do
         local remaining=p[k]
         for _,lot in ipairs(type(data.lots)=="table" and type(data.lots[k])=="table" and data.lots[k] or {}) do
@@ -265,6 +291,14 @@ function Profile.read(data)
             end
         end
     end
+    local cabinReceipt
+    if type(data.completed)=="table" then cabinReceipt=data.completed[Profile.cabinReceipt] end
+    if data.stationCrew~=nil or cabinReceipt~=nil then
+        assert(cabinReceipt==true and type(data.stationCrew)=="table","Invalid paid crew record "..tostring(cabinReceipt).." / "..type(data.stationCrew))
+        p.completed[Profile.cabinReceipt]=true
+        p.stationCrew=table.clone(data.stationCrew)
+        assert(validCabin(p,p.stationCrew),"Invalid paid crew provenance")
+    end
     p.jobId=A.jobs[p.job] and A.jobs[p.job].id or ""
     p.progress=uint(data.progress,(A.jobs[p.job] or {}).goal or 0)
     if p.jobId=="hunt" and type(data.distinct)=="table" then
@@ -274,16 +308,16 @@ function Profile.read(data)
         p.ending=data.ending
         p.completed.return_log=true
     end
-    if data.version==4 or data.version==6 and data.stationPilot~=nil then
+    if data.version==4 or (data.version==6 or data.version==7) and data.stationPilot~=nil then
         assert(type(data.stationPilot)=="table" and type(data.stationPilot.owner)=="string","Invalid commissioning record")
         p.stationPilot=data.stationPilot
         local Pilot=require(game.ReplicatedStorage.Perigee.StationPilotRules)
         assert(Pilot.snapshot(p,p.stationPilot.owner),"Invalid commissioning prefix")
         p.version=data.version
     else assert(data.stationPilot==nil,"Unmigrated commissioning record") end
-    if data.version==6 then
+    if data.version==6 or data.version==7 then
         assert(type(data.tycoon)=="table" and type(data.tycoon.owner)=="string","Invalid tycoon state")
-        p.version=6;p.tycoon=data.tycoon;p.tycoonFactoryEnabled=data.tycoonFactoryEnabled;p.tycoonManualHull=data.tycoonManualHull
+        p.version=data.version;p.tycoon=data.tycoon;p.tycoonFactoryEnabled=data.tycoonFactoryEnabled;p.tycoonManualHull=data.tycoonManualHull
         local Manual=require(script.Parent.TycoonManual)
         assert(Manual.profileValid(p,tonumber(data.tycoon.owner)),"Invalid bound tycoon state")
     else assert(data.tycoon==nil and data.tycoonFactoryEnabled==nil and data.tycoonManualHull==nil,"Unmigrated tycoon state") end
@@ -410,7 +444,7 @@ function Profile.factionClaim(p,index)
         p[key]-=row.goal
         p.lots[key]=keep
         p.legacyHold=nil
-        if A.cargo(p)>A.stats(p).hold then p.legacyHold=A.cargo(p) end
+        if A.ordinaryCargo(p)>A.stats(p).hold then p.legacyHold=A.ordinaryCargo(p) end
     end
     p.completed[A.factionKey(row)]=true
     p.credits+=row.reward
@@ -550,7 +584,7 @@ function Profile.port(p,action,index,now)
             p.credits+=total
             p[k]=0
             p.legacyHold=nil
-            if A.cargo(p)>A.stats(p).hold then p.legacyHold=A.cargo(p) end
+            if A.ordinaryCargo(p)>A.stats(p).hold then p.legacyHold=A.ordinaryCargo(p) end
             return good.name.."  /  продано на "..total.." кр."..(markdown>0 and "  •  опт −"..markdown.." кр." or "")..(extra and "  •  "..extra or "")
         end
         if buy<=0 then return "Кобальт добывается в Россыпи" end

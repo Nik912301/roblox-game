@@ -23,8 +23,9 @@ local function identity(v) return v end
 local require=identity
 local task={spawn=function(f) f() end}
 local held={}
+local focusedBox
 local input={InputBegan=event(),InputEnded=event(),InputChanged=event(),TextBoxFocused=event(),WindowFocused=event(),WindowFocusReleased=event(),
-    IsKeyDown=function(_,k) return held[k] end,GetFocusedTextBox=function() return nil end}
+    IsKeyDown=function(_,k) return held[k] end,GetFocusedTextBox=function() return focusedBox end}
 local gui={MenuOpened=event(),MenuIsOpen=false}
 local bar={IsFocused=false,changed=event(),GetPropertyChangedSignal=function(self) return self.changed end}
 local run={BindToRenderStep=function(self,_,_,f) self.frame=f end}
@@ -38,6 +39,12 @@ local panel={map=false,picks=0,render=none,update=none}
 function panel.build(_,fn) panel.toggle=fn end
 function panel.steering(v) panel.enabled=v end
 function panel.isMap() return panel.map end
+function panel.isUpgradeGraph() return panel.graph==true end
+function panel.isActivity() return panel.activity==true end
+function panel.closeActivity() panel.activity=false end
+function panel.toggleActivity() panel.activity=not panel.activity end
+function panel.closeUpgradeGraph() panel.graph=false end
+function panel.workshopTree() panel.graph=not panel.graph end
 function panel.toggleMap() panel.map=not panel.map end
 function panel.pickObject() panel.picks+=1 end
 function panel.shipyardPreview() return panel.preview,panel.previewFit end
@@ -55,7 +62,7 @@ local function model(parent,id,enemy,fit)
     m.damage={visible=false}
     return m,m.damage
 end
-local script={Parent={WaitForChild=child,Fx={frame=function() return 0 end,state=none,scan=none,jump=none},UI=panel,Models={ship=model,damage=function(s,hp,maximum) if s then s.hp,s.maximum=hp,maximum end end,damageVisible=function(s,visible) if s then s.visible=visible end end},RaidDetail={cruiser=function() error("Unexpected raid model in legacy controls fixture") end},Scene={build=none,setLocation=none,effects=none,ward=none,nebula=none,raid=function(p,mode,state) graphics.raid={p=p,mode=mode,state=state} end}}}
+local script={Parent={WaitForChild=child,Fx={frame=function() return 0 end,state=none,scan=none,jump=none},UI=panel,Models={ship=model,damage=function(s,hp,maximum) if s then s.hp,s.maximum=hp,maximum end end,damageVisible=function(s,visible) if s then s.visible=visible end end},RaidDetail={cruiser=function() error("Unexpected raid model in legacy controls fixture") end},Scene={walkLighting=none,build=none,setLocation=none,effects=none,ward=none,nebula=none,raid=function(p,mode,state) graphics.raid={p=p,mode=mode,state=state} end}}}
 local function client()
 --PILOT--
 end
@@ -108,7 +115,37 @@ press("C") draw()
 bar.IsFocused=true bar.changed.fn() draw() freed()
 press("N") press("G") press("C") draw() assert(panel.picks==1 and courses==1) freed()
 press("L") assert(not panel.map)
+-- While typing, keyboard polling must not become flight input when chat
+-- closes before a held typing key is released. Same for consumed keys with
+-- no active TextBox (e.g. another Roblox UI consumed the key event).
+local function consume(k)
+    held[k]=true
+    input.InputBegan.fn({KeyCode=k},true)
+end
+local function up(k)
+    held[k]=false
+    input.InputEnded.fn({KeyCode=k})
+end
+local n=#sent
+press("F") press("M") input.InputBegan.fn({KeyCode="Tab"},true)
+assert(#sent==n and not panel.map,"chat sent discrete action")
+for _,k in ipairs({"W","D","Up","X","LeftShift","B"}) do consume(k) end
+draw()
 bar.IsFocused=false
+draw()
+assert(sent.control[1]==0 and sent.control[2]==0 and sent.control[3]==0 and not sent.control[5] and not sent.control[6] and not sent.control[7],"typing keys resumed flight/fire after chat closed")
+for _,k in ipairs({"W","D","Up","X","LeftShift","B"}) do up(k) end
+held.W=true press("W") held.B=true press("B") draw()
+assert(sent.control[1]==1 and sent.control[7]==true,"fresh flight input blocked")
+up("W") up("B") draw()
+-- Legacy TextBox is independent of TextChatService input focus.
+focusedBox={} input.TextBoxFocused.fn() consume("S") consume("B") draw()
+focusedBox=nil draw()
+assert(sent.control[1]==0 and not sent.control[7],"legacy TextBox typing resumed flight/fire")
+up("S") up("B") draw()
+consume("W") consume("B") draw()
+assert(sent.control[1]==0 and not sent.control[7],"processed GUI keys still controlled ship")
+up("W") up("B") draw()
 press("C") draw() gui.MenuIsOpen=true gui.MenuOpened.fn() draw() freed()
 press("G") assert(courses==1)
 press("L") assert(not panel.map)

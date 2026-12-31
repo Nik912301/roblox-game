@@ -59,6 +59,9 @@ local function damage(w,s,e,amount)
         w:note(s,"АРБИТР ПОВЕРЖЕН  /  знак Дозора в Ковчеге")
         return
     end
+    -- Protected pilots cannot safely farm ordinary patrols. An already-earned
+    -- contribution remains eligible if its pilot later retreats to safety.
+    if A.protected(w.system,s.pos) then return end
     local applied=hurt(e,amount,w.time)
     local defense=e.spec.hp+e.spec.shield+e.spec.armor
     local entry=e.attackers[s]
@@ -399,7 +402,7 @@ function Combat.patrol(w,e,dt)
     local target,dist=nil,spec.detect or 920
     for _,s in pairs(w.players) do
         local range=(s.pos-e.pos).Magnitude
-        if s.mode=="space" and not A.protected(w.system,s.pos) and range<dist and (s.pos-zone.pos).Magnitude<=zone.r and t>=e.ready and t>=(s.grace or 0) then
+        if s.mode=="space" and range<dist and (s.pos-zone.pos).Magnitude<=zone.r and t>=e.ready and t>=(s.grace or 0) and not A.protected(w.system,s.pos) then
             target,dist=s,range
         end
     end

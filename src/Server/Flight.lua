@@ -7,6 +7,7 @@ local zero=Vector3.zero
 local front=V(0,0,-1)
 
 function Flight.loss(s)
+    if s.mode=="down" then s.boostActive=false end
     if s.mode=="down" and not s.lossApplied then
         s.p.ore=s.rescuedOre or s.p.ore
         s.world:note(s,"Эвакуация в порт  /  груз спасён")
@@ -37,6 +38,7 @@ function Flight.reset(s)
     s.bank,s.yawRate,s.pitchRate=0,0,0
     s.recover,s.impactAt=nil,nil
     s.drive,s.cooling=nil,false
+    s.boostActive=false
 end
 
 function Flight.launch(s)
@@ -48,6 +50,7 @@ function Flight.launch(s)
 end
 
 function Flight.land(s)
+    s.boostActive=false
     s.salvagePending=nil
     s.mode,s.pos,s.vel,s.dir="surface",A.surface,zero,front
     s.target,s.nav,s.track=nil,nil,false
@@ -56,6 +59,7 @@ function Flight.land(s)
 end
 
 function Flight.leave(s)
+    s.boostActive=false
     local site=s.p.system=="rune" and A.systems.rune.byId.amber or A.byId.ice
     s.mode,s.pos,s.vel,s.dir="space",site.pos-site.pos.Unit*site.stop,zero,-site.pos.Unit
     s.bank,s.yawRate,s.pitchRate=0,0,0
@@ -98,6 +102,8 @@ local function confine(s,center,r)
 end
 
 function Flight.step(s,dt,t,enemies)
+    -- Presentation telemetry only; clear before any early return.
+    s.boostActive=false
     if s.mode=="dock" or s.mode=="down" then return end
     local system=A.systems[s.p.system]
     local surface=s.mode=="surface"
@@ -147,6 +153,7 @@ function Flight.step(s,dt,t,enemies)
     turn(s,goal,yaw,pitch,dt)
     local boost=u.boost and thrust>0 and not s.cooling and s.energy>1 and not surface
     if s.drive=="boost" or boost then
+        s.boostActive=s.mode=="space" -- the existing applied energy branch
         if boost then speed*=1.45 end
         s.energy=math.max(0,s.energy-dt*28)
         if s.energy<=1 then s.cooling=true end

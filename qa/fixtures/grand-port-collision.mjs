@@ -18,13 +18,13 @@ for(const name of ['SettlementRules','PilotRaidRules','RaidRepeatPolicy','Statio
  const dir=['SettlementRules','PilotRaidRules','RaidRepeatPolicy','StationPilotRules','TycoonDeliveryRules','Atlas','Chapter','DebrisField','PortHubGeometry'].includes(name)?'Shared':'Server';
  const value=read(name==='PortHubGeometry'?geometry:name==='Obstacles'?obstacles:join(root,'src/'+dir+'/'+name+'.lua'));
  if(name==='Obstacles'){
-   modules+='modules.PortHubGeometry.enabled=false\nlocal off=(function()\n'+value+'\nend)()\nfor _,id in ipairs({"nacre","thalas","rune"}) do for _,z in ipairs(off.forSystem(modules.Atlas.systems[id]).space) do assert(not z.id or not string.find(z.id,"portExterior:",1,true)) end end\nmodules.PortHubGeometry.enabled=true\n';
+   modules+='modules.PortHubGeometry.enabled=false\nlocal off=(function()\n'+value+'\nend)()\nfor _,id in ipairs({"nacre","thalas","rune","outlands"}) do for _,z in ipairs(off.forSystem(modules.Atlas.systems[id]).space) do assert(not z.id or not string.find(z.id,"portExterior:",1,true)) end end\nmodules.PortHubGeometry.enabled=true\n';
  }
  modules+='modules.'+name+'=(function()\n'+value+'\nend)()\n';
 }
 const body=`local A,W,P,O,G=modules.Atlas,modules.World,modules.Profile,modules.Obstacles,modules.PortHubGeometry
 local routeCount,boxCount=0,0
-for _,id in ipairs({'nacre','thalas','rune'}) do
+for _,id in ipairs({'nacre','thalas','rune','outlands'}) do
  local sys=A.systems[id];local world=W.new(id);local zones=world.zones.space
  local byId={};for _,z in ipairs(zones) do if z.id then byId[z.id]=z end end
  assert(byId.port and byId.port.r==(id=='rune' and 300 or 206))
@@ -38,7 +38,7 @@ for _,id in ipairs({'nacre','thalas','rune'}) do
    assert(not result and hits==1,'exterior impact must not become dock')
    boxCount+=1
  end
- local targets=id=='nacre' and {'lab','gate','settlementGate'} or id=='thalas' and {'gate','garden'} or {'gate','echo'}
+ local targets=id=='nacre' and {'lab','gate','settlementGate'} or id=='thalas' and {'gate','garden'} or id=='outlands' and {'gate','logistics','research','engineering'} or {'gate','echo'}
  for _,key in ipairs(targets) do for _,outbound in ipairs({true,false}) do for _,fast in ipairs({false,true}) do
    local p=P.new();p.system=id;p.sail=true;p.seen.lab=true;p.seen.jade=true;p.chapter2.done.C03=true
    if fast then p.ship=2;p.owned[2]=true;p.level.speed=4 end
@@ -54,6 +54,6 @@ for _,id in ipairs({'nacre','thalas','rune'}) do
    assert(not s.nav and (final.id=='port' and s.mode=='dock' or A.near(s.pos,sys)==final),'route failed '..id..' '..key..' '..tostring(outbound)..' '..tostring(fast));routeCount+=1
  end end end
 end
-assert(boxCount==72 and routeCount==28)
+assert(boxCount==104 and routeCount==44)
 print(('PASS exact shared exterior: %d collision boxes, %d clear focused legs, no early port dock, flag-off clean'):format(boxCount,routeCount))`;
 const vm=await LuauState.createAsync();try{const result=(await vm.loadstring(shim.replace('--MODULES--',()=>modules+'do\n'+body+'\nend'),'grand-port-collision',true)()).join(' ');console.log(result);assert(result.startsWith('PASS '));}finally{vm.destroy()}

@@ -6,9 +6,8 @@ local A=require(game.ReplicatedStorage.Perigee.Atlas)
 local Chapter=require(game.ReplicatedStorage.Perigee.Chapter)
 local Storage={}
 local store
-if game.GameId~=0 and not Run:IsStudio() then
-    store=game:GetService("DataStoreService"):GetDataStore("PerigeePilot_v1")
-end
+assert(Run:IsStudio(),"Workshop is a local Studio test")
+-- No store is created in this place. All deliveries live for one play session.
 local leases={}
 local function update(key,transform)
     for n=1,3 do
@@ -20,7 +19,21 @@ local function update(key,transform)
     return nil,true -- transport failure, unlike a successful transform cancellation
 end
 function Storage.load(player)
-    if not store then return Profile.new(),"session" end
+    if not store then
+        local p=Profile.new()
+        p.credits=30000
+        p.seen.lab,p.seen.jade,p.seen.echo,p.beacons,p.sail=true,true,true,#A.beacons,true
+        p.chapter2.done={C01=true,C03=true}
+        p.system=A.settlement.system
+        p=Profile.read(p)
+        assert(A.settlementAccess(p),"TEST SEED INVALID")
+        Profile.port(p,"settlementBuy",1,os.time())
+        assert(p.completed["settlement:level:1"]==true)
+        p=Profile.read(p)
+        assert(p.credits==23200 and not p.stationPilot,"Invalid local purchase")
+        assert(p.settlementDistrict=="logistics" and not p.tycoon and p.ship==1 and A.cargo(p)==0,"Invalid workshop seed")
+        return p,"session"
+    end
     local key="u"..player.UserId
     -- A JobId is shared by all rejoins in this server. Fence each individual
     -- lease with a fresh identifier, including retries of this acquisition.
@@ -237,9 +250,9 @@ function Storage.stationCommission(player,p,ticket)
         local candidate=Profile.read(p)
         local claim=Production.stage(ticket,candidate)
         if not claim then return "rejected" end
-        candidate.version=4
+        candidate.version=math.max(candidate.version,4)
         if not Production.permits(p,candidate,player.UserId,claim) then return "rejected" end
-        p.stationPilot=candidate.stationPilot;p.version=4;p.rev+=1
+        p.stationPilot=candidate.stationPilot;p.version=candidate.version;p.rev+=1
         return "committed"
     end
     local lease=leases[player]
@@ -252,7 +265,7 @@ function Storage.stationCommission(player,p,ticket)
     local ok,before,candidate=pcall(function() return Profile.read(p),Profile.read(p) end)
     local staged,claim=pcall(function() return ok and Production.stage(ticket,candidate) end)
     if not staged or not claim then lease.busy=false;return "rejected" end
-    candidate.version=4
+    candidate.version=math.max(candidate.version,4)
     if candidate.credits~=before.credits or candidate.ore~=before.ore or candidate.cells~=before.cells or candidate.silk~=before.silk or not Production.permits(before,candidate,player.UserId,claim) then lease.busy=false;return "rejected" end
     local success,saved,tx,record,ambiguous,cancelled=pcall(commit,lease,candidate,false,claim,ticket)
     local status="pending"
@@ -267,6 +280,21 @@ function Storage.stationCommission(player,p,ticket)
     end
     lease.busy=false
     return status
+end
+
+-- Studio session-only paid cabin. Never send this through the live DataStore
+-- path, never upgrade a legacy fleet schema or create an active carrier.
+function Storage.cabin(player,p,ticket)
+    if store or type(ticket)~="table" or ticket.profile~=p or type(ticket.pilot)~="table" or ticket.pilot.id~=player.UserId or ticket.player~=player then return "rejected" end
+    local Console=require(script.Parent.StationBulkConsole)
+    if not Console.consume(ticket,"hire") then return "rejected" end
+    local candidate=Profile.read(p)
+    if not Profile.hireCabin(candidate,player.UserId) then return "rejected" end
+    candidate.rev=p.rev+1
+    local confirmed=Profile.read(candidate)
+    if not Profile.cabin(confirmed,player.UserId) or confirmed.credits~=p.credits-Profile.cabinPrice then return "rejected" end
+    table.clear(p);for k,v in pairs(confirmed) do p[k]=v end
+    return "committed"
 end
 
 -- Manual-only tycoon: one profile key, exact opaque ticket, no client receipt.

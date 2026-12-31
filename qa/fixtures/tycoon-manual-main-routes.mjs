@@ -34,7 +34,7 @@ const read=file=>{
         assert.equal([...text.matchAll(region)].length,1,'Missing or ambiguous raid feature flag')
         assert.equal([...text.matchAll(arena)].length,1,'Missing or ambiguous arena feature flag')
         text=text.replace(region,'enabled='+enabled+',id="cinderReach",repeatable='+repeat).replace(arena,'arena={enabled='+enabled+',id="cinderContest"')
-        text=text.replace('tycoon=false','tycoon='+(!disabled&&!raidOff?'true':'false'))
+        text=text.replace(/tycoon=(?:true|false)/,'tycoon='+(!disabled&&!raidOff?'true':'false'))
     }
     return text
 }

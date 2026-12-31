@@ -10,8 +10,8 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'assets'
-PLACE = ROOT / 'Perigee-Freight-Works.rbxlx'
-RELEASE_SHA256 = '930300ceb62c0dfd83db5d9b4d75c9c20b7b66f1a9e54abd7d0021b2c00a3783'
+PLACE = ROOT / 'Perigee-Workshop-Studio.rbxlx'
+RELEASE_SHA256 = None  # Local Studio build only
 
 
 def require(valid, message):
@@ -26,6 +26,75 @@ def name(item):
 def read_csv(path, delim=','):
     with path.open(encoding='utf-8-sig', newline='') as stream:
         return list(csv.DictReader(stream, delimiter=delim))
+
+
+def cockpit_audio(folder):
+    """Optional owner-configured original mono effects; no generated IDs."""
+    path = folder / 'cockpit_sfx.json'
+    if not path.exists():
+        return {}
+    files = {'ShieldHit': 'ShieldHit.wav', 'HullHit': 'HullHit.wav', 'Radio': 'EnemyRadio.wav'}
+    manifest = json.loads(path.read_text('utf-8'))
+    require(isinstance(manifest, dict) and set(manifest) <= set(files), 'Optional cockpit SFX keys')
+    ids = {}
+    for key, row in manifest.items():
+        require(isinstance(row, dict) and set(row) in ({'file', 'sha256'}, {'file', 'sha256', 'id'}), 'Cockpit SFX record')
+        require(row['file'] == files[key], 'Cockpit SFX filename')
+        owner_id = row.get('id', '')
+        require(isinstance(owner_id, str) and re.fullmatch(r'(?:[1-9][0-9]*)?', owner_id), 'Invalid cockpit SFX ID')
+        require(isinstance(row['sha256'], str) and re.fullmatch(r'[0-9a-f]{64}', row['sha256']), 'Cockpit SFX digest')
+        audio_path = folder / files[key]
+        require(hashlib.sha256(audio_path.read_bytes()).hexdigest() == row['sha256'], 'Cockpit SFX digest mismatch')
+        with wave.open(str(audio_path)) as wav:
+            require(wav.getnchannels() == 1 and wav.getframerate() == 48000 and wav.getsampwidth() == 2 and
+                    wav.getcomptype() == 'NONE' and 0 < wav.getnframes() <= 48000, 'Cockpit SFX PCM format')
+            wav.setpos(wav.getnframes() - 1)
+            require(len(wav.readframes(1)) == 2, 'Truncated cockpit SFX')
+        if owner_id:
+            ids[key] = owner_id  # supplied by owner, not evidence of access or load
+    return ids
+
+
+def configure_cockpit(source):
+    """Adapt only the emitted source when at least one optional ID is present.
+    With no optional ID, prior Fx and the entire assembled place stay identical.
+    """
+    pairs = (
+        (
+            '    s.PlaybackSpeed=pitch\n    s:Play()\n    -- Only a cue',
+            '    local dedicated=ok and (k=="ShieldHit" or k=="HullHit" or k=="Radio")\n'
+            '    if k=="Radio" then\n'
+            '        local other=ok and backup.Radio or custom.Radio\n'
+            '        if other then other:Stop() end\n'
+            '    end\n'
+            '    s.PlaybackSpeed=dedicated and 1 or pitch\n    s:Play()\n    -- Only a cue'
+        ),
+        (
+            '    requestDuck(k,t)\n    return true\nend',
+            '    requestDuck(k,t)\n    return true,dedicated==true\nend'
+        ),
+        (
+            '    if cue("Radio",attack and .42 or .36,attack and 1.48 or 1.32,0,.62) then\n'
+            '        task.delay(.20,function()\n'
+            '            if radioEpoch==epoch and prevMode=="space" then\n'
+            '                cue("RadioTail",attack and .32 or .25,attack and 1.12 or .88,0,.62)\n'
+            '            end\n'
+            '        end)',
+            '    local played,dedicated=cue("Radio",attack and .42 or .36,attack and 1.48 or 1.32,0,.62)\n'
+            '    if played then\n'
+            '        if not dedicated then\n'
+            '            task.delay(.20,function()\n'
+            '                if radioEpoch==epoch and prevMode=="space" then\n'
+            '                    cue("RadioTail",attack and .32 or .25,attack and 1.12 or .88,0,.62)\n'
+            '                end\n'
+            '            end)\n'
+            '        end'
+        ),
+    )
+    for before, after in pairs:
+        require(source.count(before) == 1, 'Cockpit adapter source mismatch')
+        source = source.replace(before, after)
+    return source
 
 
 def check_audio():
@@ -49,6 +118,7 @@ def check_audio():
             require(wav.getnframes() > 0 and wav.getnchannels() == 2, clip)
             wav.setpos(wav.getnframes() - 1)
             require(len(wav.readframes(1)) == wav.getsampwidth() * 2, 'Truncated WAV ' + clip)
+    ids.update(cockpit_audio(folder))
     return '{' + ','.join(k+'="'+v+'"' for k,v in sorted(ids.items()) if v) + '}'
 
 
@@ -101,13 +171,13 @@ def assemble():
     scripts = {name(item): item for item in doc.iter('Item')
                if item.get('class') in ('Script', 'ModuleScript', 'LocalScript')}
     files = list((ROOT / 'src').rglob('*.lua'))
-    require(len(scripts) == len(files) == 33, 'Expected 33 script slots')
+    require(len(scripts) == len(files) == 42, 'Expected 42 script slots')
     shared, = [p for p in doc.iter('Item') if scripts['Atlas'] in list(p)]
     require(all(scripts[key] in list(shared) for key in ['SettlementRules', 'PilotRaidRules', 'RaidRepeatPolicy', 'StationPilotRules', 'TycoonDeliveryRules', 'NebulaField', 'UpgradeTree', 'PortHubGeometry']), 'Shared rules must be replicated with Atlas')
     server, = [p for p in doc.iter('Item') if scripts['Combat'] in list(p)]
-    require(all(scripts[key] in list(server) for key in ['Raid', 'StationProduction', 'TycoonManual']), 'Raid/Production must be server-only with Combat')
+    require(all(scripts[key] in list(server) for key in ['Raid', 'StationProduction', 'TycoonManual', 'FreightRoute', 'FreightEscort', 'StationWalkRules', 'StationBulkConsole', 'StationWalkController', 'FactoryRoomDetail']), 'Raid/Production must be server-only with Combat')
     parent, = [p for p in doc.iter('Item') if scripts['Pilot'] in list(p)]
-    require(all(scripts[key] in list(parent) for key in ['Fx', 'Detail', 'RaidDetail', 'NebulaDetail', 'StationProductionDetail', 'UpgradeIcons']), 'Client dependencies')
+    require(all(scripts[key] in list(parent) for key in ['Fx', 'Detail', 'RaidDetail', 'NebulaDetail', 'StationProductionDetail', 'UpgradeIcons', 'ActivityCatalog', 'ActivityUI', 'StationRoomLighting']), 'Client dependencies')
     remaining = set(scripts)
     for path in files:
         key = path.name.split('.')[0]
@@ -118,7 +188,10 @@ def assemble():
         require(slot is not None and not slot.text, f'Missing or filled slot {key}')
         if key == 'Fx':
             require(source.count('{} -- CONFIG_IDS') == 1, 'Expected one audio ID table')
-            source = source.replace('{} -- CONFIG_IDS', check_audio())
+            config = check_audio()
+            if re.search(r'(?:\{|,)(?:ShieldHit|HullHit|Radio)="[1-9][0-9]*"', config):
+                source = configure_cockpit(source)
+            source = source.replace('{} -- CONFIG_IDS', config)
         slot.text = source
         if key == 'Chapter':
             check_chapters(source)
@@ -127,7 +200,7 @@ def assemble():
     require(None not in ids and len(ids) == len(set(ids)), 'Invalid XML referents')
     require(doc.findtext(".//Item[@class='Workspace']/Properties/bool[@name='StreamingEnabled']") == 'false',
             'Unexpected streaming settings')
-    print(f'PASS 33 scripts, C01-C10 + D1-D6, 18 models ({parts} parts), 9 local WAVs')
+    print(f'PASS 42 scripts, C01-C10 + D1-D6, 18 models ({parts} parts), 9 local WAVs')
     return ET.tostring(doc, encoding='utf-8', short_empty_elements=False)
 
 
@@ -139,7 +212,7 @@ def main():
     data = assemble()
     digest = hashlib.sha256(data).hexdigest()
     if args.release:
-        require(digest == RELEASE_SHA256, 'Frontier release hash mismatch')
+        raise ValueError('Studio-only test place. Release mode disabled.')
     path = args.output.resolve() if args.output else PLACE
     require(path.suffix == '.rbxlx', 'Output must be an .rbxlx file')
     if path.exists():

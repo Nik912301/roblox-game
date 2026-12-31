@@ -49,9 +49,24 @@ local function stone(p,r,index,kind,oldFreight)
             end
             return
         end
-        part(space,cf,V(r*1.14,r*.35,r*.61),dark,Enum.Material.CorrodedMetal)
-        part(space,cf*R(.25,.34,.15),V(.4*r,.52*r,1.08*r),steel,Enum.Material.DiamondPlate)
-        part(space,cf*C(0,-r*.19,0),V(.87*r,.04*r,.16*r),gold,neon)
+        -- Old static debris is not a powered collectible. Three silhouettes
+        -- reuse the same broad collision-facing plate, secondary box and strip.
+        -- No new RNG calls and no changes to any shared rock coordinates/radius.
+        local variant=index%3
+        local plateTint=({rgb(86,100,111),rgb(102,80,74),rgb(60,81,91)})[variant+1]
+        local frame=cf*R(.25,.34,.15)
+        part(space,cf,V(r*1.14,r*.35,r*.61),plateTint,Enum.Material.CorrodedMetal)
+        if variant==1 then
+            -- Torn structural web with its original oriented box retained.
+            part(space,frame,V(.4*r,.52*r,1.08*r),rgb(141,157,164),Enum.Material.DiamondPlate,"wedge")
+        elseif variant==2 then
+            -- Long pipe-like conduit: cylinder uses the local X axis, so swap
+            -- X/Z dimensions while rotating within precisely the old box.
+            part(space,frame*R(0,math.pi/2,0),V(1.08*r,.52*r,.4*r),rgb(155,132,104),Enum.Material.CorrodedMetal,"cylinder")
+        else
+            part(space,frame,V(.4*r,.52*r,1.08*r),rgb(91,113,139),Enum.Material.DiamondPlate)
+        end
+        part(space,cf*C(0,-r*.19,0),V(.87*r,.04*r,.16*r),variant==2 and rgb(110,145,145) or rgb(158,112,72),Enum.Material.Metal)
         return
     end
     if index%11==1 or index%13==2 then
@@ -546,9 +561,11 @@ local function sector(sys)
     end
     -- These are signs of local representatives/service, not ownership of free ports.
     local portLivery=({nacre="watch",thalas="artel",rune="spectrum"})[sys.id]
+    if not (PortHubGeometry.enabled and sys.id=="outlands") then
     Civil.place("Exchange",space,C(75,35,-8),4,portLivery,"Поручения")
     if sys.id=="thalas" then Civil.place("Lantern",space,C(54,44.4,-17),3,"artel") end
     Civil.place("Harbor",space,C(0,0,122)*R(math.pi/2,0,0),3.5,portLivery)
+    end
     -- Optional enlargement is activated only with the matched authoritative
     -- obstacle zones. The existing dock core, camera and Haven stay untouched.
     if PortHubGeometry.enabled and PortHubGeometry[sys.id] then
@@ -592,7 +609,7 @@ local havenPalette={
     rune={shadow=rgb(45,42,64),frame=rgb(84,91,117),trim=rgb(170,183,208),lamp=rgb(178,150,231),window=rgb(162,186,225)},
 }
 local havenMetal={Inset="shadow",Spine="shadow",Habitat="shadow",Keel="shadow",Apron="shadow",Dock="frame",Bay="frame",Panel="frame"}
-local havenParts,havenRegion
+local havenParts,havenRegion,legacyHaven
 -- Dock camera looks toward +X: embellish only the five inner Bay faces and
 -- the inner face of the right-hand Spine, not every surface of the station.
 -- These neutral, nonemissive seams stay legible in all three liveries.
@@ -637,7 +654,7 @@ local function retintHaven(id)
     if not havenParts then
         local model=workspace:FindFirstChild("Haven")
         if not model then return end
-        havenParts={}
+        legacyHaven=model;havenParts={}
         local brightRib=rgb(172,198,213)
         for _,p in ipairs(model:GetChildren()) do
             if p:IsA("BasePart") then
@@ -653,6 +670,13 @@ local function retintHaven(id)
             end
         end
     end
+    -- Local-only: do not leave the former mesh, its seams, the native body
+    -- collisions or the old Haven-only HUD occluder at the replacement berth.
+    if PortHubGeometry.enabled and id=="outlands" then
+        legacyHaven.Parent=nil
+    elseif legacyHaven.Parent~=workspace then
+        legacyHaven.Parent=workspace
+    end
     local palette=havenPalette[id]
     for _,row in ipairs(havenParts) do
         local color=palette and palette[row.role] or row.original
@@ -661,6 +685,32 @@ local function retintHaven(id)
     havenRegion=id
 end
 
+-- Interior-only local lighting; orbital palette and effects are restored verbatim.
+local walkLight
+function Scene.walkLighting(active)
+    if active then
+        if walkLight then return end
+        walkLight={
+            Brightness=Light.Brightness,Ambient=Light.Ambient,OutdoorAmbient=Light.OutdoorAmbient,
+            ColorShift_Top=Light.ColorShift_Top,ColorShift_Bottom=Light.ColorShift_Bottom,
+            ExposureCompensation=Light.ExposureCompensation,GlobalShadows=Light.GlobalShadows,bloom={}
+        }
+        Light.Brightness=1.05
+        Light.Ambient=rgb(65,70,80)
+        Light.OutdoorAmbient=rgb(42,47,56)
+        Light.ColorShift_Top=rgb(0,0,0)
+        Light.ColorShift_Bottom=rgb(0,0,0)
+        Light.ExposureCompensation=-.20
+        Light.GlobalShadows=true
+        for _,fx in ipairs(Light:GetChildren()) do
+            if fx:IsA("BloomEffect") then walkLight.bloom[fx]=fx.Intensity;fx.Intensity=math.min(fx.Intensity,.08) end
+        end
+    elseif walkLight then
+        local saved=walkLight;walkLight=nil
+        for k,v in pairs(saved) do if k~="bloom" then Light[k]=v end end
+        for fx,value in pairs(saved.bloom) do if fx.Parent==Light then fx.Intensity=value end end
+    end
+end
 local sceneId,sceneSurface
 function Scene.setLocation(id,active)
     retintHaven(id)
@@ -749,15 +799,16 @@ local function updateStationProjection(p,mode,station)
     local level=station and station.level
     local row=cfg and cfg.districtById and station and cfg.districtById[station.district]
     local docked=mode=="dock"
-    local valid=cfg and cfg.enabled and p.system==cfg.system and row and row.previewPos
-        and (docked or mode=="space") and (level==1 or level==2 or level==3)
+    local valid=cfg and cfg.enabled and p.system==cfg.system and row and row.previewPos and station.valid~=false
+        and (docked or (mode=="space" and not (PortHubGeometry.enabled and p.system=="outlands"))) and (level==1 or level==2 or level==3)
     local parent=valid and (docked and workspace or sectors[cfg.system]) or nil
     local revision=productionRevision(cfg,station,level)
     -- V1 commissioning is one universal durability-acknowledged prefix.
     -- The district merely selects its existing visual style, not a purchased
     -- branch or new entitlement. Pending saves never advance the display.
     local installed=revision==3
-    local key=parent and (mode..":"..row.id..":"..level..(installed and ":commissioned" or "")) or nil
+    local factory=cfg and cfg.tycoon==true and type(station and station.tycoon)=="table" and station.tycoon.active==true
+    local key=parent and (mode..":"..row.id..":"..level..(installed and ":commissioned" or "")..(factory and ":factory" or "")) or nil
     if key==stationProjectionKey then projectionStatus(revision);return end
     if stationProjection then stationProjection:Destroy();stationProjection=nil end
     stationProjectionStatus=nil
@@ -767,28 +818,8 @@ local function updateStationProjection(p,mode,station)
     -- Space: world chart's reserved *visual* anchor, clear of route/colliders.
     local scale=docked and .105 or 1
     local origin=docked and C(14,5,15)*R(0,-.55,0) or C(row.previewPos)
-    local model=Detail.settlementStation(nil,origin,level,row.model)
+    local model,lamps=Detail.shipyardR2(nil,origin,level,row.model,factory,installed)
     if not model then stationProjectionKey=nil;return end
-    local lamps={}
-    if level==3 then
-        for _,part in ipairs(model:GetChildren()) do
-            if part:IsA("BasePart") and part.Material==neon then
-                local v=origin:PointToObjectSpace(part.Position)
-                if math.abs(math.abs(v.X)-24)<.1 and math.abs(v.Y-12)<.1 and math.abs(v.Z+8)<.1 then
-                    lamps[v.X<0 and 1 or 2]={part=part,original=part.Transparency}
-                end
-            end
-        end
-    end
-    if installed then
-        local addOn=StationProductionDetail.module(nil,origin,row.model)
-        if addOn then
-            -- Preserve one projection Model and one uniform ScaleTo, with
-            -- every extra part subject to the same local-only transparency.
-            for _,part in ipairs(table.clone(addOn:GetChildren())) do part.Parent=model end
-            addOn:Destroy()
-        end
-    end
     if scale~=1 then model:ScaleTo(scale) end
     local anchor
     stationProjectionStatus={lamps=lamps,revision=nil}

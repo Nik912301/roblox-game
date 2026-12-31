@@ -3,14 +3,14 @@ local Chapter={}
 Chapter.list={
     {id="C01",requires={"sail"},system="rune",site="port",title="Лишняя койка",objective="Сверить список Ковчега с записью наставницы после отчёта",reward=0,unique="Журнал палаты 7"},
     {id="C02",requires={"C01"},system="rune",site="echo",title="Два голоса",objective="Повторно прочесть Эхо и отделить голоса детей от хора маяков",reward=10,unique="Аудиозапись «Считалка»"},
-    {id="C03",requires={"C01"},system="thalas",site="port",title="Невручённое",objective="Передать копию списка диспетчеру Прилива",reward=10,unique="Штамп Прилива"},
+    {id="C03",requires={"C01"},system="thalas",site="port",title="Невручённое",objective="Передайте копию списка диспетчеру Прилива. Это нужно для допуска к Внешним Верфям.",reward=10,unique="Штамп Прилива"},
     {id="C04",requires={"C03"},system="thalas",site="garden",title="Дышащий сад",objective="Подтвердить восстановление гражданской оранжереи по трём секциям в любом порядке",reward=15,unique="Зелёный узор каюты"},
     {id="C05",requires={"C03"},system="nacre",site="port",title="Цена нити",objective="Продать в Гавани суммарно 3 т шёлка из Таласа для палат",reward=10,unique="Знак ткача"},
-    {id="C06",requires={"C04","C05"},system="nacre",site="lab",title="Поручители",objective="Предъявить Артели два свидетельства помощи или репутацию Артели ≥2 и выбрать хранителя списка",reward=0,unique="Печать хранителя"},
+    {id="C06",requires={"C04","C05"},system="nacre",site="lab",title="Поручители",objective="После восстановления Садов и продажи шёлка выберите в Линзе хранителя списка: Артель или Дозор.",reward=0,unique="Печать хранителя"},
     {id="C07",requires={"C02","C06"},system="thalas",site="jade",title="Не пассажиры",objective="Сопоставить считалку с памятью Нефрита и определить пропавший класс",reward=10,unique="Карта созвездий класса"},
     {id="C08",requires={"C07"},system="thalas",site="port",title="Свет в окнах",objective="Передать бесплатный пакет Линзы в гражданский приют и подтвердить восстановление двух палат",reward=20,unique="Рисунок спасённого класса"},
     {id="C09",requires={"C08"},system="rune",site="port",title="Ответная почта",objective="Доставить ответ приюта в Ковчег и прочесть письмо выбранного хранителя",reward=10,unique="Письмо хранителя"},
-    {id="C10",requires={"C09"},system="nacre",site="port",title="Место у окна",objective="Передать наставнице через Гавань подтверждение воссоединения семей",reward=15,unique="Титул «Хранитель имён»"},
+    {id="C10",requires={"C09"},system="nacre",site="port",title="Место у окна",objective="Передайте в Гавани подтверждение воссоединения семей. Откроется почта; это также условие входа в Пепельную окраину.",reward=15,unique="Титул «Хранитель имён»"},
 }
 Chapter.byId={}
 for i,row in ipairs(Chapter.list) do

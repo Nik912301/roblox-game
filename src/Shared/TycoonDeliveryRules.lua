@@ -52,11 +52,11 @@ local function receipt(s,kind,a,b) return "tycoon:"..s.owner..":"..kind..":"..to
 local function carrier(kind) return {kind=kind,issued=0,retired=0,autoEnabled=false} end
 local stateKeys={schema=true,policyId=true,owner=true,factory=true,cycle=true,batchSeq=true,rentalSeq=true,stock=true,carriers=true,defenseByShip=true}
 local carrierKeys={kind=true,issued=true,retired=true,autoEnabled=true,shipId=true,escorts=true,rentalId=true,rentalFee=true,manifest=true}
-local manifestKeys={id=true,batch=true,seq=true,route=true,phase=true,checkpoint=true,fee=true,paused=true}
+local manifestKeys={id=true,batch=true,batches=true,seq=true,route=true,phase=true,checkpoint=true,fee=true,paused=true}
 local function slotId(s,i,c) return i==0 and "manual" or c.kind=="rental" and c.rentalId or "owned-"..i end
 local function manifestId(s,i,c,batch,seq) return receipt(s,"delivery",slotId(s,i,c),tostring(seq).."-"..batch) end
 function Rules.valid(s,p)
-    if not policyValid(p) or not keys(s,stateKeys) or s.schema~=1 or s.policyId~=p.id or not owner(s.owner)
+    if not policyValid(p) or not keys(s,stateKeys) or (s.schema~=1 and s.schema~=2) or s.policyId~=p.id or not owner(s.owner)
         or not positive(s.factory,#p.factory) or not uint(s.cycle,MAX) or not uint(s.batchSeq,MAX) or not uint(s.rentalSeq,MAX)
         or type(s.stock)~="table" or not array(s.stock,#s.stock) or not array(s.carriers,#p.slots+1) then return false end
     local seen,reserved={},0
@@ -95,12 +95,23 @@ function Rules.valid(s,p)
         if m then
             if c.kind=="empty" or c.kind=="pilot" or not keys(m,manifestKeys) or not positive(m.batch,s.batchSeq) or seen[m.batch] or m.seq~=c.issued
                 or m.id~=manifestId(s,i,c,m.batch,m.seq) or m.route~=p.routeId or m.fee~=(c.kind=="owned" and p.autoFee or 0) or type(m.paused)~="boolean" then return false end
-            seen[m.batch]=true
+            local count=1
+            if s.schema==2 and i==0 then
+                if type(m.batches)~="table" or #m.batches<1 or #m.batches>64 or not array(m.batches,#m.batches) or m.batches[1]~=m.batch then return false end
+                for _,batch in ipairs(m.batches) do
+                    if not positive(batch,s.batchSeq) or seen[batch] then return false end
+                    seen[batch]=true
+                end
+                count=#m.batches
+            else
+                if m.batches~=nil then return false end
+                seen[m.batch]=true
+            end
             if m.phase=="returning" then
                 if c.kind~="owned" or c.retired~=m.seq or not uint(m.checkpoint,p.returning-1) then return false end
             else
                 if c.retired+1~=m.seq then return false end
-                if m.phase=="reserved" then if m.checkpoint~=0 or m.paused then return false end;reserved+=1
+                if m.phase=="reserved" then if m.checkpoint~=0 or m.paused then return false end;reserved+=count
                 elseif m.phase=="outbound" then if not uint(m.checkpoint,p.outbound-1) then return false end
                 elseif m.phase=="arrived" then if m.checkpoint~=p.outbound or m.paused then return false end
                 else return false end
@@ -121,8 +132,24 @@ function Rules.new(g,p)
     local slots={carrier("manual")};for _=1,#p.slots do table.insert(slots,carrier("empty")) end
     return outcome({schema=1,policyId=p.id,owner=g.owner,factory=1,cycle=0,batchSeq=0,rentalSeq=0,stock={},carriers=slots,defenseByShip={}},p,"initialized",nil)
 end
+-- Explicit v7 storage migration must commit this state on the same profile key.
+-- Legacy v6 states remain valid and unchanged until then. Other carriers stay single-batch.
+function Rules.migrateBulk(s,p)
+    if not Rules.valid(s,p) then return nil,"invalid_state" end
+    if s.schema==2 then return freeze(clone(s)) end
+    local n=clone(s);n.schema=2
+    local m=n.carriers[1].manifest
+    if m then m.batches={m.batch} end
+    assert(Rules.valid(n,p))
+    return freeze(n)
+end
+function Rules.manualCount(s,p)
+    if not Rules.valid(s,p) then return nil end
+    local m=s.carriers[1].manifest
+    return m and (m.batches and #m.batches or 1) or 0
+end
 local function reservedStock(s)
-    local n=#s.stock;for _,c in ipairs(s.carriers) do if c.manifest and c.manifest.phase=="reserved" then n+=1 end end;return n
+    local n=#s.stock;for _,c in ipairs(s.carriers) do if c.manifest and c.manifest.phase=="reserved" then n+=c.manifest.batches and #c.manifest.batches or 1 end end;return n
 end
 -- Server completes actual active-session work externally. No catch-up by
 -- elapsed offline time, no client-provided cycle completion or amount.
@@ -236,13 +263,26 @@ local function allowedCarrier(s,p,g,i,identity)
 end
 -- Identity is manual, owned-N, or exact rent-N. FIFO shared stock is removed
 -- atomically with manifest reservation; a rental already paid its one-trip fee.
-function Rules.reserve(s,p,g,wallet,i,identity)
+function Rules.reserve(s,p,g,wallet,i,identity,freeUnits)
     local c=allowedCarrier(s,p,g,i,identity)
     if not c or c.manifest or c.kind=="owned" and not c.autoEnabled or c.issued>=MAX or #s.stock==0 then return nil,"unavailable" end
     local fee=c.kind=="owned" and p.autoFee or 0;if not funds(wallet,fee) then return nil,"funds" end
+    local count=1
+    if s.schema==2 and i==0 then
+        -- freeUnits (tonnes; 4 per station batch) is computed by authoritative server using hold minus all
+        -- existing ordinary/quest cargo. Never accept this from a remote.
+        if not positive(freeUnits,1e9) then return nil,"hold_full" end
+        count=math.min(math.floor(freeUnits/4),#s.stock)
+        if count<1 then return nil,"hold_full" end
+    elseif freeUnits~=nil then return nil,"unexpected_capacity" end
     local n=clone(s);local next=n.carriers[i+1];next.issued+=1;local batch=table.remove(n.stock,1)
     local id=manifestId(n,i,next,batch,next.issued)
     next.manifest={id=id,batch=batch,seq=next.issued,route=p.routeId,phase="reserved",checkpoint=0,fee=fee,paused=false}
+    if s.schema==2 and i==0 then
+        local batches={batch}
+        for _=2,count do table.insert(batches,table.remove(n.stock,1)) end
+        next.manifest.batches=batches
+    end
     return outcome(n,p,"reserved",id..":reserve",fee,0)
 end
 -- Only an explicit pre-departure cancellation. No automatic re-rent/refund
@@ -253,7 +293,10 @@ function Rules.cancel(s,p,g,i,identity,delivery)
     local m=c.manifest
     if m and (m.id~=delivery or m.phase~="reserved") or not m and (c.kind~="rental" or delivery~=nil) then return nil,"departed_or_missing" end
     local n=clone(s);local next=n.carriers[i+1];local refund=0;local key
-    if m then table.insert(n.stock,m.batch);next.manifest=nil;next.retired=next.issued;refund=m.fee;key=m.id..":cancel" end
+    if m then
+        for _,batch in ipairs(m.batches or {m.batch}) do table.insert(n.stock,batch) end
+        next.manifest=nil;next.retired=next.issued;refund=m.fee;key=m.id..":cancel"
+    end
     if c.kind=="rental" then refund+=c.rentalFee;key=receipt(s,"cancel-rental",c.rentalId);next.kind="empty";next.rentalId=nil;next.rentalFee=nil end
     return outcome(n,p,"cancelled",key,0,refund)
 end
@@ -287,7 +330,7 @@ function Rules.sell(s,p,g,i,identity,id,proof)
     local n=clone(s);local next=n.carriers[i+1];next.retired=next.issued
     if c.kind=="owned" then next.manifest.phase="returning";next.manifest.checkpoint=0
     else next.manifest=nil;if c.kind=="rental" then next.kind="empty";next.rentalId=nil;next.rentalFee=nil end end
-    return outcome(n,p,"sold",id..":sale",0,p.salePrice)
+    return outcome(n,p,"sold",id..":sale",0,p.salePrice*(m.batches and #m.batches or 1))
 end
 -- Abstract disabled/repair events; no invented repair price or combat effect.
 -- The same durable manifest is resumed after verified external repair.

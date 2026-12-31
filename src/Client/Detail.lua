@@ -52,8 +52,17 @@ function D.ship(m,id,l,e)
         end
         local gun=math.min(4,l.gun or 0)
         if gun>0 then
-            panel(m,at(2.35,-.18,-5.7),V(.75,.74,1.45),silver)
-            panel(m,at(2.35,-.18,-6.47),V(.8,.8,.08*gun),glow,neon)
+            -- Purchased fictional emitter levels used to differ only in the
+            -- thin lit face's depth. Scale its existing matte collar and face
+            -- visibly within the wider fixed side hull; no new parts or glow.
+            local collarW,collarH=.75,.74
+            local faceW,faceH=.8,.8
+            if not e then
+                collarW,collarH=.68+.11*gun,.66+.09*gun
+                faceW,faceH=.62+.10*gun,.62+.08*gun
+            end
+            panel(m,at(2.35,-.18,-5.7),V(collarW,collarH,1.45),silver)
+            panel(m,at(2.35,-.18,-6.47),V(faceW,faceH,.08*gun),glow,neon)
         end
         local hp=math.min(4,l.hp or 0)
         -- The three light frames have no add-on plates at level zero. The
@@ -360,11 +369,137 @@ local hubColors={
     nacre={body=rgb(86,109,137),frame=rgb(47,64,86),plate=rgb(147,170,191),accent=rgb(131,207,219)},
     thalas={body=rgb(101,123,112),frame=rgb(49,77,73),plate=rgb(153,139,112),accent=rgb(205,179,128)},
     rune={body=rgb(99,95,124),frame=rgb(58,54,78),plate=rgb(146,143,169),accent=rgb(177,160,214)},
+    outlands={body=rgb(98,118,132),frame=rgb(43,62,81),plate=rgb(155,166,174),accent=rgb(111,227,209)},
 }
+-- Public R2 finish pass. Decorative skins are shallow, noninteractive and
+-- constrained to existing structural rows. No new routes, collision zones,
+-- ownership, traffic, lights or texture assets.
+local function r2Finish(m,row)
+    local role,cf,s=row.role,row.cf,row.size
+    local seam=rgb(72,91,105);local frame=rgb(121,142,155)
+    local panelGrey=rgb(221,226,228);local amber=rgb(199,141,81);local window=rgb(34,81,106)
+    local glassEdge=rgb(117,160,174);local solarTrace=rgb(92,126,150)
+    local function skin(name,q,size,col,shape,mat)
+        local part=panel(m,q,size,col,mat or Enum.Material.Metal,shape)
+        part.Name="Finish_"..name
+        return part
+    end
+    -- Circular collars stay on the original pressure-vessel cross-section.
+    local function collar(x,width,col)
+        skin("Flange",cf*C(x,0,0),V(width,s.Y+.14,s.Z+.14),col,"disc")
+    end
+    -- Narrow glazing/plates on the tangential face of an elliptical shell.
+    -- The edge overhang is bounded by the 4-stud strip width; do not make
+    -- a new, misleading rectangular obstacle out of a round chamber.
+    local function arc(name,x,t,w,wide,col,mat)
+        local a,b=s.Y*.5,s.Z*.5
+        local y,z=a*math.cos(t),b*math.sin(t)
+        local normal=math.atan2(z/(b*b),y/(a*a))
+        skin(name,cf*C(x,y,z)*R(normal,0,0),V(w,.16,math.min(wide,4)),col,nil,mat)
+    end
+    local cylinder=role=="TransferHub" or role=="ForwardSpine" or role=="ServiceSpine" or role=="IndustrialSpine"
+        or role=="CommandBridge" or role=="Habitat" or role=="TechnologyHousing" or role=="HangarHousing"
+    if cylinder then
+        local length=s.X
+        for _,u in ipairs({-.37,.37}) do collar(length*u,3.8,seam) end
+        if role=="CommandBridge" then collar(-length*.13,5.5,glassEdge) end
+        if role=="HangarHousing" then collar(length*.20,6.8,amber) end
+        if role=="IndustrialSpine" then collar(-length*.15,6.4,panelGrey) end
+        if role=="CommandBridge" or role=="Habitat" then
+            -- Habitation modules repeat glazing at a recognizable common
+            -- scale. The broad bridge band remains the distinctive feature.
+            for i=0,5 do
+                local t=i*math.pi/3
+                for _,u in ipairs({-.23,0,.23}) do
+                    arc("Viewport",length*u,t,6.2,3.8,window,Enum.Material.Glass)
+                    arc("ViewportLintel",length*u+3.45,t,.5,3.8,glassEdge)
+                end
+            end
+        elseif role=="HangarHousing" or role=="TechnologyHousing" then
+            for i=0,3 do
+                local t=i*math.pi/2
+                arc("AccessRail",0,t,length*.40,3.8,frame)
+                arc("ServiceStripe",-length*.25,t,8,3.2,amber)
+            end
+        else
+            for i=0,3 do
+                local t=i*math.pi/2+math.pi/4
+                arc("LongitudinalPanel",0,t,length*.57,3.8,frame)
+            end
+        end
+    elseif role=="SolarCell" then
+        -- Photovoltaic cell field has perpendicular busbars and fine gaps.
+        -- Existing blue arrays retain their broad silhouette and thin edges.
+        for _,side in ipairs({-1,1}) do
+            local z=side*(s.Z*.5+.035)
+            for _,u in ipairs({-.25,.25}) do
+                skin("SolarBus",cf*C(s.X*u,0,z),V(.42,s.Y*.91,.06),solarTrace)
+            end
+            for _,v in ipairs({0}) do
+                skin("SolarJoint",cf*C(0,s.Y*v,z+side*.07),V(s.X*.90,.36,.06),seam)
+            end
+        end
+    elseif role=="HangarRadiator" or role=="TechnologyVent" then
+        -- Parallel radiator channels on the existing dark exchanger faces,
+        -- rather than random functionless extrusions.
+        for i=-2,2 do
+            skin("HeatExchange",cf*C(i*s.X*.16,0,s.Z*.5+.035),V(s.X*.08,s.Y*.84,.06),frame)
+        end
+    elseif role=="HangarInset" or role=="StandardDockInset" then
+        -- The inset is a door, not a hollow navigable hangar. Give the
+        -- closed plate latching/segment lines and modest amber markings.
+        local x=s.X*.5+.035
+        for _,u in ipairs({-.32,0,.32}) do
+            skin("DoorSeam",cf*C(x,s.Y*u,0),V(.06,.9,s.Z*.66),frame)
+        end
+        for _,u in ipairs({-.31,.31}) do
+            skin("DoorLatch",cf*C(x+.07,s.Y*u,0),V(.06,3,s.Z*.13),amber)
+        end
+    elseif role=="RingShell" then
+        local x=s.X*.5+.035
+        local z=s.Z*.5-.8
+        for _,side in ipairs({-1,1}) do
+            skin("RingSection",cf*C(side*x,0,0),V(.06,s.Y*.66,s.Z*.78),panelGrey)
+
+        end
+    elseif role=="BerthWall" then
+        -- Inward-facing wall markings replace empty broad surfaces without
+        -- occupying the player's path or introducing fictitious terminals.
+        local inner=row.center.X>0 and -1 or 1
+        local x=inner*(s.X*.5+.035)
+        for i=-2,2 do
+            local z=i*s.Z*.17
+            skin("BerthBulkhead",cf*C(x,-s.Y*.26,z),V(.06,s.Y*.28,s.Z*.135),frame)
+            skin("BerthPanelSeam",cf*C(x,-s.Y*.08,z),V(.06,.7,s.Z*.135),seam)
+        end
+    elseif role=="BerthLift" then
+        for i=-2,2 do
+            skin("LiftSection",cf*C(0,i*s.Y*.17,-s.Z*.5-.035),V(s.X*.78,1.4,.06),frame)
+        end
+        skin("LiftUtilityRail",cf*C(0,0,-s.Z*.5-.105),V(1.6,s.Y*.89,.06),seam)
+    elseif role=="BerthApron" then
+        -- Paint guide marks on the actual berth, avoid clutter at ship level.
+        for _,side in ipairs({-1,1}) do
+            for i=-2,2 do
+                skin("LandingMark",cf*C(side*s.X*.34,s.Y*.5+.035,i*s.Z*.16),V(4,.06,2.4),amber)
+            end
+        end
+    end
+end
 function D.portHub(parent,system,rows)
     local look=hubColors[system]
     if not look or type(rows)~="table" then return nil end
     local m=Instance.new("Model");m.Name="PortExterior_"..system
+    if system=="outlands" then
+        local paint={ice=rgb(194,209,215),silver=rgb(163,187,198),steel=rgb(110,135,150),frame=rgb(50,67,81),
+            copper=rgb(196,133,77),blue=rgb(37,94,129),solarA=rgb(48,88,135),solarB=rgb(61,104,151),light=rgb(90,203,213)}
+        for _,row in ipairs(rows) do
+            local piece=panel(m,row.cf,row.size,paint[row.paint],row.paint=="light" and neon or Enum.Material.Metal,row.shape)
+            piece.Name=row.role
+            r2Finish(m,row)
+        end
+        m.WorldPivot=C(0,0,0);m.Parent=parent;return m
+    end
     for _,row in ipairs(rows) do
         local role=row.role
         local frame=role=="truss" or role=="tie" or role=="neck" or role=="spine"
@@ -491,5 +626,131 @@ function D.settlementStation(parent,cf,tier,key)
     model.WorldPivot=cf
     model.Parent=parent
     return model
+end
+-- R2 is the accepted own-station *projection* silhouette. It deliberately
+-- occupies only the previously verified 56m visual envelope, not a world plot.
+-- Built sections derive from committed settlement tier and explicit receipts.
+function D.shipyardR2(parent,cf,tier,key,factory,commissioned)
+    local hue=districtHue[key]
+    if not hue or tier~=1 and tier~=2 and tier~=3 then return nil end
+    local m=Instance.new("Model");m.Name="ShipyardR2_"..key.."_"..tier
+    local scale=.21
+    local white=rgb(188,202,207);local light=rgb(161,182,193)
+    local metal=rgb(103,125,142);local deep=rgb(41,58,74);local blue=rgb(35,81,116)
+    local orange=rgb(181,119,69)
+    local function box(name,x,y,z,w,h,d,col,material,shape,rotation)
+        local p=panel(m,cf*C(x*scale,y*scale,z*scale)*(rotation or R(0,0,0)),V(w,h,d)*scale,col,material or Enum.Material.Metal,shape)
+        p.Name=name;return p
+    end
+    local function cyl(name,x,y,z,len,d1,d2,col)
+        return box(name,x,y,z,len,d1,d2,col,Enum.Material.Metal,"disc")
+    end
+    -- Start with the hub, which is also the stable projection caption anchor.
+    cyl("TransferHub",-6,0,0,45,58,54,white)
+    cyl("CommandBridge",-202,0,5,40,38,34,white)
+    cyl("BridgeNose",-232,0,5,9,23,22,light)
+    cyl("ObservationBand",-225,0,5,7,40,36,blue)
+    cyl("BridgeCollar",-181,0,4,8,27,25,metal)
+    cyl("ForwardSpine",-139,0,0,82,36,32,metal)
+    cyl("SpineWaist",-89,0,0,20,27,25,deep)
+    cyl("ServiceSpine",-57,0,0,46,43,38,metal)
+    for _,x in ipairs({-163,-108,-74,-40}) do cyl("SpineCollar",x,0,0,5,44,40,light) end
+    -- Two rounded habitation blocks around the forward command section.
+    for _,side in ipairs({-1,1}) do
+        cyl("Habitat",-132,side*27,0,76,29,25,white)
+        cyl("HabitatFront",-174,side*27,0,10,20,19,light)
+        cyl("HabitatAft",-91,side*27,0,12,22,20,light)
+        for _,x in ipairs({-151,-119}) do
+            cyl("HabitatRib",x,side*27,0,4,31,27,metal)
+            box("HabitatWindow",x+8,side*27,12.6,9,5,1.1,blue,Enum.Material.Glass)
+        end
+        box("HabitatMount",-151,side*16,0,10,31,12,deep)
+        box("HabitatMount",-109,side*16,0,9,30,11,metal)
+    end
+    -- The distinctive articulated ring is a static metal frame, not a gate.
+    local radius=65;local tangent=2*radius*math.tan(math.pi/20)
+    for i=0,19 do
+        local r=R(i*math.pi/10,0,0)
+        local pos=r:VectorToWorldSpace(V(0,radius,0))
+        box("RingShell",-10,pos.Y,pos.Z,13,8,tangent*1.01,i%5==0 and metal or white,Enum.Material.Metal,nil,r)
+    end
+    for i=0,7 do
+        local r=R(i*math.pi/4,0,0)
+        local pos=r:VectorToWorldSpace(V(0,43.5,0))
+        box("RingSpoke",-10,pos.Y,pos.Z,4,36,4,light,Enum.Material.Metal,nil,r)
+    end
+    cyl("IndustrialSpine",55,0,0,78,43,39,white)
+    for _,x in ipairs({34,64,86}) do box("CargoServicePanel",x,0,21,17,17,4,metal) end
+    -- Open rear truss, capped standard dock and twin solar farms.
+    for _,y in ipairs({-12,12}) do for _,z in ipairs({-11,11}) do
+        box("TrussRail",143,y,z,106,3.8,3.8,metal)
+    end end
+    for _,x in ipairs({99,145,192}) do
+        box("TrussCrossY",x,0,-11,5,28,4,light)
+        box("TrussCrossZ",x,-12,0,5,4,27,light)
+        box("TrussCrossZ",x,12,0,5,4,27,light)
+    end
+    for _,side in ipairs({-1,1}) do
+        box("SolarArm",42,side*49,0,7,66,8,metal)
+        for _,x in ipairs({29,55}) do
+            box("SolarRail",x,side*122,0,3,86,3,light)
+            for i=0,3 do
+                box("SolarCell",x,side*(87+i*20),0,23,18.5,2.2,i%2==0 and rgb(42,72,109) or rgb(51,87,126),Enum.Material.Glass)
+            end
+        end
+    end
+    cyl("StandardDock",209,0,0,40,38,35,light)
+    cyl("StandardDockRim",228,0,0,5,40,37,orange)
+    cyl("StandardDockInset",231,0,0,1.7,30,27,deep)
+    if tier>=2 then
+        -- Receipt L2 is the technological compartment, not an active factory.
+        for _,side in ipairs({-1,1}) do
+            box("TechnologyMount",72,side*27,0,14,52,15,deep)
+            cyl("TechnologyHousing",91,side*44,0,62,40,35,white)
+            for _,x in ipairs({70,110}) do cyl("TechnologyCollar",x,side*44,0,5,43,38,metal) end
+            box("TechnologyVent",89,side*44,17.8,24,21,5,deep)
+            box("TechnologyServiceStripe",101,side*64,0,17,2,5,orange)
+        end
+    end
+    local lamps={}
+    if tier>=3 then
+        -- Receipt L3 is the shipyard shell, not a claimed fleet or parked ship.
+        for _,side in ipairs({-1,1}) do
+            local y=side*50
+            box("ShipyardMount",137,side*29,0,14,57,15,metal)
+            cyl("HangarHousing",174,y,0,91,55,49,metal)
+            cyl("HangarFrontCollar",133,y,0,10,57,51,light)
+            cyl("HangarThroatRim",222,y,0,8,58,52,white)
+            cyl("HangarInset",227,y,0,2,47,41,deep)
+            for _,x in ipairs({156,187}) do cyl("HangarRib",x,y,0,4,57,51,light) end
+            for _,x in ipairs({155,179,201}) do box("HangarRadiator",x,y,26,15,31,3,deep) end
+            box("HangarMark",220,y+side*24,9,8,3,12,orange)
+            local lamp=box("CommissionStatus",102,y,19,10,2,1.1,hue,neon)
+            lamp.Transparency=.23;lamps[side<0 and 1 or 2]={part=lamp,original=lamp.Transparency}
+        end
+    end
+    if factory==true then
+        -- Only a durable existing tycoon activation shows this actual L1
+        -- factory attachment. Pause/pending work never removes its shell.
+        box("FactoryMount",53,0,24,30,18,8,metal)
+        box("FactoryHopper",45,-4,32,11,12,12,light)
+        box("FactorySorter",62,4,31,14,11,14,deep)
+        box("FactoryHousingBand",62,4,38.2,11,4,1.2,orange)
+    end
+    if tier==3 and commissioned==true then
+        -- Preserve the distinct durable commissioning variants in R2 scale.
+        box("CommissionMount",91,0,26,24,17,8,metal)
+        if key=="logistics" then
+            for _,side in ipairs({-1,1}) do box("CommissionSorter",91,side*7,33,13,6,9,hue) end
+        elseif key=="research" then
+            local dome=box("CommissionObservation",91,0,34,18,15,15,blue,Enum.Material.Glass)
+            dome.Transparency=.16
+        else
+            for _,side in ipairs({-1,1}) do box("CommissionGantryPost",91,side*9,34,4,4,17,light) end
+            box("CommissionGantryBeam",91,0,41,6,22,4,hue)
+        end
+    end
+    m.WorldPivot=cf;m.Parent=parent
+    return m,lamps
 end
 return D

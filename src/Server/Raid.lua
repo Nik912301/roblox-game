@@ -91,13 +91,17 @@ end
 local function tokenRelease(w,i,pending)
     local r=w.raid;local box=r.state.containers[i]
     if box.state~="held" and box.state~="available" then return end
+    -- A failed reserve never possessed the marker. It retains its exact
+    -- already-offset location; only a genuinely held token gets a new drop.
+    local marker=pending.markerPos
     if box.state=="held" then
         local next=Rules.release(r.state,box.id,pending.holder)
         if not next then return end
         r.state=next
+        marker=dropPoint(w,pending.releaseAt or r.origin,i)
     end
     r.pending[i]=nil
-    if admission(r) then r.markers[i]=dropPoint(w,pending.releaseAt or pending.markerPos or r.origin,i) else r.expired[i]=true;r.markers[i]=nil end
+    if admission(r) then r.markers[i]=marker or dropPoint(w,r.origin,i) else r.expired[i]=true;r.markers[i]=nil end
 end
 local function tokenPaid(w,i,pending)
     local r=w.raid;local box=r.state.containers[i]
@@ -277,7 +281,9 @@ function Raid.pick(w,s,index)
         local quota=Profile.raidRepeatSnapshot(s.p,os.time())
         if not admission(r) or not quota or quota.remaining<=0 or quota.clockBlocked or quota.rows>=Repeat.maxRows or s.saving or s.claimPending and s.claimPending() then return false end
         for _,pending in pairs(r.pending) do if pending.account==s.id then return false end end
-        local pending={op="reserve",holder=s.raidHolder,account=s.id,actor=s,receipt=receiptV2(r,index),releaseAt=nil,markerPos=pos}
+        local receipt=receiptV2(r,index)
+        if Profile.raidRepeatStatus(s.p,receipt)~=nil then return false end
+        local pending={op="reserve",holder=s.raidHolder,account=s.id,actor=s,receipt=receipt,releaseAt=nil,markerPos=pos}
         r.pending[index]=pending;r.markers[index]=nil
         invokeRepeat(w,index,pending)
         return true

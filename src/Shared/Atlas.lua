@@ -82,7 +82,7 @@ end
 -- until the authoritative entrance, ownership and UI contracts are integrated.
 -- All provisional coordinates below are already in metres (not multiplied by spacing).
 local settlement={
-    enabled=true,id="outlands",production=true,system="outlands",tycoon=true,galaxy="frontier",returnGate="gate",
+    enabled=true,id="outlands",production=true,system="outlands",tycoon=true,tycoonBulk=true,tycoonRental=false,rentalEscortsReady=false,walk=true,workshopSeconds=6,galaxy="frontier",returnGate="gate",
     entry={id="settlementGate",index=9,name="Дальний шлюз",tag="Верфи",pos=V(0,1100,12300),radius=240,stop=140,to="outlands",settlement=true,
         desc="Внешние Верфи  •  после экспедиции и поручения C03"},
     arena={enabled=true,id="outlandsArena",name="Испытательный полигон",pos=V(0,0,6500),r=1400,buffer=600,staging=V(0,0,4500),stagingR=170}
@@ -887,8 +887,22 @@ function Atlas.reserved(p)
     local q=p.postal
     return q and q.step==2 and q.mode=="own" and 2 or 0
 end
-function Atlas.cargo(p)
+function Atlas.ordinaryCargo(p)
     return p.ore+p.cells+p.silk+Atlas.reserved(p)
+end
+-- Profile validates the complete ledger before runtime; Atlas stays dependency
+-- free. Invalid V7 runtime state must not create free hold.
+function Atlas.stationCargo(p)
+    if p.version~=7 then return 0 end
+    local ledger=p.tycoon
+    if type(ledger)~="table" or ledger.schema~=2 or type(ledger.carriers)~="table" or type(ledger.carriers[1])~="table" then return math.huge end
+    local m=ledger.carriers[1].manifest
+    if not m then return 0 end
+    if type(m.batches)~="table" or #m.batches<1 or #m.batches>64 then return math.huge end
+    return #m.batches*4
+end
+function Atlas.cargo(p)
+    return Atlas.ordinaryCargo(p)+Atlas.stationCargo(p)
 end
 -- Freight licensing is a reason to operate the slow cargo hull rather than
 -- using a cheap interceptor as the optimal trader. Story invoices use a
@@ -951,14 +965,14 @@ function Atlas.purchase(p,key,fill,now)
     end
     return buy,math.min(fill and free or math.min(free,1),math.floor(p.credits/buy)),0
 end
--- Local buyer depth: the first ordinary-hull-sized profitable foreign
--- batch keeps the listed rate. Excess freight gets at most 3 less per ton,
+-- Local buyer depth for established merchants, also before the Jade visit:
+-- the first ordinary-hull-sized profitable foreign batch keeps the listed rate. Excess freight gets at most 3 less per ton,
 -- while every originally profitable lot keeps at least one credit of margin.
 function Atlas.saleQuote(p,key,now)
     now=now or os.time()
     local _,sell=Atlas.prices(p,key,nil,now)
     local total=p[key]*sell
-    if p.ship~=4 or (key~="cells" and key~="silk") or Atlas.marketPhase(p,now)<0 then return total,0 end
+    if p.ship~=4 or (key~="cells" and key~="silk") or p.rep["Артель"]<8 then return total,0 end
     -- Exact C05 eligibility (Chapter.active for C05); its story sale keeps
     -- the previous price, including the final part of a partial delivery.
     local done=p.chapter2 and p.chapter2.done
@@ -1049,6 +1063,8 @@ for id in ipairs(Atlas.ships) do
     if id~=4 then Atlas.freightThreshold=math.max(Atlas.freightThreshold,Atlas.capacity({level={hold=math.huge}},id)+1) end
 end
 function Atlas.hold(p,ship)
+    -- V7 grandfathered goods survive reads, but never give new room.
+    if p.version==7 then return Atlas.capacity(p,ship) end
     return math.max(Atlas.capacity(p,ship),p.legacyHold or 0)
 end
 -- Read-only shipyard projection. Switching hulls discards grandfathered

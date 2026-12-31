@@ -68,7 +68,10 @@ do
     p.ship=4
     p.seen.jade=false
     local _,stable=A.prices(p,"silk",nil,t)
-    assert(A.saleQuote(p,"silk",t)==54*stable)
+    assert(A.saleQuote(p,"silk",t)==54*stable-44) -- established stable market also has buyer depth
+    p.rep["Артель"]=7
+    assert(A.saleQuote(p,"silk",t)==54*stable) -- ordinary early traders are unchanged
+    p.rep["Артель"]=8
     p.seen.jade=true
     p.ore=42
     local _,ore=A.prices(p,"ore",nil,t)
@@ -157,3 +160,49 @@ do
     assert(cut==39 and total==40*sell-39,"C05 exemption expired")
 end
 print("PASS late cargo depth: six phases, exact whole quote, stale/legacy, mixed lots, C05 and no split")
+
+-- Stable pre-Jade full round: exact whole quote, first22, no new fee and
+-- no deferring story just to avoid the existing excess-ton buyer depth.
+for _,capacity in ipairs({40,64}) do
+    local p=trader();p.seen.jade=false;p.sail=false
+    if capacity==40 then p.level.hold=0;p.special["4"]=nil end
+    assert(A.capacity(p,4)==capacity and A.marketPhase(p,0)==-1)
+    local before=p.credits
+    Profile.port(p,"fill",A.marketQuote(p,2,0),0)
+    assert(p.cells==capacity)
+    p.system,p.crossed="thalas",true
+    local _,listed=A.prices(p,"cells",nil,0)
+    local total,cut=A.saleQuote(p,"cells",0)
+    assert(cut==3*(capacity-22) and total==listed*capacity-cut)
+    local cash=p.credits
+    Profile.port(p,"sellGoods",A.marketQuote(p,2,0),0) -- old phase-only token lacks full total
+    assert(p.credits==cash and p.cells==capacity)
+    Profile.port(p,"sellGoods",A.saleArgument(p,2,0),0)
+    assert(p.cells==0 and p.credits==cash+total)
+    Profile.port(p,"fill",A.marketQuote(p,3,0),0)
+    assert(p.silk==capacity)
+    p.system,p.crossed="nacre",true
+    total,cut=A.saleQuote(p,"silk",0)
+    assert(cut==3*(capacity-22))
+    Profile.port(p,"sellGoods",A.saleArgument(p,3,0),0)
+    local gain=p.credits-before
+    assert(p.silk==0 and gain==capacity*25-6*(capacity-22))
+    print(("stable pre-Jade %dt round: %d cr, excess depth %d"):format(capacity,gain,6*(capacity-22)))
+end
+-- Before Artel8 or on the first22 profitable foreign tons, no markdown.
+do
+    local p=trader();p.seen.jade=false;p.rep["Артель"]=7;p.system="thalas";p.cells=30;p.lots.cells={{origin="nacre",cost=27,count=30}}
+    local total,cut=A.saleQuote(p,"cells",0);assert(total==30*40 and cut==0)
+    p.rep["Артель"]=8;p.cells=22;p.lots.cells[1].count=22
+    total,cut=A.saleQuote(p,"cells",0);assert(total==22*40 and cut==0)
+    p.cells=23;p.lots.cells[1].count=23;total,cut=A.saleQuote(p,"cells",0);assert(total==23*40-3 and cut==3)
+end
+-- Exact starter arithmetic behind the already-tested 100 -> 210 tutorial.
+do
+    local p=Profile.new();Profile.port(p,"fill",2,0);assert(p.cells==3 and p.credits==10)
+    p.seen.lab=true;p.credits+=A.discoveries.lab;p.crossed=true;p.system="thalas";Profile.port(p,"sellGoods",2,0)
+    Profile.port(p,"fill",3,0);assert(p.silk==5)
+    p.crossed=true;p.system="nacre";Profile.port(p,"sellGoods",3,0);assert(p.credits==210)
+    local q=Profile.new();q.ore=6;q.progress=6;Profile.port(q,"sellGoods",1,0);Profile.port(q,"job",2,0);assert(q.credits==227 and q.completed.ore)
+end
+print("PASS established stable buyer depth, lower-rep exemption, exact first22 and starter arithmetic")

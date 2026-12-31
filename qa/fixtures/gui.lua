@@ -30,7 +30,7 @@ local UDim2={
     fromOffset=function(x,y) return {0,x,0,y} end,
     fromScale=function(x,y) return {x,0,y,0} end,
 }
-local Enum={TextXAlignment={},TextYAlignment={Top="Top"},Font={},ZIndexBehavior={},HorizontalAlignment={Left="Left",Right="Right"},ScrollingDirection={XY="XY"}}
+local Enum={ApplyStrokeMode={Border="Border"},CoreGuiType={Chat="Chat"},TextXAlignment={},TextYAlignment={Top="Top"},Font={},ZIndexBehavior={},HorizontalAlignment={Left="Left",Right="Right"},ScrollingDirection={XY="XY"}}
 local Instance={}
 local methods={}
 function methods:GetChildren() return table.clone(self.children) end
@@ -57,7 +57,9 @@ local bar={Enabled=true}
 local chat={FindFirstChildOfClass=function(_,k)
     return (k=="ChatWindowConfiguration" and window) or bar
 end}
-local services={Players={LocalPlayer=player},TextChatService=chat,GuiService={GetGuiInset=function() return vec(0,58) end}}
+local coreChat=true
+local starterGui={GetCoreGuiEnabled=function(_,kind) assert(kind==Enum.CoreGuiType.Chat) return coreChat end,SetCoreGuiEnabled=function(_,kind,enabled) assert(kind==Enum.CoreGuiType.Chat) coreChat=enabled end}
+local services={Players={LocalPlayer=player},TextChatService=chat,StarterGui=starterGui,GuiService={GetGuiInset=function() return vec(0,58) end}}
 local game={GetService=function(_,k) return services[k] end,ReplicatedStorage={Perigee={}}}
 local A=(function()
 --ATLAS--
@@ -68,6 +70,15 @@ local Chapter=(function()
             end)()
             game.ReplicatedStorage.Perigee.Chapter=Chapter
             local function require(x) return x or A end
+-- Legacy layout fixtures exercise existing screens, not the separate activity modal.
+-- The dedicated activity fixture supplies the real module instead of this stub.
+game.ReplicatedStorage.Perigee.ActivityUI={new=function()
+    local view={opened=false}
+    function view:update() end
+    function view:close() self.opened=false end
+    function view:toggle() self.opened=not self.opened end
+    return view
+end}
 local script={Parent={WaitForChild=function(_,name) return game.ReplicatedStorage.Perigee[name] or {click=function() end} end}}
 --TREE_MODULES--
 local UI=(function()
@@ -102,7 +113,7 @@ local function verify()
                 assert(x>=viewport.x-.05 and y>=viewport.y-.05 and x+a<=viewport.x+viewport.cw+.05 and y+b<=viewport.y+viewport.ch+.05,"nested viewport outside canvas")
             else
                 assert(x>=0 and x+a<=X+.05 and y>=57 and y+b<=Y+.05,"scroll viewport offscreen")
-                if right>left then assert(x>=right or x+a<=left or y>=bottom or y+b<=top,"scroll viewport overlaps chat") end
+                if coreChat and right>left then assert(x>=right or x+a<=left or y>=bottom or y+b<=top,"scroll viewport overlaps chat") end
             end
             local visibleW,visibleH=viewport and math.min(viewport.w,a) or a,viewport and math.min(viewport.h,b) or b
             viewport={x=x,y=y,w=visibleW,h=visibleH,cw=t.CanvasSize[2]*scale,ch=t.CanvasSize[4]*scale}
@@ -115,7 +126,7 @@ local function verify()
                 assert(math.min(a,viewport.w)>=10 and math.min(b,viewport.h)>=10,t.Text.." unreachable in viewport")
             else
                 assert(x>=0 and x+a<=X+.02 and y>=57 and y+b<=Y+.02,t.Text.." offscreen "..x.." "..y)
-                if right>left then
+                if coreChat and right>left then
                     assert(x>=right or x+a<=left or y>=bottom or y+b<=top,string.format("%s overlap at %dx%d (%.1f,%.1f + %.1fx%.1f) chat %.1f..%.1f %.1f..%.1f page %d",t.Text,X,Y,x,y,a,b,left,right,top,bottom,pages))
                 end
             end
@@ -191,7 +202,7 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             assert(game.ReplicatedStorage.Perigee.UpgradeTree and game.ReplicatedStorage.Perigee.SettlementRules)
             buttons["Корабль"]() verify()["Развитие"]()
             assert(verify()[A.ships[1].name.." • Готово"] and not issued,"upgrade tree missing in generic layout")
-            verify()["Назад  K"]()
+            verify()["× Закрыть"]()
             dockTab("База")
         end
         dockTab("Помощь пилоту")
@@ -603,13 +614,14 @@ for _,size in ipairs({{1455,805},{1920,1080},{1280,720},{1024,576},{800,600},{64
             local retail=A.prices(profile,"cells",nil,s.now)
             assert(discount>0 and count>=A.freightThreshold and unit<retail)
             local discountedQuote=A.marketQuote(profile,2,s.now)
-            assert(verify()["Купить 1 • "..retail] and verify()["Всё • "..unit])()
+            assert(verify()["Купить 1 • "..retail] and verify()[count.."т • "..unit*count])()
             assert(issued=="fill" and index==discountedQuote)
             issued,index=nil,nil
             profile.credits=unit*(A.freightThreshold-1)
             s.seq+=1 UI.update(s)
             assert(A.marketQuote(profile,2,s.now)~=discountedQuote)
-            assert(verify()["Всё • "..retail])()
+            local actualUnit,actualCount=A.purchase(profile,"cells",true,s.now)
+            assert(verify()[actualCount.."т • "..actualUnit*actualCount])()
             assert(issued=="fill" and index==A.marketQuote(profile,2,s.now))
             issued,index=nil,nil
             -- Whole sale displays the real grouped total and the explicit

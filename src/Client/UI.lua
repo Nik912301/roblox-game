@@ -25,6 +25,7 @@ local UI={}
 local Fx=require(script.Parent:WaitForChild("Fx"))
 local UpgradeIcons=require(script.Parent:WaitForChild("UpgradeIcons"))
 local root,scale,dock,flight,overlay,send,menu,hud,notices
+local walkUI={tabs={},manage=false}
 local page=1
 local shipyardChoice,shipyardFit
 local advancedFactions=false
@@ -85,7 +86,6 @@ local lastMode,lastSeq,toastUntil,lastView
 local lastMarketQuote,lastStarterChoice
 local mapOpen,wardOpen=false,false
 local upgradeOpen=false
-local upgradePanelW,upgradePanelH=936,528
 local postOpen=false
 local chronicleOpen=false
 local guideRegion,refreshMap
@@ -142,7 +142,7 @@ local function raidDockKey(s)
     return key
 end
 local function closestRaidLoot(s)
-    if not inRaid(s) or s.mode~="space" or not s.raid.optIn or s.raid.pending then return end
+    if not inRaid(s) or s.mode~="space" or s.nav or not s.raid.optIn or s.raid.pending then return end
     if s.raid.repeatable==true then
         if raidFrozen(s.raid) or s.raid.ledgerFull or not s.raid.canPick or s.raid.admissionOpen~=true then return end
     elseif #(s.raid.held or {})>0 then return end
@@ -160,19 +160,51 @@ end
 local function inOutlands(s)
     return settlementEnabled(s) and s.p.system==A.settlement.system
 end
+-- The dock button and keyboard entry use only the server snapshot grant.
+-- A stale button rechecks the current snapshot before sending anything.
+function walkUI.canEnter(s)
+    local q=A.settlement and A.settlement.walk==true and s and s.station and s.station.walk
+    return (q and q.canEnter==true and (s.mode=="space" or (s.mode=="dock" and inOutlands(s))))==true
+end
+function UI.enterStationWalk()
+    if mapOpen or wardOpen or upgradeOpen or not walkUI.canEnter(snap) then return false end
+    send("stationWalkEnter",1)
+    return true
+end
 -- Factory controls display the authoritative status, never the persisted
 -- owner ledger or a locally estimated payout. One small state table.
 local tycoonUI={}
 function tycoonUI.state(s)
     return settlementEnabled(s) and A.settlement.tycoon==true and s.station.tycoon or nil
 end
+function tycoonUI.rental(s)
+    local q=tycoonUI.state(s)
+    local r=q and q.rental
+    if A.settlement.tycoonRental==true and A.settlement.rentalEscortsReady==true and r and r.enabled==true then return r end
+end
+function tycoonUI.rentalAvailable(s)
+    local r=tycoonUI.rental(s)
+    return r and (inOutlands(s) or (r.active==true and not inRaid(s)))
+end
+function tycoonUI.rentalCommand(flag,cmd,fee)
+    local q=tycoonUI.state(snap)
+    local r=tycoonUI.rental(snap)
+    if not (snap and snap.mode=="dock" and inOutlands(snap) and q and r and not q.pending
+        and not r.pending and not snap.stationPending and r[flag]==true and (fee==nil or r.fee==fee)) then return end
+    if cmd=="tycoonRent" and not r.active and q.stock>0 and snap.p.credits>=r.fee and (r.includedEscorts or 0)>0
+        or cmd=="tycoonRentalCancel" and r.active and r.phase=="reserved"
+        or cmd=="tycoonRentalRetry" and r.active and r.status=="failed" then send(cmd,1) end
+end
 function tycoonUI.key(s)
     local q=tycoonUI.state(s)
     if not q then return end
+    local r=tycoonUI.rental(s)
+    local rentalKey=r and table.concat({tostring(r.active),tostring(r.phase),tostring(r.checkpoint),tostring(r.status),
+        tostring(r.pending),tostring(r.fee),tostring(r.includedEscorts),tostring(r.canRent),tostring(r.canCancel),tostring(r.canRetry)},":") or ""
     return table.concat({tostring(q.active),tostring(q.enabled),tostring(q.stock),tostring(q.capacity),
         tostring(math.floor((q.work or 0)*100)),tostring(q.pending),tostring(q.manualPhase),tostring(q.manualHull),
         tostring(q.canEnable),tostring(q.canPause),tostring(q.canLoad),tostring(q.canUnload),
-        tostring(q.canSell),tostring(q.redoRoute),tostring(s.stationPending),tostring(s.p.credits)},":")
+        tostring(q.canSell),tostring(q.redoRoute),tostring(s.stationPending),tostring(s.p.credits),rentalKey},":")
 end
 function tycoonUI.available(s)
     return tycoonUI.state(s) and (inOutlands(s) or s.p.system=="nacre")
@@ -308,6 +340,7 @@ local function panelLayout(width,height,first,last,bottom,isDock,top,customW,cus
 end
 
 local function layoutPanels()
+    if upgradeOpen then return end -- fullscreen graph handles real pixel geometry
     local isDock=dock.Visible
     local factor=scale.Scale
     local width,height=root.AbsoluteSize.X/factor,root.AbsoluteSize.Y/factor
@@ -346,12 +379,11 @@ local function layoutPanels()
         return
     end
     local top=(inset.Y+8)/factor
-    local customW,customH=upgradeOpen and upgradePanelW or nil,upgradeOpen and upgradePanelH or nil
-    local x,y,z=panelLayout(width,height,first,last,bottom,isDock,top,customW,customH)
+    local x,y,z=panelLayout(width,height,first,last,bottom,isDock,top)
     local panel=isDock and menu or mapPanel
     local zoom=isDock and menuScale or mapScale
     local scroll=isDock and menuScroll or mapScroll
-    local w,h=isDock and 456 or (customW or 936),isDock and 530 or (customH or 528)
+    local w,h=isDock and 456 or 936,isDock and 530 or 528
     local readable=.85
     local left,upper,vw,vh=x-w*z/2,y-h*z/2,w*z,h*z
     local overflow=factor*z<readable
@@ -509,6 +541,8 @@ local function route(p,freshSystem)
     -- Factory tab recommends only a real charted route; G remains explicit.
     local cargoRoute=page==17 and tycoonUI.destination(snap)
     if cargoRoute then return cargoRoute end
+    -- Personal industrial operations are at the main dock; optional legacy
+    -- districts remain map destinations, not the default after a launch.
     if inOutlands(snap) or inRaid(snap) then return system.byId.port end
     if not freshSystem and page==6 and system.id=="thalas" and compare=="rune" then
         return p.seen.jade and system.byId.arch or system.byId.jade
@@ -638,23 +672,46 @@ local function market(body,p,stats)
         period..=(" · до %02d:%02d UTC"):format(math.floor(nextAt/3600)%24,math.floor(nextAt/60)%60)
     end
     lastMarketQuote=A.marketQuote(p,1,now)
-    label(body,0,27,408,19,"Покупка: цена за 1 т · "..period..(p.ship==4 and (" · Опт с "..A.freightThreshold.."т −"..A.freightDiscount(p).."%") or ""),13,steel)
+    local marketSystem=p.system
+    label(body,0,27,408,19,"1 т / партия: итог кр. · "..period..(p.ship==4 and (" · Опт с "..A.freightThreshold.."т −"..A.freightDiscount(p).."%") or ""),13,steel)
     for i,good in ipairs(A.goods) do
         local y=58+(i-1)*65
         local buy,sell,abroad=A.prices(p,good.key,other.id,now)
         local quote=A.marketQuote(p,i,now)
         local stock=p[good.key]
         label(body,0,y,118,22,good.name.."  ×"..stock,15,white,bold)
-        if buy>0 then
-            button(body,120,y,95,31,"Купить 1 • "..buy,function() send("buy",quote) end,false,ice)
-            local fillUnit=A.purchase(p,good.key,true,now)
-            button(body,217,y,82,31,"Всё • "..fillUnit,function() send("fill",quote) end,false,ice)
-        else
+        local function currentMarket()
+            return snap and snap.mode=="dock" and not mapOpen and page==6 and snap.p.system==marketSystem
+        end
+        -- Display the actual quantity and total debit, not the unit price
+        -- on a button that might spend the entire available wallet.
+        local unit,count=A.purchase(p,good.key,false,now)
+        local fillUnit,fillCount=A.purchase(p,good.key,true,now)
+        local function purchase(fill,shownUnit,shownCount)
+            if not currentMarket() then return end
+            local actualUnit,actualCount=A.purchase(snap.p,good.key,fill,snap.now)
+            if shownCount>0 and actualUnit==shownUnit and actualCount==shownCount and A.marketQuote(snap.p,i,snap.now)==quote then
+                send(fill and "fill" or "buy",quote)
+            else dockPage(snap) end
+        end
+        if buy<=0 then
             label(body,120,y,179,31,"Добыча в Россыпи",13,steel)
+        elseif count<=0 then
+            label(body,120,y,179,31,A.cargo(p)>=stats.hold and "Трюм заполнен" or "Нет средств",13,steel)
+        else
+            button(body,120,y,95,31,"Купить 1 • "..unit,function() purchase(false,unit,count) end,false,ice)
+            button(body,217,y,82,31,fillCount.."т • "..fillUnit*fillCount,function() purchase(true,fillUnit,fillCount) end,false,ice)
         end
         local total,markdown=A.saleQuote(p,good.key,now)
         local saleArg=A.saleArgument(p,i,now)
-        button(body,301,y,107,31,"Продать "..total,function() send("sellGoods",saleArg) end,false,stock>0 and amber or steel)
+        if stock>0 then
+            button(body,301,y,107,31,"Продать "..total,function()
+                if currentMarket() then
+                    if snap.p[good.key]==stock and A.saleArgument(snap.p,i,snap.now)==saleArg then send("sellGoods",saleArg)
+                    else dockPage(snap) end
+                end
+            end,false,amber)
+        else label(body,301,y,107,31,"Нет товара",13,steel,normal,center) end
         local localState=A.marketStatus(p,good.key,system.id,now)
         local remoteState=A.marketStatus(p,good.key,other.id,now)
         local localText=phase<0 and "" or " ("..localState..")"
@@ -666,7 +723,7 @@ local function market(body,p,stats)
         button(body,0,259,407,36,p.mail and (system.id=="thalas" and "Сдать почту  /  +45 кр." or "Почта на борту  →  Прилив") or "Взять почту  →  Прилив  /  +45 кр.",function() send("mail") end,false,amber)
     else
         label(body,0,255,410,19,p.seen.lab and "Вылет → G → F для перехода" or "Откройте врата   /   Вылет → G к Линзе → F",14,amber,bold)
-        label(body,0,280,410,19,"↻ Сравнить порт • «Всё» заполнит трюм; продажа целиком.",13,steel)
+        label(body,0,280,410,19,"↻ Сравнить порт • партия по трюму и деньгам; продажа целиком.",13,steel)
     end
 end
 
@@ -728,13 +785,14 @@ function tycoonUI.draw(body,s)
     local own=inOutlands(s)
     local phase=q.manualPhase
     local waiting=q.pending or s.stationPending
-    label(body,0,0,408,26,"ФАБРИКА   /   РУЧНАЯ ДОСТАВКА",18,ice,bold)
+    label(body,0,0,408,26,own and "ФАБРИКА   /   ЛИЧНАЯ БАЗА" or "ФАБРИКА   /   РУЧНАЯ ДОСТАВКА",18,ice,bold)
     local cargo=phase~="empty"
-    local reserved=phase=="reserved" and 1 or 0
+    local reserved=(phase=="reserved" and 1 or 0)+(q.rental and q.rental.active and q.rental.phase=="reserved" and 1 or 0)
     local stock=tostring(q.stock).." / "..tostring(q.capacity).." партий"
-    label(body,0,31,408,24,"Склад: "..stock..(reserved==1 and "  •  1 занята загрузкой" or ""),15,white,bold)
+    label(body,0,31,408,24,"Склад: "..stock..(reserved>0 and ("  •  "..reserved..(reserved==1 and " занята загрузкой" or " заняты загрузкой")) or ""),15,white,bold)
     local progress=math.floor(math.clamp(q.work or 0,0,1)*100)
-    local status=not q.active and "Фабрика ещё не запущена" or not q.enabled and "Производство на паузе"
+    local status=A.settlement.tycoonBulk and (q.active and "Цех I   •   Производство по заказу" or "Постройте цех у станка на личной базе")
+        or not q.active and "Фабрика ещё не запущена" or not q.enabled and "Производство на паузе"
         or not own and "Производство только в порту станции"
         or q.stock+reserved>=q.capacity and "Склад заполнен"
         or s.p.credits<q.fabricationCost and "Не хватает средств на следующую партию"
@@ -751,14 +809,14 @@ function tycoonUI.draw(body,s)
     elseif own and q.canPause then
         button(body,0,145,408,32,"Приостановить производство",function() tycoonUI.command("canPause","tycoonFactory",2) end,false,ice)
     else
-        label(body,0,145,408,32,own and "Управление временно недоступно" or "Производство: только онлайн, на станции",14,steel)
+        label(body,0,145,408,32,own and "Заказы и погрузка — внутри личной базы" or "Производство в порту «Сборочный узел»",14,steel)
     end
     line(body,184,408)
     local hull=q.manualHull and A.ships[q.manualHull]
-    label(body,0,190,408,22,cargo and ("Груз: 1 партия • "..(hull and hull.name or "этот корабль")) or "Груз: нет",16,white,bold)
+    label(body,0,190,408,22,cargo and ("Груз: "..((q.batches or 1)*4).." т • "..(hull and hull.name or "этот корабль")) or "Груз: нет",16,white,bold)
     local instruction
     if waiting then instruction="Груз и баланс изменятся после подтверждения."
-    elseif phase=="empty" then instruction=own and "Загрузите партию со склада для доставки в Гавань." or "За грузом летите на собственную станцию."
+    elseif phase=="empty" then instruction=own and "Войдите на базу, изготовьте партию и загрузитесь у терминала." or "Вернитесь в Сборочный узел: там ваша личная база."
     elseif q.redoRoute then instruction=own and "Повторите вылет из порта станции. Груз сохранён." or "Вернитесь в порт станции и повторите маршрут. Груз сохранён."
     elseif phase=="reserved" then instruction="Вылет → шлюз → Гавань. До вылета можно выгрузить."
     elseif phase=="outbound" then instruction="Шлюз → Гавань → стыковка. Награда только после сдачи."
@@ -770,11 +828,65 @@ function tycoonUI.draw(body,s)
     elseif not waiting and own and q.canUnload and phase=="reserved" then
         button(body,0,265,408,36,"Выгрузить на склад",function() tycoonUI.command("canUnload","tycoonUnload",1) end,false,ice)
     elseif not waiting and s.p.system=="nacre" and q.canSell and phase=="arrived" then
-        button(body,0,265,408,36,"Продать партию   +"..q.salePrice.." кр.",function() tycoonUI.command("canSell","tycoonSell",1) end,true,amber)
+        button(body,0,265,408,36,"Продать груз   +"..(q.deliveryValue or q.salePrice).." кр.",function() tycoonUI.command("canSell","tycoonSell",1) end,true,amber)
     elseif cargo then
         label(body,0,265,408,36,"Корабль привязан к грузу до сдачи или выгрузки.",14,amber)
     else
-        label(body,0,265,408,36,own and "Дождитесь готовой партии на складе." or "M — карта • маршрут к личной станции",14,steel)
+        label(body,0,265,408,36,own and "F — войти на базу • деньги только после продажи" or "M — карта • маршрут к Сборочному узлу",14,steel).TextWrapped=true
+    end
+end
+function tycoonUI.drawRental(body,s)
+    local q,r=tycoonUI.state(s),tycoonUI.rental(s)
+    if not q or not r then return end
+    local waiting=q.pending or r.pending or s.stationPending
+    local own=inOutlands(s)
+    label(body,0,0,408,26,"ПЕРЕВОЗЧИК  /  ОДИН РЕЙС",19,ice,bold)
+    label(body,0,31,408,22,"Порт станции → шлюз → Гавань",15,white)
+    label(body,0,56,408,22,"Аренда "..r.fee.." кр.  •  1 партия со склада",15,white,bold)
+    if type(r.includedEscorts)=="number" and r.includedEscorts>0 then
+        label(body,0,80,408,22,"Сопровождение: "..r.includedEscorts.." корабля • входит в цену",14,ice)
+    end
+    label(body,0,105,408,22,"Продажа "..q.salePrice.." кр.  •  изготовление "..q.fabricationCost.." кр.",14,steel)
+    label(body,0,129,408,22,("Разница за рейс: %+d кр."):format(q.salePrice-q.fabricationCost-r.fee),16,amber,bold)
+    line(body,157,408)
+    local status
+    if waiting then status="Подтверждение сохранения • подождите"
+    elseif not r.active then status="Нет активного рейса"
+    elseif r.phase=="arrived" then status=r.status=="wallet_limit" and "Продажа ожидает: лимит баланса" or "Прибытие подтверждено • ожидается продажа"
+    elseif not own or r.status=="paused" then status="Рейс на паузе"
+    elseif r.status=="failed" then status="Рейс остановлен • груз сохранён"
+    elseif r.status=="await_depart" then status="Подтверждение отправления"
+    elseif r.status=="await_gate" then status="Подтверждение прохода шлюза"
+    elseif r.status=="await_arrival" then status="Подтверждение прибытия"
+    elseif r.status=="flying" then status="Перевозчик в пути"
+    elseif r.phase=="reserved" then status="Партия зарезервирована • подготовка"
+    else status="Ожидание подтверждения маршрута" end
+    label(body,0,165,408,24,status,16,waiting and amber or ice,bold)
+    local checkpoint=r.active and type(r.checkpoint)=="number" and type(r.totalCheckpoints)=="number"
+    local proof=checkpoint and ("Контрольные точки: "..r.checkpoint.." / "..r.totalCheckpoints) or "Склад: "..q.stock.." готовых партий"
+    if r.active and r.phase=="reserved" then proof=proof.." • до отправления"
+    elseif r.active and r.phase=="outbound" then proof=proof.." • отправление подтверждено"
+    elseif r.active and r.phase=="arrived" then proof=proof.." • доставка подтверждена" end
+    label(body,0,192,408,24,proof,13,white)
+    local detail=not r.active and "Рейс только онлайн, пока вы в порту станции. Без автопродления."
+        or (not own or r.status=="paused") and "Вернитесь в порт станции. Продолжится тот же рейс, без новой платы."
+        or r.phase=="arrived" and "Продажа автоматическая только после подтверждения. Баланс изменится после сохранения."
+        or "Оплата и партия уже зарезервированы. После выхода из порта рейс приостановится."
+    label(body,0,217,408,43,detail,14,steel).TextWrapped=true
+    local fee=r.fee
+    if not waiting and own and not r.active and r.canRent and (r.includedEscorts or 0)>0 then
+        button(body,0,265,408,36,"Арендовать на 1 рейс  •  "..fee.." кр.",function() tycoonUI.rentalCommand("canRent","tycoonRent",fee) end,true,amber)
+    elseif not waiting and own and r.active and r.phase=="reserved" and r.canCancel then
+        button(body,0,265,408,36,"Отменить • возврат партии и "..fee.." кр.",function() tycoonUI.rentalCommand("canCancel","tycoonRentalCancel",fee) end,false,ice)
+    elseif not waiting and own and r.active and r.status=="failed" and r.canRetry then
+        button(body,0,265,408,36,"Повторить тот же рейс • бесплатно",function() tycoonUI.rentalCommand("canRetry","tycoonRentalRetry") end,false,ice)
+    else
+        local why=waiting and "Дождитесь сохранения" or not own and "Управление только в порту станции"
+            or r.active and "Повторная аренда недоступна во время рейса"
+            or q.stock<=0 and "Нужна готовая партия на складе"
+            or s.p.credits<fee and "Недостаточно средств"
+            or "Аренда пока недоступна"
+        label(body,0,265,408,36,why,14,steel)
     end
 end
 local function drawSettlementDock(body,s,stats)
@@ -795,7 +907,7 @@ local function drawSettlementDock(body,s,stats)
     end
     local district=q.district and A.settlement.districtById[q.district]
     label(body,0,0,408,25,"Личная станция  •  "..tostring(q.level or "?").."/3",22,white,bold)
-    label(body,0,28,408,22,district and district.name or "Выберите постоянный район участка",15,ice)
+    label(body,0,28,408,22,district and ("Специализация: "..district.name) or "Выберите специализацию личной базы",15,ice)
     label(body,0,53,408,20,q.nextLevel and (q.nextTitle.."  •  "..q.nextPrice.." кр.") or "Станция завершена",15,amber,bold)
     if q.nextLevel==1 then
         for i,row in ipairs(A.settlement.districts) do
@@ -848,7 +960,7 @@ local function drawSettlementDock(body,s,stats)
             end
         end,true,amber)
     elseif q.nextLevel then
-        label(body,0,164,408,34,q.canPurchase and "Выберите район перед покупкой" or stationReason(q.purchaseReason),15,amber)
+        label(body,0,164,408,34,q.canPurchase and "Выберите специализацию перед покупкой" or stationReason(q.purchaseReason),15,amber)
     end
     if q.remaining and q.recommendedReserve then
         label(body,0,203,408,22,"После покупки "..q.remaining.." кр.  •  резерв "..q.recommendedReserve.." кр.",13,q.lowReserve and amber or steel)
@@ -1066,14 +1178,35 @@ end
 
 -- Read-only upgrade viewer. The normal purchase and station menus retain
 -- every existing server command; selecting a node never spends credits.
-local upgradeSelected,graphScroll,graphZoom=nil,nil,1
+local upgradeSelected,graphScroll,graphZoom=nil,nil,1.35
 local graphViewW,graphViewH=610,382
 local openUpgradeGraph,renderUpgradeGraph,closeUpgradeGraph
 local upgradeStates={completed="Готово",available="Открыто",locked="Закрыто"}
 local upgradeColors={completed=ice,available=ice,locked=steel}
-local graphWidth,graphHeight,nodeW,nodeH=1230,1110,104,84
-local function graphCompact()
-    return root.AbsoluteSize.X<900
+local graphWidth,graphHeight,nodeW,nodeH=1230,1230,104,92
+function UI.graphChat(enter)
+    if enter then
+        if UI.graphChatRestore~=nil then return end
+        pcall(function()
+            local starter=game:GetService("StarterGui")
+            local prior=starter:GetCoreGuiEnabled(Enum.CoreGuiType.Chat)
+            if type(prior)=="boolean" then
+                starter:SetCoreGuiEnabled(Enum.CoreGuiType.Chat,false)
+                UI.graphChatRestore=prior
+            end
+        end)
+    elseif UI.graphChatRestore~=nil then
+        local prior=UI.graphChatRestore;UI.graphChatRestore=nil
+        pcall(function() game:GetService("StarterGui"):SetCoreGuiEnabled(Enum.CoreGuiType.Chat,prior) end)
+    end
+end
+local function graphArea()
+    -- An enabled chat configuration can describe a collapsed, invisible chat.
+    -- It must not reserve a third of the screen in a dedicated modal.
+    local w,h=root.AbsoluteSize.X,root.AbsoluteSize.Y
+    local inset=guiService:GetGuiInset()
+    local top=math.max(8,inset.Y+8)
+    return 8,top,math.max(28,w-16),math.max(28,h-top-8)
 end
 local function graphEdge(canvas,a,b,color,alpha)
     local tagged=false
@@ -1119,12 +1252,18 @@ end
 closeUpgradeGraph=function(nextPage,nextHull)
     if not upgradeOpen then return end
     upgradeOpen,mapOpen=false,false
+    UI.graphChat(false)
     refreshMap=nil
     overlay:ClearAllChildren()
     graphScroll,mapScroll=nil,nil
     overlay.Visible=false
+    overlay.BackgroundTransparency=1
     dock.Visible=snap and snap.mode=="dock"
-    flight.Visible=not dock.Visible
+    flight.Visible=not dock.Visible and (not snap or snap.mode~="walk")
+    if snap and snap.mode=="walk" then
+        walkUI.panel.Visible=true
+        send("stationWalkReview",walkUI.manage and 1 or 2)
+    end
     if dock.Visible then
         if nextPage then page=nextPage end
         if nextHull then shipyardChoice=nextHull end
@@ -1133,46 +1272,64 @@ closeUpgradeGraph=function(nextPage,nextHull)
     layoutPanels()
 end
 renderUpgradeGraph=function(resetPan,requestedX,requestedY)
-    if not upgradeOpen or not snap or snap.mode~="dock" then return end
+    if not upgradeOpen or not snap or (snap.mode~="dock" and snap.mode~="walk") then return end
     local priorPan=graphScroll and graphScroll.CanvasPosition or Vector2.new(0,0)
     local outerPan=mapScroll and mapScroll.CanvasPosition or Vector2.new(0,0)
-    local compact=graphCompact()
-    upgradePanelW,upgradePanelH=compact and 600 or 936,compact and 620 or 528
-    local pw,ph=upgradePanelW,upgradePanelH
+    local ax,ay,aw,ah=graphArea()
+    local compact=aw<920 or ah<440
+    local pw,ph=math.max(420,aw),math.max(compact and (math.max(190,math.min(330,ah-175))+436) or 440,ah)
+    local factor=math.max(.1,scale.Scale)
     overlay:ClearAllChildren()
     mapScroll=menuViewport(overlay)
+    mapScroll.Name="FullscreenUpgradeViewport"
+    mapScroll.Position=off(ax/factor,ay/factor)
+    mapScroll.Size=off(aw/factor,ah/factor)
+    mapScroll.CanvasSize=off(pw/factor,ph/factor)
+    mapScroll.ScrollingEnabled=pw>aw+.01 or ph>ah+.01
+    mapScroll.ScrollBarThickness=mapScroll.ScrollingEnabled and 10 or 0
     if not resetPan then mapScroll.CanvasPosition=outerPan end
-    local panel=box(mapScroll,0,0,pw,ph,ink,.025)
+    local panel=box(mapScroll,0,0,pw,ph,ink,0)
     mapPanel=panel
-    mapScale=Instance.new("UIScale",panel)
-    label(panel,18,8,pw-170,35,"ДЕРЕВО РАЗВИТИЯ",24,white,bold)
-    button(panel,pw-145,10,127,34,"Назад  K",function() closeUpgradeGraph() end,false,ice)
+    mapScale=Instance.new("UIScale",panel) mapScale.Scale=1/factor
+    label(panel,14,4,pw-157,40,"ДЕРЕВО РАЗВИТИЯ",compact and 22 or 30,white,bold)
+    local close=button(panel,pw-141,6,127,38,"× Закрыть",function() closeUpgradeGraph() end,false,ice)
+    close.TextSize=18
+    if not compact then label(panel,pw-141,45,127,18,"K / Esc",14,steel,normal,center) end
     local function changeZoom(delta)
         local old=graphZoom
-        graphZoom=math.clamp(math.floor((graphZoom+delta)*100+.5)/100,.65,1.3)
+        graphZoom=math.clamp(math.floor((graphZoom+delta)*100+.5)/100,.65,1.95)
         if old~=graphZoom then
             local pan=graphScroll.CanvasPosition
             renderUpgradeGraph(false,pan.X*graphZoom/old,pan.Y*graphZoom/old)
         end
     end
-    button(panel,18,48,54,30,"−",function() changeZoom(-.15) end,false,ice)
-    label(panel,77,49,82,28,math.floor(graphZoom*100+.5).."%",16,white,bold,center)
-    button(panel,163,48,54,30,"+",function() changeZoom(.15) end,false,ice)
-    button(panel,222,48,96,30,"Сброс",function() graphZoom=1 renderUpgradeGraph(true) end,false,ice)
-    label(panel,326,48,pw-344,30,"Прокрутка: обе оси • выберите узел",14,steel).TextWrapped=true
-    local gw,gh=compact and 564 or 610,compact and 250 or 382
+    button(panel,14,50,48,34,"−",function() changeZoom(-.2) end,false,ice).TextSize=20
+    label(panel,66,50,71,34,math.floor(graphZoom*100+.5).."%",18,white,bold,center)
+    button(panel,141,50,48,34,"+",function() changeZoom(.2) end,false,ice).TextSize=20
+    button(panel,193,50,92,34,"Сброс",function() graphZoom=1.35 renderUpgradeGraph(true) end,false,ice).TextSize=16
+    local detailW=compact and pw-28 or math.clamp(math.floor(pw*.29),300,420)
+    local gw=compact and pw-28 or pw-detailW-42
+    local gh=compact and math.max(190,math.min(330,ah-175)) or ph-167
+    local detailY=compact and 138+gh+40 or 138
+    if compact then
+        button(panel,289,50,math.min(116,pw-303),34,"Описание ↓",function()
+            mapScroll.CanvasPosition=Vector2.new(0,math.max(0,math.min(detailY-5,ph-ah))/factor)
+        end,false,ice).TextSize=15
+    else
+        label(panel,298,48,pw-454,36,"Прокрутка во все стороны • выберите узел",17,steel).TextWrapped=true
+    end
     graphViewW,graphViewH=gw,gh
     local shortcuts={{"Корпуса",0,0},{"Особые",305,105},{"Модули",0,345},{"Доступ",810,0},{"Станция",945,555}}
     local sw=math.floor((gw-4*4)/#shortcuts)
     for i,entry in ipairs(shortcuts) do
-        button(panel,18+(i-1)*(sw+4),86,sw,30,entry[1],function() graphPan(entry[2]*graphZoom,entry[3]*graphZoom) end,false,ice)
+        button(panel,14+(i-1)*(sw+4),91,sw,38,entry[1],function() graphPan(entry[2]*graphZoom,entry[3]*graphZoom) end,false,ice).TextSize=compact and 15 or 18
     end
     graphScroll=menuViewport(panel)
     graphScroll.Name="UpgradeGraphViewport"
-    graphScroll.Position=off(18,122)
+    graphScroll.Position=off(14,138)
     graphScroll.Size=off(gw,gh)
     graphScroll.CanvasSize=off(graphWidth*graphZoom+12,graphHeight*graphZoom+12)
-    graphScroll.ScrollingEnabled=true graphScroll.ScrollBarThickness=8
+    graphScroll.ScrollingEnabled=true graphScroll.ScrollBarThickness=12
     local canvas=box(graphScroll,0,0,graphWidth,graphHeight,ink,.02)
     local gscale=Instance.new("UIScale",canvas) gscale.Scale=graphZoom
     for x=120,graphWidth-10,120 do box(canvas,x,0,1,graphHeight,edge,.82) end
@@ -1212,6 +1369,9 @@ renderUpgradeGraph=function(resetPan,requestedX,requestedY)
                     if i<=5 then add(n,840,54+(i-1)*100,names[i])
                     else add(n,1085,i==6 and 190 or 405,names[i]) end
                 end
+            elseif branch.id=="workshop" then
+                add(branch.nodes[1],880,1110,"Грузовой причал")
+                add(branch.nodes[2],1085,1110,"Цех I")
             elseif branch.id=="station" then
                 label(canvas,832,560,360,30,"ЛИЧНАЯ СТАНЦИЯ",19,ice,bold)
                 for i,n in ipairs(branch.nodes) do
@@ -1238,30 +1398,35 @@ renderUpgradeGraph=function(resetPan,requestedX,requestedY)
         local color=upgradeColors[n.state]
         local node=button(canvas,pos.x,pos.y,nodeW,nodeH,n.title.." • "..upgradeStates[n.state],function()
             upgradeSelected=n.id renderUpgradeGraph(false)
+            if compact then mapScroll.CanvasPosition=Vector2.new(0,math.max(0,math.min(detailY-5,ph-ah))/factor) end
         end,false,color)
         node.Name="GraphNode:"..n.id
-        node.ZIndex=3 node.TextTransparency=1
+        node.ZIndex=3 node.TextTransparency=1 node.TextStrokeTransparency=1
         node.BackgroundColor3=pos==selected and edge or shade
         node.BackgroundTransparency=n.state=="locked" and .35 or 0
         local stroke=Instance.new("UIStroke")
+        stroke.ApplyStrokeMode=Enum.ApplyStrokeMode.Border
         stroke.Color=pos==selected and ice or color
         stroke.Thickness=pos==selected and 3 or 1
         stroke.Parent=node
-        local icon=UpgradeIcons.draw(node,n.kind,graphKey(n),38,n.state=="locked")
-        icon.Position=off((nodeW-38)/2,4)
-        local title=label(node,3,44,nodeW-6,19,pos.short,14,n.state=="locked" and steel or white,bold,center)
+        local icon=UpgradeIcons.draw(node,(n.kind=="site" or n.kind=="factory") and "station" or n.kind,graphKey(n),34,n.state=="locked")
+        icon.Position=off((nodeW-34)/2,3)
+        local title=label(node,3,37,nodeW-6,34,pos.short,14,n.state=="locked" and steel or white,bold,center)
         title.ZIndex=4 title.TextWrapped=true
-        local status=label(node,3,65,nodeW-6,16,upgradeStates[n.state],13,color,normal,center)
+        local status=label(node,3,73,nodeW-6,16,upgradeStates[n.state],13,color,normal,center)
         status.ZIndex=4
     end
     graphPan(resetPan and 0 or requestedX or priorPan.X,resetPan and 0 or requestedY or priorPan.Y)
-    local dx,dy,dw,dh=compact and 18 or 646,compact and 390 or 122,compact and 564 or 272,compact and 210 or 382
+    local dx,dy,dw,dh=compact and 14 or 28+gw,detailY,detailW,compact and ph-detailY-8 or gh
     local detail=box(panel,dx,dy,dw,dh,shade)
+    if compact then
+        button(detail,dw-111,5,101,32,"↑ К графу",function() mapScroll.CanvasPosition=Vector2.new(0,0) end,false,ice).TextSize=15
+    end
     if selected then
         local n=selected.n
         local equipped=n.active and " • активен" or n.equipped and " • установлен" or ""
-        label(detail,12,10,dw-24,46,n.title..equipped,20,upgradeColors[n.state],bold).TextWrapped=true
-        label(detail,12,56,dw-24,26,upgradeStates[n.state]..(n.price and " • "..n.price.." кр." or ""),16,white,bold).TextWrapped=true
+        label(detail,12,10,dw-(compact and 125 or 24),46,n.title..equipped,24,upgradeColors[n.state],bold).TextWrapped=true
+        label(detail,12,56,dw-24,26,upgradeStates[n.state]..(n.price and " • "..n.price.." кр." or ""),18,white,bold).TextWrapped=true
         local details={}
         if n.detail then table.insert(details,n.detail) end
         if n.reason then table.insert(details,n.reason) end
@@ -1273,7 +1438,7 @@ renderUpgradeGraph=function(resetPan,requestedX,requestedY)
         local req={}
         for _,id in ipairs(n.requires or {}) do table.insert(req,nodeById[id] and nodeById[id].title or id) end
         if #req>0 then table.insert(details,"Требуется: "..table.concat(req," + ")) end
-        if n.state=="available" and not n.actionReady then table.insert(details,"Действие доступно в подходящем порту/корпусе.") end
+        if n.state=="available" and not n.actionReady and n.kind~="factory" then table.insert(details,"Действие доступно в подходящем порту/корпусе.") end
         local nextPage,nextHull,cta
         if not inOutlands(snap) and not inRaid(snap) then
             if n.kind=="hull" then nextPage,nextHull,cta=3,tonumber(string.match(n.id,"hull:(%d+)")),"К выбору корабля"
@@ -1284,12 +1449,13 @@ renderUpgradeGraph=function(resetPan,requestedX,requestedY)
                 elseif id then nextPage,nextHull,cta=3,id,"К выбору корпуса" end
             end
         elseif inOutlands(snap) and (n.kind=="station" or n.kind=="project") then nextPage,cta=12,"К станции" end
+        if snap.mode~="dock" then cta=nil end
         local detailH=dh-90-(cta and 54 or 12)
         local textW=dw-36
-        local chars=math.max(1,math.floor(textW/9))
+        local chars=math.max(1,math.floor(textW/10))
         local lines=0
         for _,text in ipairs(details) do lines+=math.max(1,math.ceil((utf8.len(text) or #text)/chars))+1 end
-        local contentH=math.max(detailH,lines*20)
+        local contentH=math.max(detailH,lines*24)
         local detailScroll=menuViewport(detail)
         detailScroll.Name="UpgradeDetailViewport"
         detailScroll.Position=off(12,90)
@@ -1297,7 +1463,7 @@ renderUpgradeGraph=function(resetPan,requestedX,requestedY)
         detailScroll.CanvasSize=off(dw-24,contentH)
         detailScroll.ScrollingEnabled=contentH>detailH
         detailScroll.ScrollBarThickness=contentH>detailH and 8 or 0
-        local text=label(detailScroll,0,0,textW,contentH,table.concat(details,"\n"),15,white)
+        local text=label(detailScroll,0,0,textW,contentH,table.concat(details,"\n"),18,white)
         text.TextWrapped=true text.TextYAlignment=Enum.TextYAlignment.Top
         if cta then
             button(detail,12,dh-46,dw-24,36,cta,function()
@@ -1305,23 +1471,30 @@ renderUpgradeGraph=function(resetPan,requestedX,requestedY)
                 if nextPage==12 then if not inOutlands(snap) then return end
                 elseif inOutlands(snap) or inRaid(snap) then return end
                 closeUpgradeGraph(nextPage,nextHull)
-            end,true,ice)
+            end,true,ice).TextSize=17
         end
     else label(detail,12,18,dw-24,54,data.reason or "Данные профиля недоступны",18,steel).TextWrapped=true end
-    label(panel,18,compact and 374 or 508,pw-36,compact and 16 or 18,"Сплошная = требуется · пунктир = раздел • открыто/готово/закрыто",13,steel).TextWrapped=true
+    label(panel,14,138+gh+4,pw-28,34,"Линия — требуется  •  Пунктир — раздел  •  Готово / Открыто / Закрыто"..(compact and "  •  K/Esc" or ""),compact and 14 or 17,steel).TextWrapped=true
     local seq,pending=snap.seq,snap.stationPending
     refreshMap=function()
-        if upgradeOpen and (snap.seq~=seq or snap.stationPending~=pending or graphCompact()~=compact) then renderUpgradeGraph(false) end
+        local x,y,w,h=graphArea()
+        if upgradeOpen and (snap.seq~=seq or snap.stationPending~=pending or x~=ax or y~=ay or w~=aw or h~=ah or factor~=scale.Scale) then renderUpgradeGraph(false) end
     end
-    layoutPanels()
 end
 openUpgradeGraph=function()
-    if not snap or snap.mode~="dock" or mapOpen or inRaid(snap) then return end
+    if not snap or (snap.mode~="dock" and snap.mode~="walk") or mapOpen or inRaid(snap) then return end
     upgradeOpen,mapOpen=true,true
-    upgradeSelected=nil graphZoom=1 graphScroll=nil
+    UI.graphChat(true)
+    upgradeSelected=snap.mode=="walk" and "workshop:line" or nil
+    graphZoom=1.35 graphScroll=nil
+    if snap.mode=="walk" then walkUI.panel.Visible=false;send("stationWalkReview",1) end
     dock.Visible=false flight.Visible=false overlay.Visible=true
+    overlay.BackgroundColor3=ink overlay.BackgroundTransparency=0
     renderUpgradeGraph(true)
-    if inOutlands(snap) then graphPan(945,555) end
+    if snap.mode=="walk" then graphPan(860*graphZoom,1040*graphZoom) end
+end
+function UI.workshopTree()
+    if upgradeOpen then closeUpgradeGraph() else openUpgradeGraph() end
 end
 
 local dockGroups={
@@ -1333,7 +1506,7 @@ local dockGroups={
 local function dockGroup()
     if page==1 or page==10 then return 1 end
     if page==2 or page==3 or page==16 then return 2 end
-    if page==5 or page==6 or page==17 then return 3 end
+    if page==5 or page==6 or page==17 or page==18 then return 3 end
     return 4 -- 4,7,8,9,11 (including nested archive/field notes)
 end
 local function chooseDockPage(section)
@@ -1351,6 +1524,7 @@ local function drawDockNavigation(panel,p)
     end
     local tabs=table.clone(dockGroups[group].tabs)
     if group==3 and tycoonUI.available(snap) then table.insert(tabs,{17,"Фабрика"}) end
+    if group==3 and tycoonUI.rentalAvailable(snap) then table.insert(tabs,{18,"Перевозчик"}) end
     if group==4 and p.sail then table.insert(tabs,{0,"K  Палата 7"}) end
     if group~=1 or page~=1 then table.insert(tabs,{-1,"Назад"}) end
     local width=math.floor((408-(#tabs-1)*4)/#tabs)
@@ -1371,7 +1545,9 @@ local function drawDockNavigation(panel,p)
     end
 end
 dockPage=function(s)
-    if page==17 and not tycoonUI.available(s) then page=inOutlands(s) and 12 or 1 end
+    if page==17 and not tycoonUI.available(s) or page==18 and not tycoonUI.rentalAvailable(s) then
+        page=inOutlands(s) and 12 or 1
+    end
     if lastDockScrollPage~=page then
         menuScroll.CanvasPosition=Vector2.new(0,0)
         lastDockScrollPage=page
@@ -1390,16 +1566,27 @@ dockPage=function(s)
         page=14
         label(panel,23,80,408,34,repeatRaid(s) and "Рейд / безопасная гавань" or "Первый рейд / безопасная гавань",17,ice,bold)
     elseif inOutlands(s) then
-        if page~=13 and not (page==17 and tycoonUI.available(s)) then page=12 end
-        if tycoonUI.available(s) then
-            button(panel,23,80,110,34,"Станция",function() page=12 dockPage(snap) end,page~=17,ice)
-            button(panel,137,80,111,34,"Фабрика",function()
+        if page~=13 and not (page==17 and tycoonUI.available(s)) and not (page==18 and tycoonUI.rentalAvailable(s)) then page=12 end
+        if tycoonUI.rentalAvailable(s) then
+            button(panel,23,80,94,34,"Станция",function() page=12 dockPage(snap) end,page==12 or page==13,ice)
+            button(panel,121,80,94,34,"Фабрика",function()
                 if tycoonUI.available(snap) then page=17 dockPage(snap) end
             end,page==17,ice)
+            button(panel,219,80,114,34,"Перевозчик",function()
+                if tycoonUI.rentalAvailable(snap) then page=18 dockPage(snap) end
+            end,page==18,ice)
+            button(panel,337,80,95,34,"Развитие",openUpgradeGraph,false,ice)
         else
-            label(panel,23,80,225,34,"Станция • развитие",17,ice,bold)
+            if tycoonUI.available(s) then
+                button(panel,23,80,110,34,"Станция",function() page=12 dockPage(snap) end,page~=17,ice)
+                button(panel,137,80,111,34,"Фабрика",function()
+                    if tycoonUI.available(snap) then page=17 dockPage(snap) end
+                end,page==17,ice)
+            else
+                label(panel,23,80,225,34,"Станция • развитие",17,ice,bold)
+            end
+            button(panel,252,80,180,34,"Дерево улучшений",openUpgradeGraph,false,ice)
         end
-        button(panel,252,80,180,34,"Дерево улучшений",openUpgradeGraph,false,ice)
     else
         drawDockNavigation(panel,p)
     end
@@ -1407,6 +1594,8 @@ dockPage=function(s)
     local job=A.jobs[p.job]
     if inRaid(s) then
         drawRaidDock(body,s,stats)
+    elseif page==18 and tycoonUI.rentalAvailable(s) then
+        tycoonUI.drawRental(body,s)
     elseif page==17 and tycoonUI.available(s) then
         tycoonUI.draw(body,s)
     elseif inOutlands(s) then
@@ -1662,6 +1851,15 @@ dockPage=function(s)
         return
     end
     local delivery=page==17 and tycoonUI.destination(s)
+    if inOutlands(s) and (page==12 or page==17) and A.settlement.walk==true then
+        if walkUI.canEnter(s) then
+            button(panel,23,461,246,48,"На свою базу  /  F",UI.enterStationWalk,true,ice)
+            button(panel,273,461,160,48,"Вылет / Enter",UI.launch,false,ice)
+            return
+        end
+        local owned=(s.station.level or 0)>=1
+        label(panel,23,438,410,20,owned and "Вход пока недоступен • завершите текущую операцию" or "Купите личную базу, чтобы войти внутрь",13,steel).TextWrapped=true
+    end
     button(panel,23,461,410,48,(page==6 or delivery) and "ВЫЛЕТЕТЬ     /     G  →  "..route(p).name or "ВЫЛЕТЕТЬ      /      ENTER",function() send("launch") end,true)
 end
 
@@ -2361,7 +2559,7 @@ local function drawWard()
         C03="Диспетчер узнал прозвища. В оранжерее Садов так названы десять деревьев.",
         C04="Проверьте все три секции в любом порядке. В трюме не требуется свободное место.",
         C05="В Приливе купите шёлк или соберите его в Садах. Гавань принимает партии любого размера.",
-        C06=c.choice and (c.choice=="artel" and "Хранитель списка — Артель. Пакет для приюта получен." or "Хранитель списка — Дозор. Пакет для приюта получен.") or ((p.rep["Артель"]>=2 and "Артель узнала вас." or "Покажите свидетельства из Садов и Гавани.").." Решение определит способ переписки. Дозор +1."),
+        C06=c.choice and (c.choice=="artel" and "Хранитель списка — Артель. Пакет для приюта получен." or "Хранитель списка — Дозор. Пакет для приюта получен.") or "Свидетельства из Садов и Гавани собраны. Выбор определит способ переписки. Дозор +1.",
         C07="Наставница вывезла целый класс под именем одного пассажира. Палата 7 — их общий позывной.",
         C08=c.choice=="artel" and "Пакет Линзы доставлен. Семьи подписывают лоскуты для общего панно." or "Пакет Линзы доставлен. Дети выбирают псевдонимы для безопасной переписки.",
         C09=c.choice=="artel" and "Открытое письмо без имён. «Наши деревья снова цветут. Теперь у каждого есть адрес»." or "Запечатанное письмо. «Мы узнали ваши голоса. Пишите под старыми прозвищами».",
@@ -2406,7 +2604,10 @@ local function drawWard()
     layoutPanels()
 end
 
+function UI.isUpgradeGraph() return upgradeOpen end
+function UI.closeUpgradeGraph() closeUpgradeGraph() end
 function UI.ward()
+    if snap and snap.mode=="walk" then return end
     if upgradeOpen then closeUpgradeGraph() return end
     if inOutlands(snap) or inRaid(snap) then return end
     if not snap or snap.mode=="down" or (mapOpen and not wardOpen) then return end
@@ -2441,7 +2642,10 @@ function UI.toggleGuide()
     if wardOpen then return end
     if mapOpen and not guideRegion then switchPage(system.id) else UI.toggleMap(true) end
 end
-function UI.isMap() return mapOpen end
+function UI.isMap() return mapOpen or UI.isActivity() end
+function UI.isActivity() return UI.activity~=nil and UI.activity.opened end
+function UI.closeActivity() if UI.activity then UI.activity:close() end end
+function UI.toggleActivity() if UI.activity then UI.activity:toggle() end end
 -- This is display-only, not a command, and is invalid outside the visible shipyard.
 function UI.shipyardPreview()
     if snap and snap.mode=="dock" and page==3 and dock.Visible and not mapOpen and shipyardChoice~=snap.p.ship then
@@ -2603,7 +2807,235 @@ function UI.steering(enabled)
     hud.mouse.BackgroundColor3=enabled and ice or shade
     hud.mouse.TextColor3=enabled and ink or white
 end
-function UI.build(action,toggleSteering)
+local function stationWalk(s)
+    return A.settlement and A.settlement.walk==true and s and s.station and s.station.walk or nil
+end
+local function canWalkEnter(s)
+    return walkUI.canEnter(s)
+end
+-- Local camera selection cannot create a room or move the avatar.
+function walkUI.views(q)
+    local result={}
+    if q and q.active==true and q.phase=="active" and type(q.views)=="table" then
+        for _,v in ipairs(q.views) do
+            if type(v.id)=="string" and type(v.title)=="string" and typeof(v.eye)=="Vector3"
+                and typeof(v.target)=="Vector3" and #result<7 then table.insert(result,v) end
+        end
+    end
+    return result
+end
+function walkUI.current(views)
+    for _,v in ipairs(views) do if v.id==walkUI.viewId then return v end end
+    return views[1]
+end
+function UI.stationWalkView()
+    if not snap or snap.mode~="walk" or not (walkUI.manage or upgradeOpen) then return end
+    return walkUI.current(walkUI.views(stationWalk(snap)))
+end
+function UI.toggleStationWalkView()
+    if not snap or snap.mode~="walk" then return end
+    local list=walkUI.views(stationWalk(snap))
+    walkUI.manage=not walkUI.manage and #list>0
+    send("stationWalkReview",walkUI.manage and 1 or 2)
+    walkUI.viewId=walkUI.manage and walkUI.current(list).id or nil
+    walkUI.refresh(stationWalk(snap))
+end
+function UI.exitStationWalk()
+    local q=stationWalk(snap)
+    if not snap or snap.mode~="walk" or not q or upgradeOpen or walkUI.manage or q.review or q.remaining then return end
+    if q.canExit then send("stationWalkExit",1)
+    elseif q.nearFactory and (not q.entitlements or q.entitlements.factory==true) then send("stationWalkOrder",q.revision)
+    elseif q.nearConsole and (q.amount or 0)>0 then send("stationWalkLoad",q.revision) end
+end
+function walkUI.refresh(walking)
+    local views=walkUI.views(walking)
+    if #views==0 then walkUI.manage=false walkUI.viewId=nil end
+    local selected=walkUI.manage and walkUI.current(views)
+    walkUI.viewId=selected and selected.id or nil
+    walkUI.title.Text=walkUI.manage and "УПРАВЛЕНИЕ СТАНЦИЕЙ" or "ЛИЧНАЯ СТАНЦИЯ"
+    walkUI.exit.Visible=not walkUI.manage and walking~=nil and not walking.remaining and
+        (walking.canExit==true or walking.nearFactory==true or walking.nearConsole and (walking.amount or 0)>0)
+    walkUI.toggle.Visible=#views>0
+    walkUI.toggle.Text=walkUI.manage and "От первого лица • Tab" or "Управление • Tab"
+    local rows=#views>4 and 2 or 1
+    walkUI.panel.Size=off(410,walkUI.manage and (144+(rows-1)*38) or 111)
+    local y=walkUI.manage and (101+(rows-1)*38) or 68
+    walkUI.toggle.Position=off(6,y)
+    walkUI.exit.Position=off(walkUI.toggle.Visible and 210 or 80,y)
+    walkUI.exit.Size=off(walkUI.toggle.Visible and 194 or 250,35)
+    for i,tab in ipairs(walkUI.tabs) do
+        local v=views[i]
+        tab.Visible=walkUI.manage and v~=nil
+        if v then
+            tab.Text=v.title
+            tab.BackgroundColor3=selected and selected.id==v.id and ice or shade
+            tab.TextColor3=selected and selected.id==v.id and ink or white
+        end
+    end
+    local cargo=snap.station and snap.station.tycoon or {}
+    local stock=cargo.stock or 0
+    local funds=snap.p.credits
+    local tonnes=(cargo.batches or 0)*4
+    local info=("Склад %d/2  •  Трюм %d т  •  %d кр."):format(stock,tonnes,funds)
+    if walking and walking.phase=="loading" then
+        walkUI.hint.Text="Подготовка перехода • подождите"
+        walkUI.exit.Text="Отменить переход • F"
+    elseif walkUI.manage then
+        walkUI.hint.Text=info.."\nТолько обзор   •   T — дерево развития"
+    elseif not walking or not walking.active then
+        walkUI.hint.Text="Ожидание персонажа"
+    else
+        walkUI.title.Text=info
+        local paid=walking.entitlements
+        local prices=walking.prices or {}
+        local newFactory=paid and not paid.factory and type(prices.factory)=="number"
+        local factoryRoute=paid and not paid.factory and (newFactory and ("Янтарная плита — открыть цех • %d кр."):format(prices.factory) or "Цех доступен только в логистическом районе") or "Янтарная линия — к станку"
+        if walking.remaining then
+            walkUI.exit.Visible=false
+            walkUI.hint.Text=("Сборка  •  %.1f с\nОставайтесь %s до подтверждения"):format(walking.remaining,walking.pad=="factory" and "на плите" or "у станка")
+        elseif snap.stationPending or cargo.pending then
+            walkUI.exit.Visible=false
+            walkUI.hint.Text="Подтверждение сохранения • подождите"
+        elseif walking.pad and paid then
+            walkUI.exit.Visible=false
+            local price=prices[walking.pad]
+            local hire=walking.pad=="crew1"
+            if hire and paid.crew1 and walking.crew then
+                walkUI.hint.Text=(walking.crew.name or "Пилот 01").." нанят • корабль не назначен\nКаюта открыта"
+            elseif not hire and paid.factory then
+                walkUI.hint.Text="Цех открыт • пройдите внутрь к станку\nЗаказ партии: F у консоли"
+            elseif type(price)~="number" then
+                walkUI.hint.Text="Покупка пока недоступна"
+            elseif funds<price then
+                walkUI.hint.Text=("Не хватает %d кр. • %s"):format(price-funds,hire and "найм пилота" or "открытие цеха")
+            elseif type(walking.padRemaining)=="number" then
+                walkUI.hint.Text=("%s • %.1f с\nОставайтесь на плите • %d кр."):format(hire and "Найм пилота" or "Открытие цеха",walking.padRemaining,price)
+            else
+                walkUI.hint.Text=("%s • %d кр.\nСойдите с плиты и встаньте снова"):format(hire and "Найм пилота" or "Открытие цеха",price)
+            end
+        elseif walking.nearDoor then
+            walkUI.hint.Text=tonnes>0 and "F — в док • вылет → шлюз → продажа в Гавани" or (factoryRoute.."\nКолёсико — камера  •  T — дерево")
+            walkUI.exit.Text=walkUI.toggle.Visible and "На корабль  •  F" or "Вернуться на корабль • F"
+        elseif walking.nearFactory and not newFactory then
+            local ready=stock<2 and funds>=25 and tonnes==0
+            walkUI.exit.Visible=ready
+            walkUI.exit.Text=paid and paid.factory and "Заказ 25 кр.  •  F" or cargo.active and "Заказ 25 кр.  •  F" or "Цех + партия  •  F"
+            walkUI.hint.Text=tonnes>0 and "Груз на борту. Вернитесь к выходу" or stock>=2 and "Склад полон. Идите к бирюзовой погрузке"
+                or funds<25 and ("Не хватает %d кр. на сборку"):format(25-funds)
+                or ("1 партия • 4 т • 25 кр. • %d с\nОплата после сборки"):format(A.settlement.workshopSeconds)
+        elseif walking.nearConsole then
+            walkUI.hint.Text=tonnes>0 and "Груз на борту. Идите к двери «К кораблю»" or stock==0 and (newFactory and factoryRoute or "Сначала закажите партию у станка")
+                or walking.free<4 and ("Освободите %d т"):format(4-walking.free) or ("Свободно %d т • погрузка без оплаты"):format(walking.free)
+            walkUI.exit.Text=("Загрузить %d т  •  F"):format((walking.amount or 0)*4)
+        else
+            walkUI.hint.Text=tonnes>0 and "Синяя линия — к двери дока • деньги только после продажи" or stock>0 and "Партия готова • бирюзовая линия к погрузке или снова к станку"
+                or ("WASD — ходьба  •  Shift — бег  •  Колёсико — камера\n"..factoryRoute)
+        end
+    end
+end
+-- Only explicit clicks from the current catalog row may invoke these existing commands.
+function UI.activitySection(row)
+    if not snap or mapOpen or upgradeOpen or not UI.activityFresh or not UI.activityFresh() then return end
+    local sec=row.section
+    if snap.mode=="dock" then
+        if sec=="contracts" or sec=="jobs" then
+            if inOutlands(snap) or inRaid(snap) then return end
+            page=4;dockPage(snap)
+        elseif sec=="station" and inOutlands(snap) then page=12;dockPage(snap)
+        elseif sec=="station" and snap.p.system=="nacre" and snap.station and snap.station.tycoon and snap.station.tycoon.manualPhase=="arrived" then page=17;dockPage(snap)
+        elseif (sec=="ward" or sec=="postal") and not inOutlands(snap) and not inRaid(snap) then UI.ward()
+        elseif sec=="guide" and not inOutlands(snap) and not inRaid(snap) then page=7;dockPage(snap) end
+    elseif snap.mode=="space" then
+        if sec=="ward" or sec=="postal" then UI.ward()
+        elseif sec=="map" or sec=="guide" or sec=="station" or sec=="archive" or sec=="jobs" or sec=="contracts" then
+            UI.toggleMap()
+            if sec=="archive" then switchPage("archive")
+            elseif sec=="jobs" or sec=="contracts" then
+                if not inOutlands(snap) and not inRaid(snap) then switchPage("jobs") end
+            elseif sec=="guide" or sec=="station" then switchPage(system.id) end
+        end
+    elseif snap.mode=="walk" and sec=="station" and not walkUI.manage then UI.toggleStationWalkView() end
+end
+function UI.activityLocal(row,s)
+    if not s then return false end
+    if row.action and row.action~="section" then return true end
+    if row.system then return row.system==s.p.system end
+    if s.mode=="walk" then return row.section=="station" end
+    if s.mode=="dock" then
+        if inOutlands(s) then return row.section=="station" end
+        if inRaid(s) then return false end
+        if row.section=="station" and s.p.system=="nacre" and s.station and s.station.tycoon and s.station.tycoon.manualPhase=="arrived" then return true end
+        return row.section=="jobs" or row.section=="contracts" or row.section=="ward" or row.section=="postal" or row.section=="guide"
+    end
+    return false
+end
+function UI.activityCanSection(row,s)
+    if not s or not row.section then return false end
+    if s.mode=="walk" then return row.section=="station" end
+    if s.mode=="dock" then return UI.activityLocal(row,s) and row.section~="map" and row.section~="archive" end
+    if s.mode=="space" then return (row.section~="ward" and row.section~="postal") or not inOutlands(s) and not inRaid(s) end
+    return false
+end
+function UI.activityAction(row)
+    if not snap or mapOpen or upgradeOpen or UI.isActivity() or not UI.activityFresh or not UI.activityFresh() then return end
+    local a=row.action
+    if a=="section" then UI.activitySection(row)
+    elseif a=="launch" and snap.mode=="dock" then send("launch")
+    elseif a=="oreCourse" and snap.mode=="space" and snap.p.system=="nacre" and not snap.nav and system.byId.belt then
+        selected=system.byId.belt.index;object=nil;send("nav",selected)
+    elseif a=="stop" and snap.mode=="space" and UI.activityBrake then UI.activityBrake()
+    elseif a=="use" and snap.mode=="space" then send("use")
+    elseif a=="home" and snap.mode=="space" then send("home")
+    elseif a=="claim" and snap.mode=="dock" and snap.p.job==A.jobIndex.ore and not inOutlands(snap) and not inRaid(snap) then send("job",A.jobIndex.ore)
+    elseif a=="stationEnter" then UI.enterStationWalk()
+    elseif (a=="stationOrder" or a=="stationLoad" or a=="stationExit") and snap.mode=="walk" then UI.exitStationWalk() end
+end
+function UI.activityChatBounds()
+    local first,last,top,bottom=math.huge,0,math.huge,0
+    local function include(region)
+        if not region or not region.AbsoluteSize or not region.AbsolutePosition or region.AbsoluteSize.X<=0 or region.AbsoluteSize.Y<=0 then return end
+        local p,size=region.AbsolutePosition,region.AbsoluteSize
+        first,last,top,bottom=math.min(first,p.X),math.max(last,p.X+size.X),math.min(top,p.Y),math.max(bottom,p.Y+size.Y)
+    end
+    local window=textChat:FindFirstChildOfClass("ChatWindowConfiguration")
+    local bar=textChat:FindFirstChildOfClass("ChatInputBarConfiguration")
+    if window and window.Enabled then include(window) end
+    if bar and bar.Enabled then include(bar) end
+    local old=Players.LocalPlayer.PlayerGui:FindFirstChild("Chat")
+    if last==0 and old and old:IsA("ScreenGui") and old.Enabled then
+        for _,frame in ipairs(old:GetChildren()) do if frame:IsA("GuiObject") and frame.Visible then include(frame) end end
+    end
+    if last==0 then return 0,0,0,0 end
+    return first,last,top,bottom
+end
+-- AbsolutePosition/Size include the scale applied by the flight HUD.
+function UI.activityHudRects()
+    local rects={}
+    if not flight or not flight.Visible or not hud then return rects end
+    for _,v in ipairs({hud.radar,hud.zone and hud.zone.Parent,hud.tasks,hud.controls}) do
+        if v.Visible and (v.Parent~=hud.side or hud.side.Visible) and v.AbsolutePosition and v.AbsoluteSize then
+            local p,z=v.AbsolutePosition,v.AbsoluteSize
+            if z.X>0 and z.Y>0 then table.insert(rects,{p.X,p.X+z.X,p.Y,p.Y+z.Y}) end
+        end
+    end
+    return rects
+end
+function UI.activityChat(open)
+    pcall(function()
+        local starter=game:GetService("StarterGui")
+        if open and UI.activityChatPrior==nil then
+            local prior=starter:GetCoreGuiEnabled(Enum.CoreGuiType.Chat)
+            if type(prior)=="boolean" then starter:SetCoreGuiEnabled(Enum.CoreGuiType.Chat,false);UI.activityChatPrior=prior end
+        elseif not open and UI.activityChatPrior~=nil then
+            starter:SetCoreGuiEnabled(Enum.CoreGuiType.Chat,UI.activityChatPrior);UI.activityChatPrior=nil
+        end
+    end)
+end
+function UI.activityUpdate(s)
+    -- Existing transient status text wins over the new top strip, but never closes the journal.
+    if UI.activity then UI.activity:update(s,mapOpen or wardOpen or upgradeOpen or walkUI.manage,notices and notices.Visible==true) end
+end
+function UI.build(action,toggleSteering,touchStop)
     send=action
     local screen=Instance.new("ScreenGui")
     screen.Name="PerigeeHUD"
@@ -2611,6 +3043,11 @@ function UI.build(action,toggleSteering)
     screen.ResetOnSpawn=false
     screen.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
     screen.Parent=Players.LocalPlayer:WaitForChild("PlayerGui")
+    UI.activity=require(script.Parent:WaitForChild("ActivityUI")).new(screen.Parent,{
+        fresh=function() return UI.activityFresh and UI.activityFresh() end,
+        modal=function(open) UI.activityChat(open);if UI.activityModal then UI.activityModal(open) end end,
+        act=UI.activityAction, section=UI.activitySection, localRow=UI.activityLocal, canSection=UI.activityCanSection,chatBounds=UI.activityChatBounds,hudRects=UI.activityHudRects,
+    })
     root=group(screen)
     scale=Instance.new("UIScale")
     scale.Parent=root
@@ -2628,6 +3065,7 @@ function UI.build(action,toggleSteering)
     hud.job=label(top,5,29,472,21,"",14,white,normal,center)
     hud.scan=box(top,0,55,0,3,amber)
     local info=anchor(box(flight,0,0,306,154,ink,.12),0,1,26,-30)
+    hud.info=info
     hud.status=label(info,16,8,280,23,"",15,white,bold)
     for i,key in ipairs({"shield","armor","hp","energy"}) do
         local y=36+(i-1)*27
@@ -2641,8 +3079,9 @@ function UI.build(action,toggleSteering)
     hud.power=button(nav,177,10,119,30,"",function() send("power") end,false,ice)
     hud.course=label(nav,17,48,291,22,"",16,ice,bold)
     hud.near=label(nav,17,75,290,23,"",15,amber,bold)
-    hud.action=button(nav,16,107,135,32,"M   Карта",function()
-        if snap.mode=="surface" then send("use")
+    local function primaryAction()
+        if canWalkEnter(snap) or hud.action.Text=="На станцию" then UI.enterStationWalk()
+        elseif snap.mode=="surface" then send("use")
         elseif raidEnabled(snap) and snap.raidPortal then openRaidConfirmation("raidEntry")
         elseif inRaid(snap) and snap.raid.arenaCanJoin and not snap.raid.pending and not raidFrozen(snap.raid) then openRaidConfirmation("raidArena")
         elseif inRaid(snap) and snap.raid.arenaCanLeave and not snap.raid.pending and not raidFrozen(snap.raid) then send("raidArena",2)
@@ -2654,25 +3093,26 @@ function UI.build(action,toggleSteering)
         elseif arenaEnabled(snap) and snap.stationArenaCanJoin then openSettlementConfirmation("settlementArena")
         elseif arenaEnabled(snap) and snap.stationArenaCanLeave then send("settlementArena",2)
         else UI.toggleMap() end
-    end)
+    end
+    hud.action=button(nav,16,107,135,32,"M   Карта",primaryAction)
     hud.returnToPort=button(nav,161,107,135,32,"H   Возврат",function() send("home") end)
     local radar=anchor(box(flight,0,0,148,148,ink,.24),1,0,-26,68)
     box(radar,74,7,1,134,edge)
     box(radar,7,74,134,1,edge)
     box(radar,71,71,7,7,white).Rotation=45
-    hud.radar=radar
+    radar.Name="FlightRadar";hud.radar=radar
     hud.side=anchor(box(flight,0,0,254,245,ink,1),1,0,-26,227)
     hud.sideZoom=Instance.new("UIScale",hud.side)
     local tasks=box(hud.side,0,0,254,103,ink,.42)
     tasks.Name="ActiveJobs"
     local outline=Instance.new("UIStroke",tasks)
     outline.Color,outline.Thickness,outline.Transparency=ice,1,.56
-    box(tasks,0,0,2,103,ice)
+    box(tasks,0,0,2,103,ice).Size=UDim2.new(0,2,1,0)
     hud.tasks=tasks
     hud.head=label(tasks,8,2,155,20,"АКТИВНЫЕ ЗАДАНИЯ",12,ice,bold)
     hud.ward=button(tasks,7,1,154,22,"K    ПАЛАТА 7",UI.ward,false,ice)
     hud.jobsOpen=button(tasks,166,1,81,22,"Журнал",function()
-        if snap.mode=="space" then UI.toggleMap() switchPage("jobs") end
+        UI.toggleActivity()
     end,false,ice)
     hud.rows={}
     -- One contract, the return letter and C02/C04/C05 may be open together.
@@ -2716,16 +3156,82 @@ function UI.build(action,toggleSteering)
     hud.keys=label(tip,3,3,420,22,"",13,white,normal,center)
     hud.tips=label(tip,3,24,420,19,"",13,steel,normal,center)
     hud.extra=label(tip,3,44,420,19,"",13,steel,normal,center)
+    if touchStop then
+        -- A keyboard-free navigation strip; real-pixel size set in render.
+        -- It complements the existing server-validated course/use/home
+        -- commands, and never invokes an action on a snapshot update.
+        local t=anchor(box(flight,0,0,360,128,ink,.1),.5,1,0,-8)
+        t.Name="TouchNavigation"
+        local tc={frame=t,scale=Instance.new("UIScale",t)}
+        hud.touch=tc
+        tc.goal=label(t,6,2,348,28,"",15,white,bold,center) tc.goal.TextWrapped=true
+        local function available()
+            return snap and not mapOpen and (snap.mode=="space" or snap.mode=="surface")
+        end
+        tc.course=button(t,5,32,112,44,"Курс",function()
+            if available() then if snap.mode=="surface" then UI.expedition() else UI.go() end end
+        end,true,ice)
+        tc.map=button(t,123,32,112,44,"Карта",function()
+            if available() and snap.mode=="space" then UI.toggleMap() end
+        end,false,ice)
+        tc.home=button(t,241,32,114,44,"Домой",function() if available() then send("home") end end,false,ice)
+        tc.action=button(t,5,80,172,46,"Действие",function()
+            if available() then
+                if hud.action.Text~="M   Карта" then primaryAction() else send("use") end
+            end
+        end,true,ice)
+        tc.stop=button(t,183,80,172,46,"Стоп",function() if available() then touchStop() end end,false,amber)
+        for _,btn in ipairs({tc.course,tc.map,tc.home,tc.action,tc.stop}) do btn.TextSize=17 end
+        t.Visible=false
+    end
     overlay=group(root)
     overlay.Visible=false
     notices=anchor(box(root,0,0,510,37,ink,.055),.5,0,0,87)
     hud.toast=label(notices,2,0,506,37,"Запуск бортовой системы…",15,amber,bold,center)
+    walkUI.panel=anchor(box(root,0,0,410,111,ink,.12),.5,1,0,-18)
+    walkUI.panel.Name="StationWalkHUD"
+    walkUI.scale=Instance.new("UIScale",walkUI.panel)
+    walkUI.title=label(walkUI.panel,8,2,394,24,"ЛИЧНАЯ СТАНЦИЯ",16,ice,bold,center)
+    walkUI.hint=label(walkUI.panel,8,27,394,34,"",14,white,normal,center)
+    walkUI.hint.TextWrapped=true
+    walkUI.exit=button(walkUI.panel,80,68,250,35,"Вернуться на корабль • F",UI.exitStationWalk,false,ice)
+    walkUI.toggle=button(walkUI.panel,6,68,198,35,"Управление • Tab",UI.toggleStationWalkView,true,ice)
+    for i=1,7 do
+        walkUI.tabs[i]=button(walkUI.panel,6+((i-1)%4)*101,62+math.floor((i-1)/4)*38,97,32,"",function()
+            if walkUI.manage and snap and snap.mode=="walk" then
+                local q=stationWalk(snap)
+                local v=walkUI.views(q)[i]
+                if v then walkUI.viewId=v.id walkUI.refresh(q) end
+            end
+        end,false,ice)
+        walkUI.tabs[i].TextSize=13
+        walkUI.tabs[i].TextWrapped=true
+    end
+    walkUI.panel.Visible=false
     dock.Visible=false
     flight.Visible=false
 end
 
 function UI.update(s)
     snap=s
+    local walking=stationWalk(s)
+    walkUI.panel.Visible=s.mode=="walk"
+    if walkUI.panel.Visible then
+        if hud.touch then hud.touch.frame.Visible=false end
+        if upgradeOpen and lastMode=="walk" and walking and walking.active then
+            walkUI.panel.Visible=false;flight.Visible=false;UI.activityUpdate(s)
+            return
+        end
+        overlay.BackgroundTransparency=1
+        dock.Visible=false flight.Visible=false overlay.Visible=false notices.Visible=false
+        UI.graphChat(false)
+        mapOpen,wardOpen,upgradeOpen=false,false,false
+        graphScroll=nil guideRegion,refreshMap=nil,nil
+        object=nil lastMode="walk"
+        walkUI.refresh(walking);UI.activityUpdate(s)
+        return
+    end
+    walkUI.manage=false walkUI.viewId=nil
     local radio=transitRadio(s)
     if s.mode=="space" then
         learned.flight=true
@@ -2796,10 +3302,11 @@ function UI.update(s)
     if lastMode~=s.mode then
         object=nil
         hud.detail.Visible=false
+        UI.graphChat(false)
         mapOpen,wardOpen,upgradeOpen=false,false,false
         graphScroll=nil
         guideRegion,refreshMap=nil,nil
-        overlay.Visible=false
+        overlay.Visible=false overlay.BackgroundTransparency=1
         dock.Visible=s.mode=="dock"
         flight.Visible=not dock.Visible
         local window=textChat:FindFirstChildOfClass("ChatWindowConfiguration")
@@ -2835,10 +3342,9 @@ function UI.update(s)
         lastSeq=s.seq
     elseif s.mode=="dock" and inRaid(s) and lastRaidDockKey~=raidDockKey(s) then
         dockPage(s)
-    elseif s.mode=="dock" and inOutlands(s) and (lastStationPending~=s.stationPending or lastProductionKey~=productionKey(s)) then
+    elseif s.mode=="dock" and inOutlands(s) and (lastStationPending~=s.stationPending or lastProductionKey~=productionKey(s) or walkUI.lastCanEnter~=walkUI.canEnter(s)) then
         dockPage(s)
-    elseif s.mode=="dock" and page==17 and tycoonUI.lastKey~=tycoonUI.key(s) then
-        if not tycoonUI.available(s) then page=inOutlands(s) and 12 or 1 end
+    elseif s.mode=="dock" and (page==17 or page==18) and tycoonUI.lastKey~=tycoonUI.key(s) then
         dockPage(s)
     elseif s.mode=="dock" and page==1 and lastStarterChoice~=starterChoiceKey(s) then
         dockPage(s)
@@ -2847,12 +3353,14 @@ function UI.update(s)
     end
     tycoonUI.lastKey=tycoonUI.key(s)
     lastStationPending=s.stationPending
+    walkUI.lastCanEnter=walkUI.canEnter(s)
     lastProductionKey=productionKey(s)
     lastRaidDockKey=raidDockKey(s)
     if mapOpen and refreshMap then refreshMap() end
     layoutPanels()
     notices.Visible=not mapOpen and toastUntil~=nil and toastUntil>os.clock()
     if s.mode=="dock" then
+        UI.activityUpdate(s)
         anchor(notices,1,1,-42,-116)
         hud.save.Text=s.storage=="cloud" and "Облачный профиль  /  автосохранение" or "Studio  /  прогресс до остановки теста"
         return
@@ -2896,9 +3404,12 @@ function UI.update(s)
         count+=1
         hud.rows[count].Text=job.name.."   "..(p.progress>=job.goal and "• Сдать" or p.progress.." / "..job.goal)
     end
-    if goal and (not p.seen.echo or p.sail) then
+    -- Reading Echo is not the end of the expedition: the report in port
+    -- still grants the sail. Atlas.destination becomes nil only when done.
+    if goal then
         count+=1
         local nextStep=if surface then (onAmber and not p.sail and ("Маяки  "..p.beacons.."/3") or "На орбиту") else system.byId[goal].name
+        if not surface and not p.sail and p.seen.echo and goal=="port" then nextStep="Сдать отчёт: "..nextStep end
         hud.rows[count].Text=(p.sail and "Запись   /   " or "Три огня   /   ")..nextStep
     end
     hud.head.Visible=not p.sail
@@ -3158,6 +3669,10 @@ function UI.update(s)
         if factory.pending then hud.extra.Text="Груз: подтверждение • подождите"
         elseif dest then hud.extra.Text="Груз: "..dest.name.." • "..(selected==dest.index and "G курс" or "M карта") end
     end
+    if canWalkEnter(s) then
+        hud.action.Text="На станцию"
+        hud.extra.Text="Грузовой причал  •  F — выйти из корабля"
+    end
     -- Replace just the existing third control line, never any combat/context alert.
     if s.mode=="space" and firstFlightEligible(p) and s.safe and not s.zone and not s.danger and not s.pvp
         and not s.target and not s.pvpTarget and not s.rocketAlert and not s.elitePhase
@@ -3178,6 +3693,41 @@ function UI.update(s)
         end
         hud.extra.Text="Первый полёт: "..hint
     end
+    if hud.touch then
+        local t=hud.touch
+        t.frame.Visible=s.mode=="space" or surface
+        local warning=s.danger or s.pvp or s.rocketAlert or s.elitePhase
+        t.goal.Text=(warning and hud.zone.Text.." • "..hud.job.Text or hud.job.Text.."\n"..hud.near.Text)
+        if not warning and s.mode=="space" and firstFlightEligible(p) and job and job.id=="ore" then
+            local goalText="Руда "..p.progress.."/"..job.goal.." т • "
+            if p.progress>=job.goal or A.cargo(p)>=stats.hold then goalText..="Домой, затем сдайте контракт"
+            elseif s.nav=="belt" then goalText..="Автопилот к Россыпи"
+            elseif site and site.id=="belt" then
+                goalText..=s.speed>10 and "Стоп у Россыпи" or (s.mine or 0)>0 and "Дождитесь бура" or "Нажмите Добыть"
+            else goalText..="Курс к Россыпи" end
+            t.goal.Text=goalText
+        end
+        t.map.Visible=not surface
+        t.course.Text=surface and "К точке" or "Курс"
+        t.home.Text=surface and "Взлёт" or "Домой"
+        local special=hud.action.Text~="M   Карта" and not surface
+        t.action.Text=special and hud.action.Text or surface and "Действие" or site and site.id=="belt" and ((s.mine or 0)>0 and ("Бур "..math.ceil(s.mine).." с") or "Добыть") or "Действие"
+        t.action.Visible=hud.action.Visible
+        hud.action.Visible=false hud.returnToPort.Visible=false
+        hud.mouse.Visible=false hud.tip.Visible=false
+    end
+    if UI.activity and UI.activity.enabled then
+        for _,r in ipairs(hud.rows) do r.Visible=false end
+        for _,r in ipairs(hud.liveTasks) do r.Visible=false end
+        hud.pin.Visible=false
+        hud.tasks.Visible=s.mode=="space"
+        hud.tasks.Size=off(254,28)
+        hud.controls.Position=off(0,34)
+        hud.detail.Position=off(0,72)
+        hud.sideHeight=170
+        hud.side.Size=off(254,170)
+    end
+    UI.activityUpdate(s)
 end
 
 -- Existing contact information gets a non-colour cue even while the name
@@ -3187,8 +3737,25 @@ local contactShapes={
     npc={w=10,h=10,rotation=45,dw=5,dh=5,drot=45},
     player={w=12,h=12,rotation=0,dw=7,dh=7,drot=0},
     courier={w=15,h=8,rotation=0,dw=9,dh=4,drot=0},
+    freight={w=18,h=10,rotation=0,dw=11,dh=5,drot=0},
+    escort={w=8,h=16,rotation=45,dw=4,dh=9,drot=45},
 }
-local function contactRole(e)
+-- Server-issued public rental contacts are neither players nor combat objects.
+local function convoyRole(e)
+    local cfg=A.settlement
+    if not (cfg and cfg.enabled==true and cfg.tycoon==true and cfg.tycoonRental==true and cfg.rentalEscortsReady==true
+        and e.freight==true and e.rental==true and e.visualOnly==true and not e.courier and not e.service and not e.raid
+        and e.mode=="space" and type(e.id)=="string" and #e.id<=80) then return nil end
+    if e.escort==true then
+        local parent=e.parentId
+        if e.ship==2 and e.hull==2 and type(parent)=="string" and parent:match("^freight:[%w_:%-]+$")
+            and (e.id==parent..":escort:1" or e.id==parent..":escort:2") then return "escort" end
+    elseif e.ship==4 and e.hull==4 and e.id:match("^freight:[%w_%-]+$") then
+        return "freight"
+    end
+end
+local function contactRole(e,convoy)
+    if convoy then return convoy end
     if e.courier then return "courier" end
     return e.ship and "player" or "npc"
 end
@@ -3216,6 +3783,7 @@ local function mark(id,pos,txt,color,showOffscreen,cam,width,height,role)
     local m=markers[id]
     if not m then
         local f=box(flight,0,0,2,2,ink,1)
+        f.Visible=false -- an offscreen early return must never flash at the default origin
         local icon=box(f,-5,-5,10,10,color,1)
         icon.Rotation=45
         local stroke=Instance.new("UIStroke")
@@ -3244,19 +3812,107 @@ local function mark(id,pos,txt,color,showOffscreen,cam,width,height,role)
     m.name.Text=txt
 end
 
+-- Rental IDs are unique per trip, unlike the fixed ordinary contact IDs.
+-- Dispose their old dots/labels on disappearance, or an endless session
+-- would keep a hidden instance for every past rental and escort.
+local convoyMarks={}
+local function pruneConvoyMarks(all)
+    for id in pairs(convoyMarks) do
+        if all or not (dots[id] and dots[id].Visible) then
+            if markers[id] then markers[id].f:Destroy();markers[id]=nil end
+            if dots[id] then dots[id]:Destroy();dots[id]=nil end
+            dotRoles[id]=nil;convoyMarks[id]=nil
+        end
+    end
+end
+
+-- Fixed chart/NPC keys are a small reusable cache. Player IDs and
+-- repeating raid event IDs are session-unbounded, so release only those
+-- no longer present in the authoritative packet (not merely out of view).
+local hudMarkerPacket={}
+local function pruneHudMarkers(s,contacts)
+    if hudMarkerPacket.snapshot==s and hudMarkerPacket.contacts==contacts then return end
+    hudMarkerPacket.snapshot,hudMarkerPacket.contacts=s,contacts
+    local live={}
+    for _,e in ipairs(contacts) do live[e.id]=true end
+    if s.mode=="space" and inRaid(s) and s.raid.optIn then
+        for _,m in ipairs(s.raid.markers or {}) do live["raidLoot:"..m.id]=true end
+    end
+    local function expired(id)
+        return type(id)=="string" and not live[id] and (string.match(id,"^p%-?%d+$") or string.sub(id,1,9)=="raidLoot:")
+    end
+    for id,m in pairs(markers) do
+        if expired(id) then m.f:Destroy();markers[id]=nil end
+    end
+    for id,dot in pairs(dots) do
+        if expired(id) then dot:Destroy();dots[id]=nil;dotRoles[id]=nil end
+    end
+end
+
 function UI.render(cam,contacts)
     local size=cam.ViewportSize
     if size~=lastView then
         scale.Scale=math.max(.1,math.min(size.X/1160,size.Y/660))
         root.Size=off(size.X/scale.Scale,size.Y/scale.Scale)
         lastView=size
+        -- Native walking HUD remains readable even when flight HUD is scaled.
+        walkUI.scale.Scale=math.min(math.max(1,.9/scale.Scale),size.X/(434*scale.Scale))
     end
-    if not snap or not flight.Visible then return end
+    if hud.touch then
+        local t=hud.touch
+        local factor=scale.Scale
+        local tl,br=guiService:GetGuiInset()
+        local safeLeft,safeRight=tl.X,br and br.X or 0
+        local safeBottom=br and br.Y or 0
+        local width=math.max(1,math.min(380,size.X-safeLeft-safeRight-16))
+        local x=(size.X-width+safeLeft-safeRight)*.5
+        local y=size.Y-safeBottom-136
+        -- Chat usually occupies the upper left. On short landscape screens
+        -- with bottom inset, put the tray beside it rather than cover it.
+        local left,right=size.X,0
+        local function include(region)
+            if not region or region.AbsoluteSize.Y<=0 or region.AbsoluteSize.X<=0 then return end
+            local px,py=region.AbsolutePosition.X,region.AbsolutePosition.Y
+            if py<y+128 and py+region.AbsoluteSize.Y>y then
+                left=math.min(left,px) right=math.max(right,px+region.AbsoluteSize.X)
+            end
+        end
+        local window=textChat:FindFirstChildOfClass("ChatWindowConfiguration")
+        local bar=textChat:FindFirstChildOfClass("ChatInputBarConfiguration")
+        if window and window.Enabled then include(window) end
+        if bar and bar.Enabled then include(bar) end
+        if right>left and x<right and x+width>left then
+            if right+8+width<=size.X-safeRight-8 then x=right+8
+            elseif left-8-width>=safeLeft+8 then x=left-8-width end
+        end
+        local stamp=table.concat({size.X,size.Y,factor,width,x,safeBottom},":")
+        if stamp~=t.layoutStamp then
+            t.layoutStamp=stamp
+            t.scale.Scale=1/factor
+            t.frame.Size=off(width,128)
+            t.frame.Position=UDim2.new(.5,(x+width*.5-size.X*.5)/factor,1,-(safeBottom+8)/factor)
+            t.goal.Size=off(width-12,28)
+            local a=(width-22)/3
+            local b=(width-16)/2
+            t.course.Position=off(5,32) t.course.Size=off(a,44)
+            t.map.Position=off(11+a,32) t.map.Size=off(a,44)
+            t.home.Position=off(17+2*a,32) t.home.Size=off(a,44)
+            t.action.Position=off(5,80) t.action.Size=off(b,46)
+            t.stop.Position=off(11+b,80) t.stop.Size=off(b,46)
+            local bottom=(safeBottom+146)/factor
+            hud.info.Position=UDim2.new(0,26,1,-bottom)
+            hud.nav.Position=UDim2.new(1,-26,1,-bottom)
+            hud.aim.Position=UDim2.new(.5,0,1,-bottom-58)
+        end
+    end
+    if upgradeOpen and refreshMap then refreshMap() end
+    if snap then pruneHudMarkers(snap,contacts) end
+    if not snap or not flight.Visible then pruneConvoyMarks(true);return end
     local s=snap
     local w,h=size.X/scale.Scale,size.Y/scale.Scale
     for _,m in pairs(markers) do m.f.Visible=false end
     for _,dot in pairs(dots) do dot.Visible=false end
-    if s.mode=="down" then return end
+    if s.mode=="down" then pruneConvoyMarks(true);return end
     local flat=Vector3.new(s.dir.X,0,s.dir.Z).Unit
     local function blip(id,pos,color,role)
         if not dots[id] then dots[id]=box(hud.radar,0,0,6,6,color) end
@@ -3339,14 +3995,17 @@ function UI.render(cam,contacts)
     for _,e in ipairs(contacts) do
         local dist=(e.pos-s.pos).Magnitude
         if dist>2000 or e.id=="p"..Players.LocalPlayer.UserId or (e.mode or "space")~=s.mode then continue end
-        local active=e.id==s.target or e.id==s.pvpTarget
-        local color=e.ship and (active and s.pvpTarget and red or ice) or red
-        local role=contactRole(e)
+        local convoy=convoyRole(e)
+        if (e.freight or e.rental or e.escort) and not convoy then continue end
+        if convoy then convoyMarks[e.id]=true end
+        local active=not convoy and (e.id==s.target or e.id==s.pvpTarget)
+        local color=convoy and (convoy=="escort" and blue or ice) or (e.ship and (active and s.pvpTarget and red or ice) or red)
+        local role=contactRole(e,convoy)
         blip(e.id,e.pos,color,role)
         dots[e.id].BackgroundTransparency=math.clamp((dist-1550)/450,0,1)
         if dist<950 or active then
-            local name=e.name or A.enemies[e.id].name
-            local shown=e.ship and not e.courier and ("Игрок: "..name) or name
+            local name=convoy=="freight" and "Фрахт" or convoy=="escort" and ("Эскорт "..string.sub(e.id,-1)) or e.name or A.enemies[e.id].name
+            local shown=e.ship and not e.courier and not convoy and ("Игрок: "..name) or name
             local txt=(active and "[ "..shown.." ]" or shown).."  "..math.floor(dist).." м"
             if (s.target or s.pvpTarget) and not active then txt="" end
             mark(e.id,e.pos,txt,color,active,cam,w,h,role)
@@ -3361,5 +4020,6 @@ function UI.render(cam,contacts)
             end
         end
     end
+    pruneConvoyMarks(false)
 end
 return UI

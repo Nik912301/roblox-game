@@ -24,6 +24,9 @@ function Obstacles.forSystem(sys)
         end
     end
     add(V(0,0,45),sys.id=="rune" and 300 or 206,"station","port")
+    local physicalR2=PortHubGeometry.enabled and sys.id=="outlands"
+    local dockZone=zone
+    if not physicalR2 then
     for _,part in ipairs(workspace.Haven:GetChildren()) do
         if part:IsA("BasePart") and part.Material~=Enum.Material.Neon then box(part.CFrame,part.Size) end
     end
@@ -41,12 +44,14 @@ function Obstacles.forSystem(sys)
             box(C(0,0,56)*R(0,0,i*math.pi/4)*C(0,213,0),V(16,142,28))
         end
     end
+    end
     -- Every opaque exterior box is shared by the client and the server.
     -- Never use port's ID: collision there is an intentional dock shortcut.
     if PortHubGeometry.enabled==true then
         for _,row in ipairs(PortHubGeometry[sys.id] or {}) do
-            add(row.center,row.size.Magnitude*.5,"station",row.id)
-            box(C(row.center),row.size)
+            if row.dock then zone=dockZone else add(row.center,row.size.Magnitude*.5,"station",row.id) end
+            box(row.cf or C(row.center),row.size)
+            if row.shape=="disc" then zone.parts[#zone.parts].cylinder=true end
         end
     end
     for _,site in ipairs(sys.sites) do
@@ -165,6 +170,32 @@ end
 local function push(pos,part,r)
     local q=part.cf:PointToObjectSpace(pos)
     local h=part.half
+    if part.cylinder then
+        local y,z=math.abs(q.Y),math.abs(q.Z)
+        local a,b=h.Y,h.Z;local aa,bb=a*a,b*b
+        local f=(y/a)^2+(z/b)^2
+        local x=math.clamp(q.X,-h.X,h.X);local cy,cz=y,z
+        if f>1 then
+            local lo,hi=0,math.sqrt(aa*y*y+bb*z*z)
+            for _=1,16 do
+                local t=(lo+hi)*.5
+                if (a*y/(aa+t))^2+(b*z/(bb+t))^2>1 then lo=t else hi=t end
+            end
+            cy=aa*y/(aa+hi);cz=bb*z/(bb+hi)
+        end
+        local closest=Vector3.new(x,q.Y<0 and -cy or cy,q.Z<0 and -cz or cz)
+        local off=q-closest;local d=off.Magnitude
+        if d>=r then return end
+        if d>1e-5 then return part.cf:VectorToWorldSpace(off/d),r-d end
+        local radial=math.sqrt(f)
+        local sy,sz
+        if radial>1e-5 then sy,sz=q.Y/radial,q.Z/radial else sy,sz=0,b end
+        local delta=Vector3.new(0,sy-q.Y,sz-q.Z);local edge=delta.Magnitude
+        local cap=h.X-math.abs(q.X)
+        if cap<=edge then return part.cf:VectorToWorldSpace(q.X<0 and -Vector3.xAxis or Vector3.xAxis),r+cap end
+        local n=edge>1e-5 and delta/edge or Vector3.new(0,sy/aa,sz/bb).Unit
+        return part.cf:VectorToWorldSpace(n),r+edge
+    end
     local offset=q-q:Max(-h):Min(h)
     local d=offset.Magnitude
     if d>=r then return end
@@ -181,9 +212,28 @@ function Obstacles.resolve(w,body,from,r,impact)
     local count=math.max(1,math.ceil(step.Magnitude/(r*.75)))
     local pos=from
     step/=count
+    local zones=w.zones[body.mode or "space"]
+    -- A first genuine overlap always returns from this move; before it,
+    -- pos follows the original unmodified substeps. Cull only zones whose
+    -- enclosing sphere misses that complete swept bounding box, in original
+    -- order. Use the same repeated Vector3 additions as the narrow loop,
+    -- with a one-metre guard for float rounding at ordinary map coordinates.
+    if count>=3 and count<=64 and from.Magnitude<100000 and body.pos.Magnitude<100000 then
+        local last=from
+        for _=1,count do last+=step end
+        local lo,hi=from:Min(last),from:Max(last)
+        local nearby={}
+        for _,zone in ipairs(zones) do
+            local q,reach=zone.pos,zone.r+r+1
+            if q.X<lo.X-reach or q.X>hi.X+reach or q.Y<lo.Y-reach or q.Y>hi.Y+reach
+                or q.Z<lo.Z-reach or q.Z>hi.Z+reach then continue end
+            table.insert(nearby,zone)
+        end
+        zones=nearby
+    end
     for _=1,count do
         pos+=step
-        for _,zone in ipairs(w.zones[body.mode or "space"]) do
+        for _,zone in ipairs(zones) do
             local delta=pos-zone.pos
             local d=delta.Magnitude
             if d>=zone.r+r then continue end

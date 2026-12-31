@@ -70,15 +70,15 @@ local function ball(parent,pos,d,col,mat)local p=Instance.new("Part");p.CFrame=C
 local M={glow=function(...)end}
 `;
 const tests=String.raw`
-assert(type(PortHubGeometry.enabled)=="boolean" and PortHubGeometry.outlands==nil and PortHubGeometry.cinderReach==nil)
+assert(type(PortHubGeometry.enabled)=="boolean" and PortHubGeometry.outlands~=nil and PortHubGeometry.cinderReach==nil)
 PortHubGeometry.enabled=false
-local names={"nacre","thalas","rune"}
+local names={"nacre","thalas","rune","outlands"}
 for _,id in ipairs({"nacre","thalas","rune","outlands","cinderReach"})do local f=sector(A.systems[id]);assert(not f:FindFirstChild("PortExterior_"..id))end
 PortHubGeometry.enabled=true
 local outputs,geom={},{}
 for i,id in ipairs(names)do
- local rows=PortHubGeometry[id];assert(#rows==24)
- local f=sector(A.systems[id]);local m=assert(f:FindFirstChild("PortExterior_"..id));local parts=m:GetChildren();assert(#parts==44)
+ local rows=PortHubGeometry[id];assert(#rows==(id=="outlands" and 32 or 24))
+ local f=sector(A.systems[id]);local m=assert(f:FindFirstChild("PortExterior_"..id));local parts=m:GetChildren();assert(#parts==(id=="outlands" and 60 or 44))
  local keys={};local lo,hi=V(1e8,1e8,1e8),V(-1e8,-1e8,-1e8);local maxR,minR=0,math.huge
  for _,row in ipairs(rows)do
   local p=assert(m:FindFirstChild(row.id));assert(not keys[row.id]);keys[row.id]=true
@@ -102,11 +102,11 @@ for i,id in ipairs(names)do
   local c=part.CFrame;local co=part.Color;local function v(a)return table.concat({a.X,a.Y,a.Z},"\t")end
   table.insert(geom,table.concat({i,part.ClassName,part.Shape,part.Material,(co.R*255)..","..(co.G*255)..","..(co.B*255),part.Transparency,part.Reflectance,v(part.Size),v(c.Position),v(c.RightVector),v(c.up),v(c.back)},"\t"))
  end
- assert(shells==24 and trims==20 and minR>175+6 and maxR<550)
+ assert(shells==(id=="outlands" and 32 or 24) and trims==(id=="outlands" and 28 or 20) and minR>175+6 and maxR<(id=="outlands" and 650 or 550))
  table.insert(outputs,string.format("%s: %d+%d Parts, %.1f×%.1f×%.1fm, maxR %.2f, nearest solid to dock origin %.2f",id,shells,trims,hi.X-lo.X,hi.Y-lo.Y,hi.Z-lo.Z,maxR,minR))
 end
-for _,id in ipairs({"outlands","cinderReach"})do local f=sector(A.systems[id]);assert(not f:FindFirstChild("PortExterior_"..id))end
-return table.concat(outputs,"\n").."\nPASS flag-off unchanged, only 3 main ports, exact primary box identities and bounds, paint <=.08m, no Neon/emitters/GUI/physics changes in visual; server collider route validation separate.",table.concat(geom,"\n")
+for _,id in ipairs({"cinderReach"})do local f=sector(A.systems[id]);assert(not f:FindFirstChild("PortExterior_"..id))end
+return table.concat(outputs,"\n").."\nPASS flag-off unchanged, 4 main ports including unified industrial hub, exact primary box identities and bounds, paint <=.08m, no Neon/emitters/GUI/physics changes in visual; server collider route validation separate.",table.concat(geom,"\n")
 `;
 const vm=await LuauState.createAsync();for(const [n,s] of [['Scene',scene],['Detail',model],['PortHubGeometry',field]])vm.loadstring(s,n,true);
 const code=shim+'\nlocal PortHubGeometry=(function()\n'+field+'\nend)()\nlocal A=(function()\n'+atlas+'\nend)()\nlocal rocks=(function()\n'+rocks+'\nend)()\nlocal Detail=(function()\n'+model+'\nend)()\n'+setup+piece(scene,'local function sector(sys)','function Scene.build()')+tests;
